@@ -316,7 +316,7 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
     let result = hierarchy.allVenues;
     if (selectedCountry !== "all") {
       result = result.filter(
-        (v) => v.country.toLowerCase().replace(/\s+/g, "-") === selectedCountry
+        (v) => sanitizePlaceSlug(v.country) === selectedCountry
       );
     }
     if (selectedCity !== "all") {
@@ -348,7 +348,7 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
     let result = hierarchy.allAddresses;
     if (selectedCountry !== "all") {
       result = result.filter(
-        (a) => a.country.toLowerCase().replace(/\s+/g, "-") === selectedCountry
+        (a) => sanitizePlaceSlug(a.country) === selectedCountry
       );
     }
     if (selectedCity !== "all") {
@@ -593,8 +593,8 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
         <div className="stat-pill tier-events">
           <ShieldCheck size={16} aria-hidden="true" />
           <div>
-            <b>{summary.totalEvents}</b>
-            <span>Documented Events</span>
+            <b>{summary.totalEvents}{summary.isIncomplete ? "+" : ""}</b>
+            <span>{summary.isIncomplete ? "Partial Events (Incomplete)" : "Documented Events"}</span>
           </div>
         </div>
       </div>
@@ -832,10 +832,10 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
         </div>
       </div>
 
-      {/* Error state if database error */}
-      {error && (
+      {/* Error state if database error or incomplete fallback scan */}
+      {(error || hierarchy.error || summary.error) && (
         <div className="hierarchy-error-banner" role="alert">
-          <p>⚠️ Notice: Live geographic registry sync error ({error}). Displaying authoritative gazetteer fallback.</p>
+          <p>⚠️ Notice: Live geographic registry sync error ({error || hierarchy.error || summary.error}). Displaying authoritative gazetteer fallback.</p>
         </div>
       )}
 
@@ -1464,7 +1464,7 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
                     setSelectedMapVenueId(id);
                     const existingEl = document.getElementById(`venue-card-${id}`);
                     if (existingEl) {
-                      existingEl.scrollIntoView({ behavior: "smooth", block: "center" });
+                      existingEl.scrollIntoView({ behavior: "auto", block: "center" });
                       return;
                     }
                     const targetVenue = filteredVenues.find(
@@ -1490,7 +1490,7 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
                       requestAnimationFrame(() => {
                         document
                           .getElementById(`venue-card-${targetVenue.id}`)
-                          ?.scrollIntoView({ behavior: "smooth", block: "center" });
+                          ?.scrollIntoView({ behavior: "auto", block: "center" });
                       });
                     }
                   }}

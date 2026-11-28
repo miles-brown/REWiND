@@ -112,6 +112,10 @@ test("Roles & Succession — Canonical Prominent Offices Register", async (t) =>
     assert.equal(currentUKPM.ordinal, 59);
     assert.equal(currentUKPM.ordinalLabel, "59th Prime Minister");
     assert.equal(currentUKPM.startDate, "2026-07-20");
+    assert.ok(
+      !currentUKPM.keyEvents.includes("2026 Labour Party Leadership Election"),
+      "Burnham keyEvents must exclude pre-tenure Labour Party leadership election"
+    );
 
     const germanChancellorOffice = prominentOfficesSeed.find((o) => o.id === "chancellor-of-germany");
     const scholzTenure = germanChancellorOffice?.holders.find((h) => h.personSlug === "olaf-scholz");
@@ -120,6 +124,10 @@ test("Roles & Succession — Canonical Prominent Offices Register", async (t) =>
     const currentChancellor = germanChancellorOffice?.holders.find((h) => h.isCurrent);
     assert.equal(currentChancellor?.name, "Friedrich Merz");
     assert.equal(currentChancellor?.startDate, "2025-05-06");
+    assert.ok(
+      !currentChancellor?.keyEvents.includes("2025 German Federal Election Victory"),
+      "Merz keyEvents must exclude pre-tenure February 2025 federal election"
+    );
 
     const popeOffice = prominentOfficesSeed.find((o) => o.id === "pope-bishop-of-rome");
     const francisTenure = popeOffice?.holders.find((h) => h.personSlug === "pope-francis");
@@ -380,6 +388,35 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     );
     assert.equal(dedupedAwards.length, 1, "Duplicate 1972 Sabena valor honor must be collapsed while distinct awards remain");
     assert.equal(dedupedAwards[0].id, "awd-distinct-1972");
+
+    // Verify Peres 2012 Presidential Medal of Freedom is deduplicated both with split milestones and composite honor milestone titles
+    const { milestonesSeed } = await vite.ssrLoadModule("/data/seeds/milestones-seed.ts");
+    const { figuresAwardsSeed } = await vite.ssrLoadModule("/data/seeds/figures-bio-details-seed.ts");
+    const peresMilestones = milestonesSeed.filter((m) => m.personId === "shimon-peres");
+    const peresAwards = figuresAwardsSeed.filter((a) => a.personId === "shimon-peres");
+    const peresDistinctFromSeed = filterDistinctAwards(peresMilestones, peresAwards);
+    assert.equal(peresDistinctFromSeed.length, 0, "All 3 Peres awards (1994 Nobel, 2012 Medal of Freedom, 2014 Congressional Gold Medal) are covered by milestones");
+
+    const compositeDedup = filterDistinctAwards(
+      [
+        {
+          id: "mlst-peres-composite",
+          title: "Awarded US Congressional Gold Medal and Presidential Medal of Freedom",
+          category: "honor",
+          year: 2014,
+        },
+      ],
+      [
+        { id: "awd-peres-2", awardName: "Presidential Medal of Freedom", yearReceived: "2012" },
+        { id: "awd-peres-3", awardName: "Congressional Gold Medal", yearReceived: "2014" },
+        { id: "awd-peres-other-2014", awardName: "Israel Prize for Lifetime Achievement", yearReceived: "2014" },
+      ]
+    );
+    assert.deepEqual(
+      compositeDedup.map((a) => a.id),
+      ["awd-peres-other-2014"],
+      "Composite 2014 honor milestone must deduplicate 2012 Presidential Medal of Freedom while keeping unrelated same-year awards"
+    );
   });
 
   await t.test("mobile vessels, accented-city disambiguation, and country-scoped sibling place lookup work accurately", async () => {
@@ -516,11 +553,237 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     const globalsCss = fs.readFileSync(path.join(process.cwd(), "app/globals.css"), "utf8");
     assert.match(globalsCss, /\.skip-link\s*\{[^}]*color:\s*var\(--ink\);/, ".skip-link must define dark foreground color on white background");
     assert.match(globalsCss, /\.places-layout-btn:focus-visible\s*\{[^}]*outline:\s*2px solid #38bdf8;[^}]*outline-offset:\s*2px;/, ".places-layout-btn must define 2px #38bdf8 focus-visible outline");
-    assert.match(globalsCss, /@media\s*\(max-width:\s*1180px\)\s*\{[\s\S]*?\.places-map-sticky-column\s*\{[^}]*height:\s*480px;[^}]*min-height:\s*0;/, ".places-map-sticky-column narrow breakpoint must reset min-height to 0");
+    assert.match(
+      globalsCss,
+      /\.places-map-sticky-column:has\(\.evidence-map-wrapper\.expanded-view\)\s*\{[^}]*z-index:\s*1000;/,
+      ".places-map-sticky-column must elevate z-index when .evidence-map-wrapper.expanded-view is active"
+    );
+    assert.match(
+      globalsCss,
+      /@media\s*\(max-width:\s*1180px\)\s*\{[\s\S]*?\.places-map-sticky-column\s*\{[^}]*height:\s*auto;[^}]*min-height:\s*0;/,
+      ".places-map-sticky-column narrow breakpoint must size to content without clipping venue address preview"
+    );
     assert.match(globalsCss, /\.event-page\s*\{[^}]*background:\s*var\(--bg-primary,\s*#050811\);[^}]*color:\s*#f8fafc;/, "event-page must use dark Obsidian background and #f8fafc text");
     assert.match(globalsCss, /\.participant-list a\s*\{[^}]*color:\s*#f8fafc;/, "participant-list a must set #f8fafc foreground on dark surface");
     assert.match(globalsCss, /\.evidence-rail article\s*\{[^}]*color:\s*#f8fafc;/, "evidence-rail article must set #f8fafc foreground on dark surface");
     assert.match(globalsCss, /\.event-pager > a\s*\{[^}]*color:\s*#f8fafc;/, "event-pager a must set #f8fafc foreground on dark surface");
     assert.match(globalsCss, /\.event-summary\s*\{[^}]*color:\s*#cbd5e1;/, "event-summary must use high-contrast #cbd5e1 on dark canvas");
+
+    const placesExplorerCode = fs.readFileSync(path.join(process.cwd(), "components/rewind/PlacesExplorer.tsx"), "utf8");
+    assert.doesNotMatch(
+      placesExplorerCode,
+      /scrollIntoView\(\{\s*behavior:\s*"smooth"/,
+      "PlacesExplorer must not hardcode behavior: 'smooth' on scrollIntoView, allowing CSS reduced-motion rules to govern"
+    );
+    assert.doesNotMatch(
+      placesExplorerCode,
+      /\.country\.toLowerCase\(\)\.replace\(\/\\s\+\/g,\s*"-"\)/,
+      "PlacesExplorer must normalize country slugs via sanitizePlaceSlug rather than ad-hoc whitespace replacement"
+    );
+  });
+
+  await t.test("Air Force One alias, Lod Area city alias, fallback 100-page limit, independent address nodes, and injected-client merged venue dossiers", async () => {
+    const placesMod = await vite.ssrLoadModule("/lib/rewind/places.ts");
+
+    // 1. Air Force One alias resolves cleanly
+    const afoMeta = placesMod.resolveVenueMetadata("Air Force One");
+    assert.ok(afoMeta, "resolveVenueMetadata('Air Force One') must resolve to Air Force One metadata");
+    assert.equal(afoMeta.isMobileVessel, true);
+    assert.equal(afoMeta.homeBasePlaceId, "plc-joint-base-andrews");
+
+    // 2. Fallback pagination distinguishes exact 100-page completion from 101-page truncation
+    const emptyPlacesClient = {
+      from(table) {
+        if (table === "places" || table === "venues") {
+          const chain = { order: () => chain, range: () => Promise.resolve({ data: [], error: null }) };
+          return { select: () => chain };
+        }
+        if (table === "events") {
+          const chain = { eq: () => chain, order: () => chain, range: () => Promise.resolve({ data: null, error: new Error("Primary scan failed") }) };
+          return { select: () => chain };
+        }
+        throw new Error(`Unexpected table ${table}`);
+      },
+    };
+
+    const complete100 = await placesMod.getGeographicHierarchyStrict(emptyPlacesClient, {
+      fallbackGetEvents: async ({ page }) => ({
+        data: [{ id: `evt-p-${page}`, slug: `evt-p-${page}`, city: "London", country: "United Kingdom", address: "221B Baker Street" }],
+        totalPages: 100,
+        error: null,
+      }),
+    });
+    assert.equal(complete100.error || null, null, "Exact 100-page fallback scan must complete without error");
+    assert.equal(complete100.summary.isIncomplete, undefined);
+    assert.equal(complete100.allAddresses.length, 1, "Address-only events must build an independent Tier 4 AddressNode");
+    assert.equal(complete100.allAddresses[0].formattedAddress, "221B Baker Street");
+    assert.equal(complete100.allAddresses[0].eventCount, 100);
+    assert.equal(complete100.allVenues.length, 0, "Address-only events must not fabricate a venue node");
+
+    const truncated101 = await placesMod.getGeographicHierarchyStrict(emptyPlacesClient, {
+      fallbackGetEvents: async ({ page }) => ({
+        data: [{ id: `evt-p-${page}`, slug: `evt-p-${page}`, city: "London", country: "United Kingdom" }],
+        totalPages: 101,
+        error: null,
+      }),
+    });
+    assert.equal(truncated101.summary.isIncomplete, true, "101-page fallback scan hitting 100-page limit must mark summary.isIncomplete = true");
+    assert.match(truncated101.error || "", /Incomplete event scan/, "101-page truncation must report incomplete status");
+
+    // 3. Lod Area matches Lod in hierarchy while preserving country check
+    let lodPlacesCalled = false;
+    const lodClient = {
+      from(table) {
+        if (table === "places") {
+          const chain = {
+            order: () => chain,
+            range: () => {
+              if (lodPlacesCalled) return Promise.resolve({ data: [], error: null });
+              lodPlacesCalled = true;
+              return Promise.resolve({
+                data: [
+                  { id: "plc-bga-lod-area", slug: "bga-lod-area", venue: "Ben Gurion International Airport", city: "Lod Area", country: "Israel", latitude: null, longitude: null, place_type: "airport" },
+                  { id: "plc-bga-other-country", slug: "bga-canada", venue: "Ben Gurion International Airport", city: "Lod Area", country: "Canada", latitude: null, longitude: null, place_type: "airport" },
+                ],
+                error: null,
+              });
+            },
+          };
+          return { select: () => chain };
+        }
+        if (table === "venues" || table === "events") {
+          const chain = { eq: () => chain, order: () => chain, range: () => Promise.resolve({ data: [], error: null }) };
+          return { select: () => chain };
+        }
+        throw new Error(`Unexpected table ${table}`);
+      },
+    };
+    const lodHierarchy = await placesMod.getGeographicHierarchyStrict(lodClient);
+    const ilBga = lodHierarchy.allVenues.find((v) => v.country === "Israel");
+    const caBga = lodHierarchy.allVenues.find((v) => v.country === "Canada");
+    assert.ok(ilBga?.latitude != null && ilBga?.longitude != null, "Ben Gurion International Airport in Lod Area, Israel must inherit gazetteer coordinates");
+    assert.equal(caBga?.latitude, null, "Same-named venue in another country must not inherit Israel coordinates");
+
+    // 4. getPlaceBySlug uses injected client, discovers paginated sibling venues rows (with no places row), excludes distinct addresses, and sorts merged events globally
+    const venueRowsPage1 = Array.from({ length: 1000 }, (_, i) =>
+      i === 0
+        ? { id: "ven-london-hall-a", name: "Civic Assembly Hall", address_id: "addr-hall-10", latitude: 51.5, longitude: -0.12 }
+        : { id: `ven-filler-${i}`, name: `Filler Venue ${i}`, address_id: null, latitude: null, longitude: null }
+    );
+    const venueRowsPage2 = [
+      { id: "ven-london-hall-b", name: "Civic Assembly Hall", address_id: "addr-hall-10", latitude: 51.5, longitude: -0.12 },
+      { id: "ven-london-hall-other-addr", name: "Civic Assembly Hall", address_id: "addr-hall-99", latitude: 51.51, longitude: -0.13 },
+    ];
+    const allVenueMockRows = [...venueRowsPage1, ...venueRowsPage2];
+
+    const makeMockSelectChain = (rowsResolver) => {
+      const state = { orFilter: null, eqFilters: [], inFilter: null, from: 0, to: null };
+      const chain = {
+        or(expr) {
+          state.orFilter = expr;
+          return chain;
+        },
+        eq(col, val) {
+          state.eqFilters.push([col, val]);
+          return chain;
+        },
+        in(col, vals) {
+          state.inFilter = [col, vals];
+          return chain;
+        },
+        order() {
+          return chain;
+        },
+        range(from, to) {
+          state.from = from;
+          state.to = to;
+          return chain;
+        },
+        async maybeSingle() {
+          const rows = rowsResolver(state);
+          return { data: rows[0] || null, error: null };
+        },
+        then(resolve, reject) {
+          try {
+            const rows = rowsResolver(state);
+            resolve({ data: rows, count: rows.length, error: null });
+          } catch (e) {
+            reject(e);
+          }
+        },
+      };
+      return chain;
+    };
+
+    const injectedDossierClient = {
+      from(table) {
+        return {
+          select() {
+            if (table === "places") {
+              return makeMockSelectChain(() => []);
+            }
+            if (table === "venues") {
+              return makeMockSelectChain((st) => {
+                let rows = allVenueMockRows;
+                if (st.orFilter) {
+                  const m = st.orFilter.match(/id\.eq\.([^,]+)/g) || [];
+                  const ids = m.map((x) => x.replace("id.eq.", ""));
+                  rows = rows.filter((r) => ids.includes(r.id));
+                }
+                if (st.to !== null) {
+                  rows = rows.slice(st.from, st.to + 1);
+                }
+                return rows;
+              });
+            }
+            if (table === "addresses") {
+              const addrList = [
+                { id: "addr-hall-10", city: "London", country_code: "GB", formatted_english: "10 Whitehall" },
+                { id: "addr-hall-99", city: "London", country_code: "GB", formatted_english: "99 Bishopsgate" },
+              ];
+              return makeMockSelectChain((st) => {
+                if (st.eqFilters.length > 0) {
+                  const [, val] = st.eqFilters[0];
+                  return addrList.filter((a) => a.id === val);
+                }
+                if (st.inFilter) {
+                  const [, vals] = st.inFilter;
+                  return addrList.filter((a) => vals.includes(a.id));
+                }
+                return addrList;
+              });
+            }
+            if (table === "events") {
+              const evts = [
+                { id: "evt-older-primary", slug: "evt-older-primary", title: "2022 Hall Event", start_date: "2022-05-10", publication_status: "published", verification_status: "verified", venue_id: "ven-london-hall-a", city: "London", country: "United Kingdom" },
+                { id: "evt-newer-sibling", slug: "evt-newer-sibling", title: "2024 Sibling Venue Event", start_date: "2024-09-15", publication_status: "published", verification_status: "verified", venue_id: "ven-london-hall-b", city: "London", country: "United Kingdom" },
+                { id: "evt-other-addr", slug: "evt-other-addr", title: "2025 Different Address Event", start_date: "2025-01-01", publication_status: "published", verification_status: "verified", venue_id: "ven-london-hall-other-addr", city: "London", country: "United Kingdom" },
+              ];
+              return makeMockSelectChain((st) => {
+                let rows = evts;
+                for (const [col, val] of st.eqFilters) {
+                  rows = rows.filter((r) => r[col] === val);
+                }
+                if (st.to !== null) {
+                  rows = rows.slice(st.from, st.to + 1);
+                }
+                return rows;
+              });
+            }
+            // Empty hydration auxiliary tables
+            return makeMockSelectChain(() => []);
+          },
+        };
+      },
+    };
+
+    const dossierRes = await placesMod.getPlaceBySlug("ven-london-hall-a", injectedDossierClient);
+    assert.equal(dossierRes.error, null);
+    assert.ok(dossierRes.data, "Injected client must resolve venue dossier and its events");
+    assert.deepEqual(
+      dossierRes.data.events.map((e) => e.id),
+      ["evt-newer-sibling", "evt-older-primary"],
+      "Dossier must merge events from paginated venues-table sibling at same address (excluding 99 Bishopsgate) and sort newest-first"
+    );
   });
 });

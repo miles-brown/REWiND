@@ -482,8 +482,8 @@ export const prominentOfficesSeed: ProminentOffice[] = [
         isCurrent: true,
         party: "Labour",
         era: "2020s–Present",
-        summary: "Former Cabinet minister and Mayor of Greater Manchester; returned to the House of Commons and succeeded Sir Keir Starmer as Leader of the Labour Party and Prime Minister in July 2026 on a programme of constitutional devolution and state reform.",
-        keyEvents: ["2026 Labour Party Leadership Election", "2026 Assumption of Premiership at 10 Downing Street"]
+        summary: "Former Cabinet minister and Mayor of Greater Manchester; returned to the House of Commons, won the July 2026 Labour Party leadership election, and succeeded Sir Keir Starmer as Prime Minister in July 2026 on a programme of constitutional devolution and state reform.",
+        keyEvents: ["2026 Assumption of Premiership at 10 Downing Street"]
       }
     ]
   },
@@ -1135,8 +1135,8 @@ export const prominentOfficesSeed: ProminentOffice[] = [
         isCurrent: true,
         party: "CDU",
         era: "2020s–Present",
-        summary: "Christian Democratic Union leader elected 10th post-war Federal Chancellor in May 2025 at the head of a CDU/CSU–SPD coalition, prioritizing European defense readiness, fiscal modernization, and industrial competitiveness.",
-        keyEvents: ["2025 German Federal Election Victory", "2025 Election as 10th Federal Chancellor"]
+        summary: "Christian Democratic Union leader who led the CDU/CSU victory in the February 2025 federal election and was elected 10th post-war Federal Chancellor in May 2025 at the head of a CDU/CSU–SPD coalition, prioritizing European defense readiness, fiscal modernization, and industrial competitiveness.",
+        keyEvents: ["2025 Election as 10th Federal Chancellor"]
       }
     ]
   },

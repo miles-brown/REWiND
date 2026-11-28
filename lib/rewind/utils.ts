@@ -333,15 +333,28 @@ export function filterDistinctAwards<T extends Partial<PersonAward> & { title?: 
     const aName = (award.awardName || award.title || "").toLowerCase().trim();
     const aYear = String(award.awardYear ?? award.yearReceived ?? "").trim().slice(0, 4);
     const aCitation = (award.citationReason || award.citation || "").toLowerCase().trim();
+    const awardNameTokens = aName
+      .replace(/[^a-z0-9\s]/g, " ")
+      .split(/\s+/)
+      .filter((tok) => tok.length >= 4 && !GENERIC_HONOR_STOPWORDS.has(tok));
     const awardTokens = `${aName} ${aCitation}`
       .replace(/[^a-z0-9\s]/g, " ")
       .split(/\s+/)
       .filter((tok) => tok.length >= 4 && !GENERIC_HONOR_STOPWORDS.has(tok));
+    const escapedNameRegex =
+      aName.includes(" ") && awardNameTokens.length >= 1
+        ? new RegExp(`(^|[^a-z0-9])${aName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z0-9]|$)`, "i")
+        : null;
 
     return !milestones.some((m) => {
       if (award.id && m.id && String(award.id) === String(m.id)) return true;
       const mTitle = (m.title || "").toLowerCase().trim();
       if (aName && mTitle === aName) return true;
+
+      // Match composite honor milestone titles that explicitly name a multi-word decoration verbatim
+      if (m.category === "honor" && escapedNameRegex && escapedNameRegex.test(mTitle)) {
+        return true;
+      }
 
       const mYear = m.year ? String(m.year).slice(0, 4) : (m.date || "").slice(0, 4);
       if (m.category === "honor" && aYear.length === 4 && mYear === aYear) {

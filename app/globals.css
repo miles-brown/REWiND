@@ -7039,7 +7039,7 @@ svg { flex: 0 0 auto; }
   z-index: 20;
 }
 
-.places-map-sticky-column:has(.evidence-map-wrapper.expanded) {
+.places-map-sticky-column:has(.evidence-map-wrapper.expanded-view) {
   z-index: 1000;
 }
 
@@ -7099,9 +7099,15 @@ svg { flex: 0 0 auto; }
   .places-map-sticky-column {
     position: relative;
     top: 0;
-    height: 480px;
+    height: auto;
     min-height: 0;
+    max-height: none;
     margin-bottom: 24px;
+  }
+  .places-map-sticky-column .sticky-map-viewport {
+    height: 340px;
+    min-height: 340px;
+    flex: none;
   }
 }
 

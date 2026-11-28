@@ -955,13 +955,17 @@ async function hydrateEventRows(
 /**
  * Retrieves a paginated list of published events with optional filtering.
  */
-export async function getEvents(params: EventFilters = {}): Promise<PaginatedResult<EventRecord>> {
+export async function getEvents(
+  params: EventFilters = {},
+  supabaseClient?: unknown
+): Promise<PaginatedResult<EventRecord>> {
   const page = Math.max(1, params.page || 1);
   const pageSize = Math.min(100, Math.max(1, params.limit || 50));
   const offset = (page - 1) * pageSize;
 
   try {
-    const supabase = await createClient();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const supabase = (supabaseClient !== undefined ? supabaseClient : (await createClient())) as any;
     if (!supabase) {
       if (process.env.NODE_ENV === "production") {
         return {

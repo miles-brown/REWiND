@@ -910,6 +910,7 @@ export interface GeographicHierarchySummary {
   totalVenues: number;
   totalAddresses: number;
   totalEvents: number;
+  isIncomplete?: boolean;
   error?: string | null;
 }
 
