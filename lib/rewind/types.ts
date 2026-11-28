@@ -847,6 +847,8 @@ export interface VenueNode {
   venueAreas?: VenueAreaNode[];
   eventCount: number;
   eventIds?: string[];
+  mergedPlaceIds?: string[];
+  mergedPlaceSlugs?: string[];
 }
 
 /**

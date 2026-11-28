@@ -2426,7 +2426,7 @@ export const GLOBAL_GAZETTEER_METADATA: Record<string, GazetteerVenueMetadata> =
     canonicalVenue: "Marine One (Sikorsky VH-3D / VH-92A)",
     venueType: "transport",
     isMobileVessel: true,
-    vesselType: "helicopter",
+    vesselType: "aircraft",
     homeBasePlaceId: "plc-mcaf-quantico",
     district: "Marine Helicopter Squadron One",
     city: "Quantico",
@@ -2652,6 +2652,8 @@ const GAZETTEER_ALIASES: Record<string, string> = {
   "maale adumim": "ma'ale adumim municipal complex",
   "prime minister’s official media channels": "prime minister's office",
   "prime minister's official media channels": "prime minister's office",
+  "air force one": "air force one (boeing vc-25a / sam 28000 & 29000)",
+  "marine one": "marine one (sikorsky vh-3d / vh-92a)",
 };
 
 for (const [alias, canonicalKey] of Object.entries(GAZETTEER_ALIASES)) {
@@ -2958,6 +2960,60 @@ export function getCanonicalVenueId(meta: {
   return `ven-${countrySlug}-${citySlug}-${venueSlug}`;
 }
 
+function canonicalizeHierarchyCityName(rawCity?: string | null): string {
+  const normalized = normalizeCityName((rawCity || "Unknown").trim());
+  const folded = normalizeGazetteerKey(normalized);
+  if (folded === "reykjavik") return "Reykjavik";
+  if (folded === "keflavik") return "Keflavik";
+  if (folded === "lod area") return "Lod";
+  if (folded === "wye") return "Queenstown";
+  return normalized || "Unknown";
+}
+
+function buildHierarchyCityKey(countryName: string, cityName: string): string {
+  return `${normalizeGazetteerKey(countryName)}::${normalizeGazetteerKey(canonicalizeHierarchyCityName(cityName))}`;
+}
+
+function resolveMatchedPlaceMetadata(p: {
+  venue?: string | null;
+  city?: string | null;
+  country?: string | null;
+}): GazetteerVenueMetadata | undefined {
+  const venueName = (p.venue || p.city || "Unknown").trim();
+  const dbCity = String(p.city || "Unknown");
+  const dbCountry = String(p.country || "Unknown");
+
+  const checkLocationMatches = (candidateMeta: GazetteerVenueMetadata | null | undefined) => {
+    if (!candidateMeta) return false;
+    if (candidateMeta.isMobileVessel) {
+      return true;
+    }
+    const cityOk =
+      !p.city ||
+      p.city === "Unknown" ||
+      p.city === "Location not established" ||
+      isSameCity(dbCity, candidateMeta.city);
+    const countryOk =
+      !p.country ||
+      p.country === "Unknown" ||
+      resolveCanonicalCountryName(dbCountry).toLowerCase() ===
+        resolveCanonicalCountryName(candidateMeta.country).toLowerCase();
+    return cityOk && countryOk;
+  };
+
+  const directCandidate = venueName ? resolveVenueMetadata(venueName) : null;
+  if (checkLocationMatches(directCandidate)) {
+    return directCandidate!;
+  }
+  if (directCandidate?.canonicalVenue) {
+    const canonicalCandidate = resolveVenueMetadata(directCandidate.canonicalVenue);
+    if (checkLocationMatches(canonicalCandidate)) {
+      return canonicalCandidate!;
+    }
+  }
+  return undefined;
+}
+
 /**
  * Retrieves the complete multi-tier geographical hierarchy from Supabase:
  * Country -> City -> Address -> Venue & Venue Areas, with documented event metrics.
@@ -3156,25 +3212,17 @@ export async function getGeographicHierarchyStrict(
   allEvents.forEach((e) => {
     const rawVenue = (e.venueName || "").trim();
     const venueNorm = rawVenue.toLowerCase();
-    const meta = venueNorm ? GLOBAL_GAZETTEER_METADATA[venueNorm] : undefined;
+    const meta = rawVenue
+      ? resolveMatchedPlaceMetadata({ venue: rawVenue, city: e.city, country: e.country })
+      : undefined;
     const canonicalVenueName = (meta?.canonicalVenue || rawVenue).trim();
     const canonicalVenueNorm = canonicalVenueName.toLowerCase();
     const eventId = e.id || e.slug || "";
 
     const eventCountryName = resolveCanonicalCountryName(e.country);
     const rawEventCity = (e.city || "Unknown").trim();
-    const normalizedEventCity = normalizeCityName(rawEventCity);
-    const eventCityName =
-      normalizedEventCity.toLowerCase() === "reykjavík"
-        ? "Reykjavik"
-        : normalizedEventCity.toLowerCase() === "keflavík"
-          ? "Keflavik"
-          : normalizedEventCity.toLowerCase() === "lod area"
-            ? "Lod"
-            : normalizedEventCity.toLowerCase() === "wye"
-              ? "Queenstown"
-              : normalizedEventCity;
-    const cityKey = `${eventCountryName}::${normalizeCityName(eventCityName)}`.toLowerCase();
+    const eventCityName = canonicalizeHierarchyCityName(rawEventCity);
+    const cityKey = buildHierarchyCityKey(eventCountryName, eventCityName);
 
     const vId = rawVenue ? `plc-${(e.city || "unknown").toLowerCase().replace(/\s+/g, "-")}-${rawVenue.toLowerCase().replace(/[^\w]/g, "-").slice(0, 20)}` : "";
     if (vId && eventId) {
@@ -3242,16 +3290,17 @@ export async function getGeographicHierarchyStrict(
   const cityAddressesMap = new Map<string, AddressNode[]>();
   const countryCitiesMap = new Map<string, CityNode[]>();
 
-  // Pre-calculate physical venue keys per city-venue name to detect duplicates with distinct physical addresses
+  // Pre-calculate physical venue keys per city-venue name using identical city/country normalization as the main loop
   const venuePhysicalKeysByName = new Map<string, Set<string>>();
   rawPlaces.forEach((p) => {
-    const rawCity = (p.city || "Unknown").trim();
-    const city = normalizeCityName(rawCity);
-    const country = resolveCanonicalCountryName(p.country);
-    const cityKey = `${country}::${city}`.toLowerCase();
-    const rawV = (p.venue || "").trim();
-    const meta = resolveVenueMetadata(rawV);
-    const cNorm = (meta?.canonicalVenue || rawV).trim().toLowerCase();
+    const venueName = (p.venue || p.city || "Unknown").trim();
+    const meta = resolveMatchedPlaceMetadata(p);
+    const resolvedRawCountry = p.country && p.country !== "Unknown" ? p.country : meta?.country || p.country;
+    const countryName = resolveCanonicalCountryName(resolvedRawCountry);
+    const rawCity = (p.city && p.city !== "Unknown" && p.city !== "Location not established" ? p.city : meta?.city || p.city || "Unknown").trim();
+    const cityName = canonicalizeHierarchyCityName(rawCity);
+    const cityKey = buildHierarchyCityKey(countryName, cityName);
+    const cNorm = (meta?.canonicalVenue || venueName).trim().toLowerCase();
     const isMobile = Boolean(meta?.isMobileVessel);
     const street = isMobile ? "" : sanitizePlaceSlug(meta?.streetAddress || p.streetAddress || "");
     const nameKey = `${cityKey}::${cNorm}`;
@@ -3263,29 +3312,7 @@ export async function getGeographicHierarchyStrict(
   rawPlaces.forEach((p) => {
     const venueName = (p.venue || p.city || "Unknown").trim();
     const venueNorm = venueName.toLowerCase();
-    const dbCity = String(p.city || "Unknown");
-    const dbCountry = String(p.country || "Unknown");
-
-    const checkLocationMatches = (candidateMeta: typeof GLOBAL_GAZETTEER_METADATA[string] | undefined) => {
-      if (!candidateMeta) return false;
-      if (candidateMeta.isMobileVessel) {
-        return true;
-      }
-      const cityOk = !p.city || p.city === "Unknown" || p.city === "Location not established" || isSameCity(dbCity, candidateMeta.city);
-      const countryOk = !p.country || p.country === "Unknown" || resolveCanonicalCountryName(dbCountry).toLowerCase() === resolveCanonicalCountryName(candidateMeta.country).toLowerCase();
-      return cityOk && countryOk;
-    };
-
-    const directCandidate = venueNorm ? GLOBAL_GAZETTEER_METADATA[venueNorm] : undefined;
-    const directMatches = checkLocationMatches(directCandidate);
-
-    let meta = directMatches ? directCandidate : undefined;
-    if (!meta && directCandidate?.canonicalVenue) {
-      const canonicalCandidate = GLOBAL_GAZETTEER_METADATA[directCandidate.canonicalVenue.toLowerCase()];
-      if (checkLocationMatches(canonicalCandidate)) {
-        meta = canonicalCandidate;
-      }
-    }
+    const meta = resolveMatchedPlaceMetadata(p);
 
     const canonicalVenueName = (meta?.canonicalVenue || venueName).trim();
     const canonicalVenueNorm = canonicalVenueName.toLowerCase();
@@ -3299,19 +3326,9 @@ export async function getGeographicHierarchyStrict(
     const countrySlug = sanitizePlaceSlug(countryName);
 
     const rawCity = (p.city && p.city !== "Unknown" && p.city !== "Location not established" ? p.city : meta?.city || p.city || "Unknown").trim();
-    const normalizedRawCity = normalizeCityName(rawCity);
-    const cityName =
-      normalizedRawCity.toLowerCase() === "reykjavík"
-        ? "Reykjavik"
-        : normalizedRawCity.toLowerCase() === "keflavík"
-          ? "Keflavik"
-          : normalizedRawCity.toLowerCase() === "lod area"
-            ? "Lod"
-            : normalizedRawCity.toLowerCase() === "wye"
-              ? "Queenstown"
-              : normalizedRawCity;
+    const cityName = canonicalizeHierarchyCityName(rawCity);
     const citySlug = getCanonicalCitySlug(countryName, cityName);
-    const cityCityKey = `${countryName}::${normalizeCityName(cityName)}`.toLowerCase();
+    const cityCityKey = buildHierarchyCityKey(countryName, cityName);
 
     const isMobileVessel = Boolean(meta?.isMobileVessel);
     const streetAddress = isMobileVessel ? null : (meta?.streetAddress || (p.streetAddress || null));
@@ -3389,13 +3406,17 @@ export async function getGeographicHierarchyStrict(
     const venueDedupKey = (meta?.canonicalVenue || !normStreet)
       ? `${cityCityKey}::${canonicalVenueNorm}`
       : `${cityCityKey}::${canonicalVenueNorm}::${normStreet}`;
+    const resolvedVenueSlug = sanitizePlaceSlug(p.slug || canonicalVenueName);
     if (!venuesMap.has(venueDedupKey)) {
       const dedupSet = new Set(currentVenueEventIds);
       venueDedupEventIdsMap.set(venueDedupKey, dedupSet);
 
+      const initialSlugs = Array.from(
+        new Set([p.slug, resolvedVenueSlug].filter((s): s is string => Boolean(s)))
+      );
       const venueNode: VenueNode = {
         id: p.id,
-        slug: sanitizePlaceSlug(p.slug || canonicalVenueName),
+        slug: resolvedVenueSlug,
         citySlug,
         name: canonicalVenueName,
         venueType,
@@ -3411,6 +3432,8 @@ export async function getGeographicHierarchyStrict(
         venueAreas,
         eventCount: dedupSet.size,
         eventIds: Array.from(dedupSet),
+        mergedPlaceIds: p.id ? [p.id] : [],
+        mergedPlaceSlugs: initialSlugs,
       };
       venuesMap.set(venueDedupKey, venueNode);
 
@@ -3424,6 +3447,21 @@ export async function getGeographicHierarchyStrict(
       venueDedupEventIdsMap.set(venueDedupKey, dedupSet);
       existingVenue.eventCount = dedupSet.size;
       existingVenue.eventIds = Array.from(dedupSet);
+
+      if (p.id) {
+        if (!existingVenue.mergedPlaceIds) existingVenue.mergedPlaceIds = [];
+        if (!existingVenue.mergedPlaceIds.includes(p.id)) {
+          existingVenue.mergedPlaceIds.push(p.id);
+        }
+      }
+      for (const candidateSlug of [p.slug, resolvedVenueSlug]) {
+        if (candidateSlug) {
+          if (!existingVenue.mergedPlaceSlugs) existingVenue.mergedPlaceSlugs = [];
+          if (!existingVenue.mergedPlaceSlugs.includes(candidateSlug)) {
+            existingVenue.mergedPlaceSlugs.push(candidateSlug);
+          }
+        }
+      }
 
       if (!existingVenue.streetAddress && streetAddress) {
         existingVenue.streetAddress = streetAddress;
@@ -3492,7 +3530,7 @@ export async function getGeographicHierarchyStrict(
     let vCount = 0;
     let aCount = 0;
     cities.forEach((city) => {
-      const cKey = `${c.name}::${city.name}`.toLowerCase();
+      const cKey = buildHierarchyCityKey(c.name, city.name);
       const venues = cityVenuesMap.get(cKey) || [];
       const addrs = cityAddressesMap.get(cKey) || [];
       city.venueCount = venues.length;
@@ -3510,7 +3548,7 @@ export async function getGeographicHierarchyStrict(
       const cities = (countryCitiesMap.get(country.slug) || [])
         .sort((a, b) => b.eventCount - a.eventCount || a.name.localeCompare(b.name))
         .map((city) => {
-          const cKey = `${country.name}::${city.name}`.toLowerCase();
+          const cKey = buildHierarchyCityKey(country.name, city.name);
           const venues = (cityVenuesMap.get(cKey) || []).sort((a, b) => b.eventCount - a.eventCount || a.name.localeCompare(b.name));
           const addresses = (cityAddressesMap.get(cKey) || []).sort((a, b) => b.eventCount - a.eventCount || a.formattedAddress.localeCompare(b.formattedAddress));
           return {
@@ -3748,14 +3786,18 @@ export async function getPlacesWithStatus(supabaseClient?: unknown): Promise<{ d
  * Retrieves a place by slug across all hierarchy tiers (Venue, Address, City, Country) along with all events.
  */
 export async function getPlaceBySlug(
-  slug: string
+  slug: string,
+  supabaseClient?: unknown
 ): Promise<{ data: { place: PlaceRecord; events: EventRecord[] } | null; error: string | null }> {
   if (!slug || !/^[a-zA-Z0-9_-]+$/.test(slug)) {
     return { data: null, error: "Invalid place slug" };
   }
 
   try {
-    const supabase = await createClient();
+    const supabase =
+      supabaseClient !== undefined
+        ? (supabaseClient as Awaited<ReturnType<typeof createClient>>)
+        : await createClient();
     if (!supabase) {
       // Fallback matching from gazetteer metadata and hierarchy
       const hierarchy = await getGeographicHierarchyStrict(null);
@@ -3796,6 +3838,9 @@ export async function getPlaceBySlug(
         const normSlug = normName.replace(/[^a-z0-9_-]+/g, "-").replace(/-+/g, "-");
         return (
           v.slug === slug ||
+          v.id === slug ||
+          v.mergedPlaceIds?.includes(slug) ||
+          v.mergedPlaceSlugs?.includes(slug) ||
           v.name.toLowerCase().replace(/[^\w]+/g, "-") === slug ||
           v.name.toLowerCase().replace(/\s+/g, "-") === slug ||
           normSlug === slug
@@ -3814,8 +3859,35 @@ export async function getPlaceBySlug(
           streetAddress: matchedVenue.streetAddress,
           venueAreas: matchedVenue.venueAreas,
         };
-        const eventsRes = await getEvents({ placeSlug: slug, limit: 100 });
-        return { data: { place, events: eventsRes.data || [] }, error: null };
+        const mergedEvents: EventRecord[] = [];
+        const seenFallbackEventIds = new Set<string>();
+        const lookupSlugs = Array.from(
+          new Set(
+            [
+              slug,
+              matchedVenue.slug,
+              matchedVenue.id,
+              ...(matchedVenue.mergedPlaceSlugs || []),
+              ...(matchedVenue.mergedPlaceIds || []),
+            ].filter((s): s is string => Boolean(s))
+          )
+        );
+        for (const qSlug of lookupSlugs) {
+          let page = 1;
+          while (true) {
+            const eventsRes = await getEvents({ placeSlug: qSlug, page, limit: 100 });
+            if (!eventsRes.data || eventsRes.data.length === 0) break;
+            for (const evt of eventsRes.data) {
+              if (!seenFallbackEventIds.has(evt.id)) {
+                seenFallbackEventIds.add(evt.id);
+                mergedEvents.push(evt);
+              }
+            }
+            if (page >= (eventsRes.totalPages || 1)) break;
+            page++;
+          }
+        }
+        return { data: { place, events: mergedEvents }, error: null };
       }
 
       const matchedAddress = hierarchy.allAddresses.find((a) => a.slug === slug);
@@ -3840,6 +3912,8 @@ export async function getPlaceBySlug(
     }
 
     let place: PlaceRecord | null = null;
+    let targetMergedDedupKey: string | null = null;
+    let targetMobileCanonicalNorm: string | null = null;
 
     const [{ data: p, error: placeError }, { data: v, error: venueError }] = await Promise.all([
       supabase.from("places").select("*").or(`slug.eq.${slug},id.eq.${slug}`).maybeSingle(),
@@ -3851,25 +3925,43 @@ export async function getPlaceBySlug(
 
     if (p) {
       const vName = String(p.venue || p.city || "");
-      const meta = GLOBAL_GAZETTEER_METADATA[vName.toLowerCase()];
-      const dbCity = String(p.city || "Unknown");
-      const dbCountry = String(p.country || "Unknown");
-      const locationMatches =
-        Boolean(meta) &&
-        (!p.city || isSameCity(dbCity, meta!.city)) &&
-        (!p.country || resolveCanonicalCountryName(dbCountry).toLowerCase() === resolveCanonicalCountryName(meta!.country).toLowerCase());
+      const meta = resolveMatchedPlaceMetadata({
+        venue: vName,
+        city: p.city,
+        country: p.country,
+      });
+      const isMobile = Boolean(meta?.isMobileVessel);
+      const resolvedRawCountry = p.country && p.country !== "Unknown" ? p.country : meta?.country || p.country;
+      const countryName = resolveCanonicalCountryName(resolvedRawCountry);
+      const rawCity = (p.city && p.city !== "Unknown" && p.city !== "Location not established" ? p.city : meta?.city || p.city || "Unknown").trim();
+      const cityName = canonicalizeHierarchyCityName(rawCity);
+      const cityKey = buildHierarchyCityKey(countryName, cityName);
+      const canonicalVenueName = ((meta?.canonicalVenue) || vName).trim();
+      const canonicalVenueNorm = canonicalVenueName.toLowerCase();
+      const streetAddress = isMobile ? null : (meta?.streetAddress || null);
+      const normStreet = streetAddress ? sanitizePlaceSlug(streetAddress) : "";
+      const isVenueRow = Boolean(p.venue) || (p.place_type !== "city" && p.place_type !== "country");
+
+      if (isVenueRow) {
+        if (isMobile && canonicalVenueNorm) {
+          targetMobileCanonicalNorm = canonicalVenueNorm;
+        }
+        targetMergedDedupKey = (meta?.canonicalVenue || !normStreet)
+          ? `${cityKey}::${canonicalVenueNorm}`
+          : `${cityKey}::${canonicalVenueNorm}::${normStreet}`;
+      }
 
       place = {
         id: p.id,
         slug: p.slug,
-        venue: (locationMatches && meta?.canonicalVenue) || p.venue,
-        city: (locationMatches && meta?.city) || p.city,
-        country: (locationMatches && meta?.country) || p.country,
-        latitude: p.latitude ?? (locationMatches ? (meta?.latitude ?? null) : null),
-        longitude: p.longitude ?? (locationMatches ? (meta?.longitude ?? null) : null),
-        placeType: (locationMatches && meta?.venueType) || p.place_type,
-        streetAddress: (locationMatches && meta?.streetAddress) || null,
-        venueAreas: (locationMatches && meta?.venueAreas) || [],
+        venue: (meta?.canonicalVenue) || p.venue,
+        city: isMobile ? cityName : ((meta?.city) || p.city),
+        country: isMobile ? countryName : ((meta?.country) || p.country),
+        latitude: p.latitude ?? (meta?.latitude ?? null),
+        longitude: p.longitude ?? (meta?.longitude ?? null),
+        placeType: (meta?.venueType) || p.place_type,
+        streetAddress,
+        venueAreas: (meta?.venueAreas) || [],
       };
     } else if (v) {
       let city = "Unknown";
@@ -3888,26 +3980,45 @@ export async function getPlaceBySlug(
           streetAddress = addr.formatted_english || null;
         }
       }
-      const meta = GLOBAL_GAZETTEER_METADATA[v.name.toLowerCase()];
-      const locationMatches =
-        Boolean(meta) &&
-        (city === "Unknown" || isSameCity(city, meta!.city)) &&
-        (country === "Unknown" || resolveCanonicalCountryName(country).toLowerCase() === resolveCanonicalCountryName(meta!.country).toLowerCase());
+      const meta = resolveMatchedPlaceMetadata({
+        venue: v.name,
+        city: city === "Unknown" ? null : city,
+        country: country === "Unknown" ? null : country,
+      });
+      const isMobile = Boolean(meta?.isMobileVessel);
+      const resolvedCountryName = resolveCanonicalCountryName(
+        country !== "Unknown" ? country : meta?.country || country
+      );
+      const resolvedCityName = canonicalizeHierarchyCityName(
+        city !== "Unknown" ? city : meta?.city || city
+      );
+      const cityKey = buildHierarchyCityKey(resolvedCountryName, resolvedCityName);
+      const canonicalVenueName = (meta?.canonicalVenue || v.name).trim();
+      const canonicalVenueNorm = canonicalVenueName.toLowerCase();
+      const finalStreetAddress = isMobile ? null : (meta?.streetAddress || streetAddress);
+      const normStreet = finalStreetAddress ? sanitizePlaceSlug(finalStreetAddress) : "";
+
+      if (isMobile && canonicalVenueNorm) {
+        targetMobileCanonicalNorm = canonicalVenueNorm;
+      }
+      targetMergedDedupKey = (meta?.canonicalVenue || !normStreet)
+        ? `${cityKey}::${canonicalVenueNorm}`
+        : `${cityKey}::${canonicalVenueNorm}::${normStreet}`;
 
       place = {
         id: v.id,
         slug: v.id.replace(/^plc-|^ven-/, ""),
-        venue: (locationMatches && meta?.canonicalVenue) || v.name,
-        city: (locationMatches && meta?.city) || city,
-        country: (locationMatches && meta?.country) || country,
-        latitude: v.latitude ?? (locationMatches ? (meta?.latitude ?? null) : null),
-        longitude: v.longitude ?? (locationMatches ? (meta?.longitude ?? null) : null),
-        placeType: (locationMatches && meta?.venueType) || "venue",
-        streetAddress: (locationMatches && meta?.streetAddress) || streetAddress,
-        venueAreas: (locationMatches && meta?.venueAreas) || [],
+        venue: (meta?.canonicalVenue) || v.name,
+        city: isMobile ? resolvedCityName : ((meta?.city) || resolvedCityName),
+        country: isMobile ? resolvedCountryName : ((meta?.country) || resolvedCountryName),
+        latitude: v.latitude ?? (meta?.latitude ?? null),
+        longitude: v.longitude ?? (meta?.longitude ?? null),
+        placeType: (meta?.venueType) || "venue",
+        streetAddress: finalStreetAddress,
+        venueAreas: (meta?.venueAreas) || [],
       };
     } else {
-      // Check if slug matches a Country or City
+      // Check if slug matches a Country, City, or Merged Venue from the hierarchy
       const hierarchy = await getGeographicHierarchyStrict(supabase);
       const matchedCountry = hierarchy.allCountries.find((c) => c.slug === slug);
       if (matchedCountry) {
@@ -3934,6 +4045,28 @@ export async function getPlaceBySlug(
             placeType: "city",
             geographicLevel: "city",
           };
+        } else {
+          const matchedVenue = hierarchy.allVenues.find(
+            (ven) =>
+              ven.slug === slug ||
+              ven.id === slug ||
+              ven.mergedPlaceIds?.includes(slug) ||
+              ven.mergedPlaceSlugs?.includes(slug)
+          );
+          if (matchedVenue) {
+            place = {
+              id: matchedVenue.id,
+              slug: matchedVenue.slug,
+              venue: matchedVenue.name,
+              city: matchedVenue.city,
+              country: matchedVenue.country,
+              latitude: matchedVenue.latitude,
+              longitude: matchedVenue.longitude,
+              placeType: matchedVenue.venueType,
+              streetAddress: matchedVenue.streetAddress,
+              venueAreas: matchedVenue.venueAreas,
+            };
+          }
         }
       }
     }
@@ -3942,8 +4075,11 @@ export async function getPlaceBySlug(
 
     const allEvents: EventRecord[] = [];
     const eventIdsSeen = new Set<string>();
+    const queriedSlugs = new Set<string>();
 
     const fetchEventsForSlug = async (querySlug: string) => {
+      if (!querySlug || queriedSlugs.has(querySlug)) return;
+      queriedSlugs.add(querySlug);
       let page = 1;
       while (true) {
         const eventsResult = await getEvents({ placeSlug: querySlug, page, limit: 100 });
@@ -3963,31 +4099,56 @@ export async function getPlaceBySlug(
     };
 
     await fetchEventsForSlug(slug);
+    if (place.slug && place.slug !== slug) {
+      await fetchEventsForSlug(place.slug);
+    }
+    if (place.id && place.id !== slug) {
+      await fetchEventsForSlug(place.id);
+    }
 
-    // If this place was resolved from a venue/place row, also include events from merged sibling place rows
-    if (p && supabase) {
-      let query = supabase
+    // If this place represents a venue, also include events from all sibling place rows sharing the same canonical country + city + venue identity
+    if ((targetMergedDedupKey || targetMobileCanonicalNorm) && supabase) {
+      const { data: candidatePlaces, error: siblingError } = await supabase
         .from("places")
-        .select("id, slug")
-        .eq("city", p.city)
-        .eq("venue", p.venue);
-
-      if (p.country) {
-        query = query.eq("country", p.country);
-      }
-
-      const { data: siblingPlaces, error: siblingError } = await query;
+        .select("id, slug, venue, city, country, place_type");
       if (siblingError) {
         throw new Error(siblingError.message || "Failed to query sibling places");
       }
 
-      if (siblingPlaces && siblingPlaces.length > 0) {
-        for (const sib of siblingPlaces) {
-          if (sib.slug && sib.slug !== slug) {
-            await fetchEventsForSlug(sib.slug);
+      if (candidatePlaces && candidatePlaces.length > 0) {
+        for (const cand of candidatePlaces) {
+          const isCandVenue = Boolean(cand.venue) || (cand.place_type !== "city" && cand.place_type !== "country");
+          if (!isCandVenue) continue;
+          const candVenueName = String(cand.venue || cand.city || "").trim();
+          const candMeta = resolveMatchedPlaceMetadata({
+            venue: candVenueName,
+            city: cand.city,
+            country: cand.country,
+          });
+          const candIsMobile = Boolean(candMeta?.isMobileVessel);
+          const candCanonicalVenueNorm = ((candMeta?.canonicalVenue) || candVenueName).trim().toLowerCase();
+
+          if (targetMobileCanonicalNorm) {
+            if (candIsMobile && candCanonicalVenueNorm === targetMobileCanonicalNorm) {
+              if (cand.slug) await fetchEventsForSlug(cand.slug);
+              if (cand.id) await fetchEventsForSlug(cand.id);
+            }
+            continue;
           }
-          if (sib.id && sib.id !== slug && sib.id !== p.id) {
-            await fetchEventsForSlug(sib.id);
+
+          const candRawCountry = cand.country && cand.country !== "Unknown" ? cand.country : candMeta?.country || cand.country;
+          const candCountryName = resolveCanonicalCountryName(candRawCountry);
+          const candRawCity = (cand.city && cand.city !== "Unknown" && cand.city !== "Location not established" ? cand.city : candMeta?.city || cand.city || "Unknown").trim();
+          const candCityName = canonicalizeHierarchyCityName(candRawCity);
+          const candCityKey = buildHierarchyCityKey(candCountryName, candCityName);
+          const candStreet = candIsMobile ? "" : sanitizePlaceSlug(candMeta?.streetAddress || "");
+          const candDedupKey = (candMeta?.canonicalVenue || !candStreet)
+            ? `${candCityKey}::${candCanonicalVenueNorm}`
+            : `${candCityKey}::${candCanonicalVenueNorm}::${candStreet}`;
+
+          if (candDedupKey === targetMergedDedupKey) {
+            if (cand.slug) await fetchEventsForSlug(cand.slug);
+            if (cand.id) await fetchEventsForSlug(cand.id);
           }
         }
       }

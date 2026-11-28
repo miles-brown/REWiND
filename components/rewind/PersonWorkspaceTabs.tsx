@@ -15,6 +15,7 @@ import type { EventRecord, PersonRecord } from "@/lib/rewind";
 import type { PersonRoleRecord } from "@/lib/rewind/roles";
 import type { PersonMilestoneRecord } from "@/lib/rewind/milestones";
 import { extractYearFromDate } from "@/lib/rewind/dates";
+import { filterDistinctAwards } from "@/lib/rewind/utils";
 import { PersonTimeline } from "./PersonTimeline";
 import { RolesTimeline } from "./RolesTimeline";
 import { MilestonesTimeline } from "./MilestonesTimeline";
@@ -65,7 +66,8 @@ export function PersonWorkspaceTabs({
     return cTitle && !roles.some((r) => r.title.toLowerCase().trim() === cTitle);
   });
   const rolesCount = roles.length + distinctCareer.length;
-  const milestonesCount = (milestones.length || 0) + (person.awards?.length || 0);
+  const distinctAwards = filterDistinctAwards(milestones, person.awards);
+  const milestonesCount = (milestones.length || 0) + distinctAwards.length;
 
   const tabs: { id: WorkspaceTab; label: string; icon: typeof Calendar; count?: number }[] = [
     { id: "events", label: "Events Chronology", icon: Calendar, count: records.length },

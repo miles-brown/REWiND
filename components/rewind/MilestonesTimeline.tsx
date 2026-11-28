@@ -3,6 +3,7 @@
 import { Award, BarChart3, CheckCircle2, ShieldCheck, Trophy } from "lucide-react";
 import type { PersonMilestoneRecord } from "@/lib/rewind/milestones";
 import type { PersonAward } from "@/lib/rewind/types";
+import { filterDistinctAwards } from "@/lib/rewind/utils";
 
 export function MilestonesTimeline({
   milestones,
@@ -11,7 +12,8 @@ export function MilestonesTimeline({
   milestones: PersonMilestoneRecord[];
   awards?: PersonAward[];
 }) {
-  const hasItems = milestones.length > 0 || awards.length > 0;
+  const distinctAwards = filterDistinctAwards(milestones, awards);
+  const hasItems = milestones.length > 0 || distinctAwards.length > 0;
 
   if (!hasItems) {
     return (
@@ -72,7 +74,7 @@ export function MilestonesTimeline({
         })}
 
         {/* Structured awards records */}
-        {awards.map((a) => {
+        {distinctAwards.map((a) => {
           const yearVal = a.awardYear || (a as { yearReceived?: string }).yearReceived;
           return (
             <div key={a.id} className="milestone-card award-card" role="listitem">

@@ -330,7 +330,7 @@ export function PeopleDirectory({
             if (houseName.includes("bourbon") && (text.includes("bourbon") || text.includes("borbón") || text.includes("spanish royal"))) return true;
             if (houseName.includes("windsor") && (text.includes("windsor") || text.includes("british royal"))) return true;
             if (houseName.includes("belgium") && (text.includes("belgi") || text.includes("saxe-coburg"))) return true;
-            if (houseName.includes("orange") && text.includes("orange")) return true;
+            if (houseName.includes("orange") && (text.includes("orange-nassau") || text.includes("house of orange") || text.includes("oranje") || text.includes("dutch royal"))) return true;
             if (houseName.includes("bernadotte") && text.includes("bernadotte")) return true;
             if (houseName.includes("glücksburg") && (text.includes("glücksburg") || text.includes("glucksburg"))) return true;
             if (houseName.includes("grimaldi") && text.includes("grimaldi")) return true;
@@ -353,6 +353,15 @@ export function PeopleDirectory({
     nationalityFilter !== "all" ||
     categoryFilter !== "all" ||
     statusFilter !== "all";
+
+  const handleCategoryChange = (nextCategory: string) => {
+    setCategoryFilter(nextCategory);
+    if (nextCategory === "monarch-royal") {
+      setGroupByCountry(true);
+    } else if (nextCategory === "all") {
+      setGroupByCountry(false);
+    }
+  };
 
   const handleResetFilters = () => {
     setQuery("");
@@ -612,10 +621,7 @@ export function PeopleDirectory({
         >
           <button
             type="button"
-            onClick={() => {
-              setCategoryFilter("all");
-              setGroupByCountry(false);
-            }}
+            onClick={() => handleCategoryChange("all")}
             aria-pressed={categoryFilter === "all"}
             style={{
               padding: "0.35rem 0.75rem",
@@ -636,12 +642,7 @@ export function PeopleDirectory({
               <button
                 key={c.category}
                 type="button"
-                onClick={() => {
-                  setCategoryFilter(c.category);
-                  if (c.category === "monarch-royal") {
-                    setGroupByCountry(true);
-                  }
-                }}
+                onClick={() => handleCategoryChange(c.category)}
                 aria-pressed={isSelected}
                 style={{
                   padding: "0.35rem 0.75rem",
@@ -679,13 +680,7 @@ export function PeopleDirectory({
             <select
               aria-label="Filter by category"
               value={categoryFilter}
-              onChange={(e) => {
-                const val = e.target.value;
-                setCategoryFilter(val);
-                if (val === "monarch-royal") {
-                  setGroupByCountry(true);
-                }
-              }}
+              onChange={(e) => handleCategoryChange(e.target.value)}
               style={{
                 padding: "0.4rem 0.65rem",
                 background: "rgba(0, 0, 0, 0.35)",

@@ -276,10 +276,10 @@ export function extractPersonNameParts(person: {
     }
   }
 
-  // When sorting royals, remove regnal ordinal tokens wherever they occur (e.g. "King Carl XVI Gustaf" -> "Carl Gustaf")
+  // When sorting royals or royal-titled figures, remove regnal ordinal tokens wherever they occur (e.g. "King Carl XVI Gustaf" -> "Carl Gustaf")
   const cleanTokens = tokens
     .slice(startIndex, endIndex)
-    .filter((tok) => !isRoyal || !REGNAL_ORDINAL_REGEX.test(tok));
+    .filter((tok) => !(isRoyal || hasRoyalTitlePrefix) || !REGNAL_ORDINAL_REGEX.test(tok));
 
   if (cleanTokens.length === 0) {
     return { firstName: tokens[0] || displayName, lastName: tokens[tokens.length - 1] || displayName, displayName };
@@ -309,7 +309,60 @@ export function extractPersonNameParts(person: {
   return { firstName, lastName, displayName };
 }
 
-import type { EventRecord, PersonRecord } from "./types";
+import type { EventRecord, PersonAward, PersonRecord } from "./types";
+
+const GENERIC_HONOR_STOPWORDS = new Set([
+  "award", "awarded", "citation", "commendation", "conferred", "decorated",
+  "decoration", "distinguished", "for", "from", "honor", "honour", "honors",
+  "honours", "medal", "merit", "national", "order", "prize", "recognition",
+  "recipient", "service", "services", "state", "the", "with", "and", "during",
+]);
+
+/**
+ * Filters structured awards to exclude honors already represented in milestones,
+ * preventing double-counting of identical decorations across Record Summary and workspace tabs.
+ */
+export function filterDistinctAwards<T extends Partial<PersonAward> & { title?: string; yearReceived?: string | number; citation?: string }>(
+  milestones: Array<{ id?: string | number; title: string; category?: string; date?: string | null; year?: number | null; description?: string | null }>,
+  awards?: T[] | null
+): T[] {
+  if (!awards || awards.length === 0) return [];
+  if (!milestones || milestones.length === 0) return [...awards];
+
+  return awards.filter((award) => {
+    const aName = (award.awardName || award.title || "").toLowerCase().trim();
+    const aYear = String(award.awardYear ?? award.yearReceived ?? "").trim().slice(0, 4);
+    const aCitation = (award.citationReason || award.citation || "").toLowerCase().trim();
+    const awardTokens = `${aName} ${aCitation}`
+      .replace(/[^a-z0-9\s]/g, " ")
+      .split(/\s+/)
+      .filter((tok) => tok.length >= 4 && !GENERIC_HONOR_STOPWORDS.has(tok));
+
+    return !milestones.some((m) => {
+      if (award.id && m.id && String(award.id) === String(m.id)) return true;
+      const mTitle = (m.title || "").toLowerCase().trim();
+      if (aName && mTitle === aName) return true;
+
+      const mYear = m.year ? String(m.year).slice(0, 4) : (m.date || "").slice(0, 4);
+      if (m.category === "honor" && aYear.length === 4 && mYear === aYear) {
+        const mText = `${mTitle} ${(m.description || "").toLowerCase()}`;
+        if (aName && mText.includes(aName)) return true;
+        const mTokenSet = new Set(
+          mText
+            .replace(/[^a-z0-9\s]/g, " ")
+            .split(/\s+/)
+            .filter((tok) => tok.length >= 4 && !GENERIC_HONOR_STOPWORDS.has(tok))
+        );
+        let sharedCount = 0;
+        for (const tok of new Set(awardTokens)) {
+          if (mTokenSet.has(tok)) sharedCount++;
+        }
+        if (sharedCount >= 2) return true;
+      }
+      return false;
+    });
+  });
+}
 
 /**
  * Checks whether a participant's attendance record qualifies as verified physical presence.

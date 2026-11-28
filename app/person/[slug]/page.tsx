@@ -13,6 +13,7 @@ import {
   Users,
 } from "lucide-react";
 import { getPersonTimelineWithStatus, getPersonRoles, getPersonMilestones, getMonogram } from "@/lib/rewind";
+import { filterDistinctAwards } from "@/lib/rewind/utils";
 import { PersonWorkspaceTabs } from "@/components/rewind/PersonWorkspaceTabs";
 import { ErrorBoundary } from "@/components/ui/error-boundary";
 
@@ -74,7 +75,18 @@ export default async function PersonPage({
   }
   if (!timelineData) notFound();
 
-  const { person, events: linked, years } = timelineData;
+  const { person, events: rawEvents } = timelineData;
+  // Exclude retracted events so timeline totals, coverage denominator, confidence tier, and breakdowns share one consistent population
+  const linked = rawEvents.filter(
+    (e) => (e.verificationStatus as string) !== "retracted"
+  );
+  const years = Array.from(
+    new Set(
+      linked
+        .map((e) => Number(e.startDate.slice(0, 4)))
+        .filter((y) => Number.isFinite(y) && y > 0)
+    )
+  ).sort((a, b) => a - b);
   const cities = Array.from(new Set(linked.map((e) => e.city).filter(Boolean)));
   const hasChronology = linked.length > 0;
 
@@ -125,14 +137,18 @@ export default async function PersonPage({
     return cTitle && !roles.some((r) => r.title.toLowerCase().trim() === cTitle);
   });
   const rolesCount = roles.length + distinctCareer.length;
-  const milestonesCount = (milestones.length || 0) + (person.awards?.length || 0);
+  const distinctAwards = filterDistinctAwards(milestones, person.awards);
+  const milestonesCount = (milestones.length || 0) + distinctAwards.length;
 
-  // Evidentiary Verification & Coverage metrics
+  // Primary Source Coverage & Verification Breakdown (consistent population across linked events)
   const verifiedCount = linked.filter((e) => e.verificationStatus === "verified").length;
   const provisionalCount = linked.filter((e) => e.verificationStatus === "provisional").length;
   const disputedCount = linked.filter((e) => e.verificationStatus === "disputed").length;
   const unverifiedCount = linked.filter(
-    (e) => (e as { verificationStatus?: string }).verificationStatus === "unverified" || (e as { verificationStatus?: string }).verificationStatus === "retracted"
+    (e) =>
+      e.verificationStatus !== "verified" &&
+      e.verificationStatus !== "provisional" &&
+      e.verificationStatus !== "disputed"
   ).length;
   const verifiedPercent = hasChronology && linked.length > 0
     ? verifiedCount === linked.length && disputedCount === 0 && provisionalCount === 0 && unverifiedCount === 0
@@ -225,10 +241,10 @@ export default async function PersonPage({
             </div>
           </div>
 
-          {/* Chronology Evidentiary Verification Status */}
-          <div className="telemetry-accuracy-section" aria-label="Chronology evidentiary verification status">
+          {/* Chronology Source Coverage & Verification Breakdown */}
+          <div className="telemetry-accuracy-section" aria-label="Chronology primary source coverage">
             <div className="telemetry-accuracy-header">
-              <span className="telemetry-accuracy-title">Chronology Evidentiary Verification</span>
+              <span className="telemetry-accuracy-title">Primary Source Coverage</span>
               <span className={`telemetry-accuracy-badge ${!hasChronology || confidenceLevel === "Limited" ? "limited" : ""}`}>
                 {!hasChronology || confidenceLevel === "Limited" ? (
                   <Shield size={12} aria-hidden="true" />
@@ -237,7 +253,7 @@ export default async function PersonPage({
                 )}
                 <span>
                   {hasChronology && verifiedPercent !== null
-                    ? `${verifiedPercent}% Source-Verified (${confidenceLevel})`
+                    ? `${verifiedPercent}% Primary-Source Coverage (${confidenceLevel})`
                     : "No Chronology Evidenced"}
                 </span>
               </span>
@@ -247,11 +263,11 @@ export default async function PersonPage({
               <div
                 className="telemetry-confidence-bar"
                 role="meter"
-                aria-label="Chronology evidentiary verification percentage"
+                aria-label="Chronology primary source coverage percentage"
                 aria-valuenow={verifiedPercent}
                 aria-valuemin={0}
                 aria-valuemax={100}
-                aria-valuetext={`${verifiedPercent}% verified chronology, ${confidenceLevel} confidence`}
+                aria-valuetext={`${verifiedPercent}% primary-source coverage, ${confidenceLevel} confidence`}
               >
                 <div
                   className="bar-fill verified"

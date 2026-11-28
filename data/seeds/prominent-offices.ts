@@ -465,12 +465,25 @@ export const prominentOfficesSeed: ProminentOffice[] = [
         name: "Sir Keir Starmer",
         personSlug: "keir-starmer",
         startDate: "2024-07-05",
+        endDate: "2026-07-20",
+        isCurrent: false,
+        party: "Labour",
+        era: "2020s",
+        summary: "Former Director of Public Prosecutions; returned Labour to government with a 174-seat parliamentary majority, instituting planning reforms, energy transition bodies, and renewed European diplomatic engagement before stepping down in July 2026.",
+        keyEvents: ["2024 UK General Election Victory", "2024 Blenheim Palace European Political Community Summit"]
+      },
+      {
+        ordinal: 59,
+        ordinalLabel: "59th Prime Minister",
+        name: "Andy Burnham",
+        personSlug: null,
+        startDate: "2026-07-20",
         endDate: null,
         isCurrent: true,
         party: "Labour",
         era: "2020s–Present",
-        summary: "Former Director of Public Prosecutions; returned Labour to government with a 174-seat parliamentary majority, instituting planning reforms, energy transition bodies, and renewed European diplomatic engagement.",
-        keyEvents: ["2024 UK General Election Victory", "2024 Blenheim Palace European Political Community Summit"]
+        summary: "Former Cabinet minister and Mayor of Greater Manchester; returned to the House of Commons and succeeded Sir Keir Starmer as Leader of the Labour Party and Prime Minister in July 2026 on a programme of constitutional devolution and state reform.",
+        keyEvents: ["2026 Labour Party Leadership Election", "2026 Assumption of Premiership at 10 Downing Street"]
       }
     ]
   },
@@ -1105,12 +1118,25 @@ export const prominentOfficesSeed: ProminentOffice[] = [
         name: "Olaf Scholz",
         personSlug: "olaf-scholz",
         startDate: "2021-12-08",
-        endDate: null,
-        isCurrent: true,
+        endDate: "2025-05-06",
+        isCurrent: false,
         party: "SPD",
-        era: "2020s–Present",
+        era: "2020s",
         summary: "Former Vice-Chancellor and Finance Minister; proclaimed the historic 'Zeitenwende' (turning point) defense and foreign policy doctrine following the 2022 Russian invasion of Ukraine, creating a €100 billion special defense fund.",
         keyEvents: ["2022 Zeitenwende Landmark Address", "2022 Transformation of German Energy Independence"]
+      },
+      {
+        ordinal: 10,
+        ordinalLabel: "10th Federal Chancellor",
+        name: "Friedrich Merz",
+        personSlug: null,
+        startDate: "2025-05-06",
+        endDate: null,
+        isCurrent: true,
+        party: "CDU",
+        era: "2020s–Present",
+        summary: "Christian Democratic Union leader elected 10th post-war Federal Chancellor in May 2025 at the head of a CDU/CSU–SPD coalition, prioritizing European defense readiness, fiscal modernization, and industrial competitiveness.",
+        keyEvents: ["2025 German Federal Election Victory", "2025 Election as 10th Federal Chancellor"]
       }
     ]
   },
@@ -1364,12 +1390,25 @@ export const prominentOfficesSeed: ProminentOffice[] = [
         name: "Pope Francis",
         personSlug: "pope-francis",
         startDate: "2013-03-13",
+        endDate: "2025-04-21",
+        isCurrent: false,
+        party: "Holy See",
+        era: "2010s–2020s",
+        summary: "First pope from the Americas, first from the Southern Hemisphere, and first Jesuit pope; authored 'Laudato si'' on integral ecology and 'Fratelli tutti' on human fraternity; championed Church synodality and marginalized peoples until his death in April 2025.",
+        keyEvents: ["2013 Election of First Jesuit Pope", "2015 'Laudato si'' Environmental Encyclical", "2019 Document on Human Fraternity Signed in Abu Dhabi"]
+      },
+      {
+        ordinal: 267,
+        ordinalLabel: "267th Pope",
+        name: "Pope Leo XIV",
+        personSlug: null,
+        startDate: "2025-05-08",
         endDate: null,
         isCurrent: true,
         party: "Holy See",
-        era: "2010s–Present",
-        summary: "First pope from the Americas, first from the Southern Hemisphere, and first Jesuit pope; authored 'Laudato si'' on integral ecology and 'Fratelli tutti' on human fraternity; championed Church synodality and marginalized peoples.",
-        keyEvents: ["2013 Election of First Jesuit Pope", "2015 'Laudato si'' Environmental Encyclical", "2019 Document on Human Fraternity Signed in Abu Dhabi"]
+        era: "2020s–Present",
+        summary: "Born Robert Francis Prevost in Chicago; Augustinian missionary bishop in Peru and Prefect of the Dicastery for Bishops; elected 267th Bishop of Rome following the May 2025 papal conclave as the first North American-born pontiff.",
+        keyEvents: ["2025 Papal Conclave Election", "2025 Papal Inauguration Mass in St. Peter's Square"]
       }
     ]
   }

@@ -23,7 +23,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import type { EventRecord, GeographicHierarchyTree, VenueNode } from "@/lib/rewind";
-import { getCanonicalCitySlug } from "@/lib/rewind/utils";
+import { getCanonicalCitySlug, sanitizePlaceSlug } from "@/lib/rewind/utils";
 import { MapGraphic } from "./MapGraphic";
 
 export type HierarchyTab = "tree" | "countries" | "cities" | "venues" | "addresses";
@@ -268,7 +268,7 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
   const availableCities = useMemo(() => {
     if (selectedCountry === "all") return hierarchy.allCities;
     return hierarchy.allCities.filter(
-      (c) => c.country.toLowerCase().replace(/\s+/g, "-") === selectedCountry
+      (c) => sanitizePlaceSlug(c.country) === selectedCountry
     );
   }, [hierarchy.allCities, selectedCountry]);
 
@@ -294,7 +294,7 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
     let result = hierarchy.allCities;
     if (selectedCountry !== "all") {
       result = result.filter(
-        (c) => c.country.toLowerCase().replace(/\s+/g, "-") === selectedCountry
+        (c) => sanitizePlaceSlug(c.country) === selectedCountry
       );
     }
     if (selectedCity !== "all") {
@@ -1462,8 +1462,37 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
                   selected={activeSelectedMapVenueId}
                   onSelect={(id) => {
                     setSelectedMapVenueId(id);
-                    const el = document.getElementById(`venue-card-${id}`);
-                    if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+                    const existingEl = document.getElementById(`venue-card-${id}`);
+                    if (existingEl) {
+                      existingEl.scrollIntoView({ behavior: "smooth", block: "center" });
+                      return;
+                    }
+                    const targetVenue = filteredVenues.find(
+                      (v) => v.id === id || v.slug === id
+                    );
+                    if (targetVenue) {
+                      const countrySlug = sanitizePlaceSlug(targetVenue.country);
+                      const citySlug =
+                        targetVenue.citySlug ||
+                        getCanonicalCitySlug(targetVenue.country, targetVenue.city);
+                      setExpandedCountries((prev) => {
+                        if (prev.has(countrySlug)) return prev;
+                        const next = new Set(prev);
+                        next.add(countrySlug);
+                        return next;
+                      });
+                      setExpandedCities((prev) => {
+                        if (prev.has(citySlug)) return prev;
+                        const next = new Set(prev);
+                        next.add(citySlug);
+                        return next;
+                      });
+                      requestAnimationFrame(() => {
+                        document
+                          .getElementById(`venue-card-${targetVenue.id}`)
+                          ?.scrollIntoView({ behavior: "smooth", block: "center" });
+                      });
+                    }
                   }}
                 />
               </div>
