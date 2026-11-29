@@ -119,7 +119,7 @@ export function normalizeRemoteLocation(value: unknown): RemoteLocation | undefi
       : null;
   const connectionType =
     typeof raw.connectionType === "string" &&
-    VALID_REMOTE_CONNECTION_TYPES.has(raw.connectionType as RemoteConnectionType)
+      VALID_REMOTE_CONNECTION_TYPES.has(raw.connectionType as RemoteConnectionType)
       ? (raw.connectionType as RemoteConnectionType)
       : undefined;
 
@@ -165,8 +165,8 @@ export function allowsPrincipalCoordinateFallback(rawRemote: unknown): boolean {
     typeof raw.publicVisibility === "string"
       ? raw.publicVisibility.trim()
       : typeof raw.public_visibility === "string"
-      ? raw.public_visibility.trim()
-      : "";
+        ? raw.public_visibility.trim()
+        : "";
   if (!vis) {
     return true;
   }
@@ -414,6 +414,48 @@ export function getFallbackEventsResult(params: EventFilters = {}): PaginatedRes
     );
   }
 
+  if (params.placeId) {
+    if (!/^[a-zA-Z0-9_-]+$/.test(params.placeId)) {
+      return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
+    }
+    filtered = filtered.filter((e) => (e as { placeId?: string | null }).placeId === params.placeId);
+  }
+
+  if (params.venueId) {
+    if (!/^[a-zA-Z0-9_-]+$/.test(params.venueId)) {
+      return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
+    }
+    filtered = filtered.filter((e) => (e as { venueId?: string | null }).venueId === params.venueId);
+  }
+
+  if (params.addressIds) {
+    const validIds = params.addressIds.filter((id) => /^[a-zA-Z0-9_-]+$/.test(id));
+    if (validIds.length === 0) {
+      return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
+    }
+    const idSet = new Set(validIds);
+    filtered = filtered.filter((e) => {
+      const aId = (e as { addressId?: string | null }).addressId;
+      return Boolean(aId && idSet.has(aId));
+    });
+  }
+
+  if (params.legacyAddressQuery) {
+    const streetTerm = params.legacyAddressQuery.streetAddress.trim().toLowerCase();
+    const cityTerm = (params.legacyAddressQuery.city || "").trim().toLowerCase();
+    if (!streetTerm) {
+      return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
+    }
+    filtered = filtered.filter((e) => {
+      if ((e as { addressId?: string | null }).addressId) return false;
+      if (!e.address || !e.address.toLowerCase().includes(streetTerm)) return false;
+      if (cityTerm && cityTerm !== "unknown") {
+        return Boolean(e.city && e.city.toLowerCase() === cityTerm);
+      }
+      return true;
+    });
+  }
+
   if (params.placeSlug) {
     filtered = filtered.filter((e) => {
       const slug = `${(e.city || "unknown").toLowerCase().replace(/\s+/g, "-")}-${(e.venueName || "general").toLowerCase().replace(/[^\w]/g, "-").slice(0, 20)}`;
@@ -511,10 +553,10 @@ export function mapDatabaseEvent(
   const directLng = typeof place.longitude === "number" ? place.longitude : typeof row.longitude === "number" ? row.longitude : null;
   const gazetteerMatch = (directLat == null || directLng == null)
     ? resolveGazetteerCoordinates({
-        venue: place.venue || rowVenue,
-        city: place.city || rowCity,
-        country: place.country || rowCountry,
-      })
+      venue: place.venue || rowVenue,
+      city: place.city || rowCity,
+      country: place.country || rowCountry,
+    })
     : null;
   const finalLat = directLat ?? gazetteerMatch?.latitude ?? null;
   const finalLng = directLng ?? gazetteerMatch?.longitude ?? null;
@@ -523,8 +565,8 @@ export function mapDatabaseEvent(
     (!row.location_precision && gazetteerMatch?.source === "city" && derivedPrecision === "venue")
       ? "city"
       : (finalLat == null || finalLng == null) && derivedPrecision === "venue"
-      ? "unknown"
-      : derivedPrecision;
+        ? "unknown"
+        : derivedPrecision;
   const sources = sourceEntitiesMap
     ? sourceIds.map((sId) => sourceEntitiesMap.get(sId)).filter((s): s is SourceRecord => Boolean(s))
     : [];
@@ -571,8 +613,8 @@ export function mapDatabaseEvent(
     reviewedAt: row.reviewed_at
       ? String(row.reviewed_at)
       : row.reviewedAt
-      ? String(row.reviewedAt)
-      : undefined,
+        ? String(row.reviewedAt)
+        : undefined,
     sourceIds: Array.isArray(sourceIds) ? sourceIds : [],
     sources: sources,
     participants: Array.isArray(participants) ? participants : [],
@@ -955,13 +997,17 @@ async function hydrateEventRows(
 /**
  * Retrieves a paginated list of published events with optional filtering.
  */
-export async function getEvents(params: EventFilters = {}): Promise<PaginatedResult<EventRecord>> {
+export async function getEvents(
+  params: EventFilters = {},
+  supabaseClient?: unknown
+): Promise<PaginatedResult<EventRecord>> {
   const page = Math.max(1, params.page || 1);
   const pageSize = Math.min(100, Math.max(1, params.limit || 50));
   const offset = (page - 1) * pageSize;
 
   try {
-    const supabase = await createClient();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const supabase = (supabaseClient !== undefined ? supabaseClient : (await createClient())) as any;
     if (!supabase) {
       if (process.env.NODE_ENV === "production") {
         return {
@@ -1039,6 +1085,55 @@ export async function getEvents(params: EventFilters = {}): Promise<PaginatedRes
       }
 
       query = query.eq("event_people.person_id", personData.id);
+    }
+
+    if (params.placeId) {
+      if (!/^[a-zA-Z0-9_-]+$/.test(params.placeId)) {
+        return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
+      }
+      query = query.eq("place_id", params.placeId);
+    }
+
+    if (params.venueId) {
+      if (!/^[a-zA-Z0-9_-]+$/.test(params.venueId)) {
+        return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
+      }
+      query = query.eq("venue_id", params.venueId);
+    }
+
+    if (params.addressIds) {
+      const validAddressIds = params.addressIds.filter((id) => /^[a-zA-Z0-9_-]+$/.test(id));
+      if (validAddressIds.length === 0) {
+        return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
+      }
+      if (validAddressIds.length === 1) {
+        query = query.eq("address_id", validAddressIds[0]);
+      } else if (typeof query.in === "function") {
+        query = query.in("address_id", validAddressIds);
+      } else {
+        query = query.or(validAddressIds.map((id) => `address_id.eq.${id}`).join(","));
+      }
+    }
+
+    if (params.legacyAddressQuery) {
+      const street = params.legacyAddressQuery.streetAddress.trim();
+      if (!street) {
+        return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
+      }
+      query = typeof query.is === "function" ? query.is("address_id", null) : query.eq("address_id", null);
+      const escapedStreet = escapePostgrestValue(street);
+      query =
+        typeof query.ilike === "function"
+          ? query.ilike("address", `%${escapedStreet}%`)
+          : query.eq("address", street);
+      const rawCity = (params.legacyAddressQuery.city || "").trim();
+      if (rawCity && rawCity !== "Unknown") {
+        const escapedCity = escapePostgrestValue(rawCity);
+        query =
+          typeof query.ilike === "function"
+            ? query.ilike("city", `%${escapedCity}%`)
+            : query.eq("city", rawCity);
+      }
     }
 
     if (params.placeSlug) {
@@ -1682,7 +1777,7 @@ export function localizeEventForPersonParticipant(
     const hasRemoteOrigin = hasRemotePlace || hasRemoteCoordinates;
     const remoteVenue = hasRemoteOrigin
       ? loc?.venueName ||
-        (loc?.city ? `Remote: ${loc.city}` : loc?.country ? `Remote: ${loc.country}` : undefined)
+      (loc?.city ? `Remote: ${loc.city}` : loc?.country ? `Remote: ${loc.country}` : undefined)
       : event.venueName ?? undefined;
     const remoteCity = hasRemoteOrigin ? loc?.city || "" : event.city;
     const remoteCountry = hasRemoteOrigin ? loc?.country || "" : event.country;
@@ -1693,8 +1788,8 @@ export function localizeEventForPersonParticipant(
           allowParticipantCoords &&
           typeof participant.latitude === "number" &&
           typeof participant.longitude === "number"
-        ? participant.latitude
-        : null;
+          ? participant.latitude
+          : null;
     const remoteLng =
       typeof loc?.latitude === "number" && typeof loc?.longitude === "number"
         ? loc.longitude
@@ -1702,8 +1797,8 @@ export function localizeEventForPersonParticipant(
           allowParticipantCoords &&
           typeof participant.latitude === "number" &&
           typeof participant.longitude === "number"
-        ? participant.longitude
-        : null;
+          ? participant.longitude
+          : null;
 
     const narrative = formatParticipantTimelineNarrative(participant, {
       eventName: event.eventName,
@@ -1729,14 +1824,14 @@ export function localizeEventForPersonParticipant(
         country: "",
         latitude:
           allowParticipantCoords &&
-          typeof participant.latitude === "number" &&
-          typeof participant.longitude === "number"
+            typeof participant.latitude === "number" &&
+            typeof participant.longitude === "number"
             ? participant.latitude
             : null,
         longitude:
           allowParticipantCoords &&
-          typeof participant.latitude === "number" &&
-          typeof participant.longitude === "number"
+            typeof participant.latitude === "number" &&
+            typeof participant.longitude === "number"
             ? participant.longitude
             : null,
         subvenue: undefined,
@@ -1764,10 +1859,10 @@ export function localizeEventForPersonParticipant(
       locationPrecision: loc?.venueName
         ? "venue"
         : loc?.city
-        ? "city"
-        : loc?.country
-        ? "country"
-        : "unknown",
+          ? "city"
+          : loc?.country
+            ? "country"
+            : "unknown",
       participantNarrative: narrative,
     };
   }

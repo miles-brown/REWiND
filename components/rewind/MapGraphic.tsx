@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import type { GeoJSONSource, Map as MapLibreMap, Marker as MapLibreMarker, StyleSpecification } from "maplibre-gl";
 import type { EventRecord, TrajectoryPoint } from "@/lib/rewind";
-import { resolveJourneyTransport } from "@/lib/rewind/transport";
+import { resolveJourneyTransport, type JourneyTransport } from "@/lib/rewind/transport";
 import { resolveFlightCorridorTrajectory, resolveRouteTrajectory } from "@/lib/rewind/travel";
 import { isAirTransport, fetchTransitRoute } from "@/lib/rewind/routing";
 
@@ -245,14 +245,17 @@ function syncMapTrajectories(
   map: MapLibreMap,
   allPoints: EventRecord[],
   activeIdx: number,
-  theme: "geopolitical" | "satellite" | "dark"
+  theme: "geopolitical" | "satellite" | "dark",
+  disableJourneys: boolean = false
 ) {
   if (!map.isStyleLoaded()) return;
 
-  const validPoints = allPoints.filter(
-    (p): p is typeof p & { longitude: number; latitude: number } =>
-      p.longitude != null && p.latitude != null
-  );
+  const validPoints = disableJourneys
+    ? []
+    : allPoints.filter(
+        (p): p is typeof p & { longitude: number; latitude: number } =>
+          p.longitude != null && p.latitude != null
+      );
 
   const pastPoints = validPoints.slice(0, Math.max(0, activeIdx));
   const futurePoints = validPoints.slice(Math.max(0, activeIdx));
@@ -555,22 +558,72 @@ function updateActiveLegRoute(
   }
 }
 
+/**
+ * MapGraphic Props
+ *
+ * @property events - List of event records with coordinates to plot on the map.
+ * @property allEvents - Optional superset of events for historical context.
+ * @property currentIndex - Active index within chronological playback.
+ * @property selected - Optional ID of the currently selected event.
+ * @property onSelect - Callback when an event marker or pin is clicked.
+ * @property disableJourneys - Forensic display guardrail. Defaults strictly to `false`.
+ *   When `false` (default): Renders sequential contrails, flight arcs, great-circle trajectories,
+ *   and telemetry HUDs representing an entity's physical movements across time.
+ *   When `true`: Suppresses all transit paths, routing engines, and vehicle animations.
+ *   MUST ONLY be set to `true` in static spatial catalogs (such as `PlacesExplorer`) where points
+ *   represent unrelated institutional venues/facilities across different jurisdictions rather than
+ *   a chronological travel itinerary. Suppressing journeys in biographical or comparative timelines
+ *   is strictly prohibited.
+ */
+export interface MapGraphicProps {
+  events: EventRecord[];
+  allEvents?: EventRecord[];
+  currentIndex?: number;
+  selected?: string;
+  onSelect?: (id: string) => void;
+  disableJourneys?: boolean;
+}
+
+function buildMapPinAriaLabel(opts: {
+  rep: EventRecord;
+  clusterCount: number;
+  catalogRecordCount?: number;
+  isSelected: boolean;
+  disableJourneys: boolean;
+}): string {
+  const { rep, clusterCount, catalogRecordCount, isSelected, disableJourneys } = opts;
+  if (disableJourneys || rep.pointType === "catalog-venue") {
+    const resolvedCount = catalogRecordCount ?? rep.eventCount;
+    const countLabel =
+      resolvedCount != null
+        ? ` (${resolvedCount} documented record${resolvedCount === 1 ? "" : "s"})`
+        : "";
+    return `${isSelected ? "Selected venue: " : "Venue: "}${rep.eventName}, ${rep.city}, ${rep.country}${countLabel}`;
+  }
+  const countLabel = ` (${clusterCount} documented record${clusterCount > 1 ? "s" : ""})`;
+  return `${isSelected ? "Active stop: " : ""}${rep.eventName}, ${
+    rep.venueName ? `Venue: ${rep.venueName}, ` : ""
+  }${rep.city}, ${rep.country}${countLabel}`;
+}
+
 export function MapGraphic({
   events,
   allEvents,
   currentIndex,
   selected,
   onSelect,
-}: {
-  events: EventRecord[];
-  allEvents?: EventRecord[];
-  currentIndex?: number;
-  selected?: string;
-  onSelect?: (id: string) => void;
-}) {
+  disableJourneys = false,
+}: MapGraphicProps) {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<MapLibreMap | null>(null);
   const markersRef = useRef<MapLibreMarker[]>([]);
+  const markerEntriesRef = useRef<
+    Map<string, { marker: MapLibreMarker; el: HTMLButtonElement; onActivate: () => void }>
+  >(new Map());
+  const onSelectRef = useRef(onSelect);
+  useEffect(() => {
+    onSelectRef.current = onSelect;
+  }, [onSelect]);
   const animFrameRef = useRef<number | null>(null);
   const activeLegRouteRef = useRef<{ curvePoints: Array<{ lng: number; lat: number }>; mode: string } | null>(null);
   const [webGlSupported, setWebGlSupported] = useState<boolean>(false);
@@ -682,10 +735,27 @@ export function MapGraphic({
   const prevEvent = selectedIndex > 0 ? chronologicalPoints[selectedIndex - 1] : null;
   const currEvent = selectedIndex >= 0 ? chronologicalPoints[selectedIndex] : null;
 
-  const activeJourney = useMemo(
-    () => resolveJourneyTransport(prevEvent, currEvent),
-    [prevEvent, currEvent]
-  );
+  const activeJourney = useMemo((): JourneyTransport => {
+    if (disableJourneys) {
+      return {
+        mode: "local",
+        label: "Direct",
+        iconName: "car",
+        emoji: "📍",
+        distanceKm: 0,
+        formattedDistance: "0 km",
+        originCity: currEvent?.city || "",
+        destinationCity: currEvent?.city || "",
+        bearing: 0,
+        isJourney: false,
+        description: currEvent ? (currEvent.venueName || currEvent.city || "") : "",
+        isDocumentedFlight: false,
+        formattedDuration: undefined,
+        flightIdentifier: undefined,
+      };
+    }
+    return resolveJourneyTransport(prevEvent, currEvent);
+  }, [disableJourneys, prevEvent, currEvent]);
 
   const hasVerifiedFlightEvidence = useMemo(
     () =>
@@ -743,6 +813,7 @@ export function MapGraphic({
   const mapThemeRef = useRef(mapTheme);
   const selectedEventRef = useRef(selectedEvent);
   const activeJourneyRef = useRef(activeJourney);
+  const disableJourneysRef = useRef(disableJourneys);
 
   const selectedIndexRef = useRef(selectedIndex);
   useEffect(() => {
@@ -751,7 +822,8 @@ export function MapGraphic({
     selectedEventRef.current = selectedEvent;
     activeJourneyRef.current = activeJourney;
     selectedIndexRef.current = selectedIndex;
-  }, [points, mapTheme, selectedEvent, activeJourney, selectedIndex]);
+    disableJourneysRef.current = disableJourneys;
+  }, [points, mapTheme, selectedEvent, activeJourney, selectedIndex, disableJourneys]);
 
   // Escape key collapses expanded map view
   useEffect(() => {
@@ -780,21 +852,27 @@ export function MapGraphic({
       const topPt = group.find((p) => p.e.id === selected || p.e.slug === selected) || group[group.length - 1];
       const hasSelected = group.some((p) => p.e.id === selected || p.e.slug === selected);
       const isVisited = group.some((p) => chronologicalPoints.some((cp) => cp.id === p.e.id));
-      const allVerified = group.every((p) => p.e.verificationStatus === "verified");
+      const isCatalogVenue = group.every((p) => p.e.pointType === "catalog-venue");
+      const allVerified = !isCatalogVenue && group.every((p) => p.e.verificationStatus === "verified");
+      const catalogRecordCount = group.some((p) => p.e.eventCount != null)
+        ? group.reduce((acc, p) => acc + (p.e.eventCount ?? 0), 0)
+        : undefined;
       return {
         x: topPt.x,
         y: topPt.y,
         event: topPt.e,
         count: group.length,
+        catalogRecordCount,
         hasSelected,
         isVisited,
+        isCatalogVenue,
         allVerified,
       };
     });
   }, [coords, selected, chronologicalPoints]);
 
   const { pastArcs, futureArcs } = useMemo(() => {
-    if (coords.length < 2) return { pastArcs: "", futureArcs: "" };
+    if (disableJourneys || coords.length < 2) return { pastArcs: "", futureArcs: "" };
     const pastIdx = Math.max(0, selectedIndex);
     const pastCoords = coords.slice(0, pastIdx + 1);
     const futureCoords = coords.slice(pastIdx);
@@ -814,10 +892,10 @@ export function MapGraphic({
       pastArcs: buildArcString(pastCoords),
       futureArcs: buildArcString(futureCoords),
     };
-  }, [coords, selectedIndex]);
+  }, [coords, selectedIndex, disableJourneys]);
 
   const arcs = useMemo(() => {
-    if (coords.length < 2) return "";
+    if (disableJourneys || coords.length < 2) return "";
     return coords.reduce((acc, curr, i, arr) => {
       if (i === 0) return `M ${curr.x} ${curr.y}`;
       const prev = arr[i - 1];
@@ -825,11 +903,11 @@ export function MapGraphic({
       const my = Math.min(prev.y, curr.y) - 6;
       return `${acc} Q ${mx} ${my} ${curr.x} ${curr.y}`;
     }, "");
-  }, [coords]);
+  }, [coords, disableJourneys]);
 
   // Active Journey SVG arc path
   const activeSvgArc = useMemo(() => {
-    if (!activeJourney.isJourney || !prevEvent || !currEvent || prevEvent.latitude == null || prevEvent.longitude == null || currEvent.latitude == null || currEvent.longitude == null) {
+    if (disableJourneys || !activeJourney.isJourney || !prevEvent || !currEvent || prevEvent.latitude == null || prevEvent.longitude == null || currEvent.latitude == null || currEvent.longitude == null) {
       return "";
     }
     const p1 = project(prevEvent.latitude, prevEvent.longitude);
@@ -837,7 +915,7 @@ export function MapGraphic({
     const mx = (p1.x + p2.x) / 2;
     const my = Math.min(p1.y, p2.y) - 8;
     return `M ${p1.x} ${p1.y} Q ${mx} ${my} ${p2.x} ${p2.y}`;
-  }, [activeJourney.isJourney, prevEvent, currEvent]);
+  }, [activeJourney.isJourney, prevEvent, currEvent, disableJourneys]);
 
   // Transform Request to attach Mapbox access token or CARTO key to resource requests
   const transformRequest = useCallback((url: string) => {
@@ -862,6 +940,7 @@ export function MapGraphic({
 
     let isCancelled = false;
     let localMap: MapLibreMap | null = null;
+    const markerEntries = markerEntriesRef.current;
     let fallbackAttempted = false;
 
     async function initMap() {
@@ -939,7 +1018,7 @@ export function MapGraphic({
         const setupMapLayers = () => {
           if (isCancelled) return;
           setMapLoaded(true);
-          syncMapTrajectories(map, pointsRef.current, selectedIndexRef.current, mapThemeRef.current);
+          syncMapTrajectories(map, pointsRef.current, selectedIndexRef.current, mapThemeRef.current, disableJourneysRef.current);
           if (activeLegRouteRef.current) {
             updateActiveLegRoute(map, activeLegRouteRef.current.curvePoints, activeLegRouteRef.current.mode);
           }
@@ -949,7 +1028,7 @@ export function MapGraphic({
         map.on("load", setupMapLayers);
         map.on("style.load", () => {
           if (!isCancelled) {
-            syncMapTrajectories(map, pointsRef.current, selectedIndexRef.current, mapThemeRef.current);
+            syncMapTrajectories(map, pointsRef.current, selectedIndexRef.current, mapThemeRef.current, disableJourneysRef.current);
             if (activeLegRouteRef.current) {
               updateActiveLegRoute(map, activeLegRouteRef.current.curvePoints, activeLegRouteRef.current.mode);
             }
@@ -976,6 +1055,9 @@ export function MapGraphic({
         cancelAnimationFrame(animFrameRef.current);
         animFrameRef.current = null;
       }
+      markerEntries.forEach(({ marker }) => marker.remove());
+      markerEntries.clear();
+      markersRef.current = [];
       if (localMap) {
         localMap.remove();
         localMap = null;
@@ -1037,12 +1119,16 @@ export function MapGraphic({
 
     const map = mapInstanceRef.current;
 
-    // Remove existing markers
-    markersRef.current.forEach((m) => m.remove());
-    markersRef.current = [];
-
     import("maplibre-gl").then(async ({ Marker }) => {
       if (isCancelled) return;
+
+      const activeEl = document.activeElement;
+      const focusedVenueId =
+        activeEl instanceof HTMLButtonElement &&
+        mapContainerRef.current?.contains(activeEl) &&
+        activeEl.dataset.venueId
+          ? activeEl.dataset.venueId
+          : null;
 
       // Group points by location and venue identity so distinct venues receive distinct pins
       const grouped = new Map<string, typeof points>();
@@ -1055,29 +1141,45 @@ export function MapGraphic({
       });
 
       const visitedIdSet = new Set(chronologicalPoints.map((cp) => cp.id));
+      const seenGroupKeys = new Set<string>();
+      let replacementFocusTarget: HTMLButtonElement | null = null;
 
-      grouped.forEach((eventList) => {
+      grouped.forEach((eventList, groupKey) => {
         const rep = eventList.find((e) => e.id === selected || e.slug === selected) || eventList[eventList.length - 1];
         if (rep.latitude == null || rep.longitude == null) return;
         const { longitude, latitude } = rep;
+        seenGroupKeys.add(groupKey);
 
         const isSelected = eventList.some((e) => e.id === selected || e.slug === selected);
         const isVisited = eventList.some((e) => visitedIdSet.has(e.id));
-        const isVerified = eventList.every((e) => e.verificationStatus === "verified");
+        const isCatalogVenue = eventList.every((e) => e.pointType === "catalog-venue");
+        const isVerified = !isCatalogVenue && eventList.every((e) => e.verificationStatus === "verified");
+        const catalogRecordCount = eventList.some((e) => e.eventCount != null)
+          ? eventList.reduce((acc, e) => acc + (e.eventCount ?? 0), 0)
+          : undefined;
 
-        const el = document.createElement("button");
+        const existingEntry = markerEntriesRef.current.get(groupKey);
+        const el = existingEntry ? existingEntry.el : document.createElement("button");
         el.type = "button";
-        el.className = `webgl-map-marker forensic-pin ${isSelected ? "selected active-focus" : isVisited ? "visited" : "future-location"} ${
-          isVerified ? "verified" : "provisional"
-        } ${mapTheme === "satellite" ? "satellite-theme" : mapTheme === "geopolitical" ? "geopolitical-theme" : "dark-theme"}`;
+        el.dataset.venueId = rep.id;
+        const verificationClass = isCatalogVenue
+          ? "catalog-venue"
+          : isVerified
+            ? "verified"
+            : "provisional";
+        el.className = `webgl-map-marker forensic-pin ${isSelected ? "selected active-focus" : isVisited ? "visited" : "future-location"} ${verificationClass} ${mapTheme === "satellite" ? "satellite-theme" : mapTheme === "geopolitical" ? "geopolitical-theme" : "dark-theme"}`;
 
         const venueDisplayName = rep.venueName || rep.city;
         const tooltipText = `${venueDisplayName} · ${
           eventList.length > 1 ? `${eventList.length} events` : rep.eventName
         }`;
-        const ariaLabelText = `${isSelected ? "Active stop: " : ""}${rep.eventName}, ${
-          rep.venueName ? `Venue: ${rep.venueName}, ` : ""
-        }${rep.city}, ${rep.country} (${eventList.length} documented record${eventList.length > 1 ? "s" : ""})`;
+        const ariaLabelText = buildMapPinAriaLabel({
+          rep,
+          clusterCount: eventList.length,
+          catalogRecordCount,
+          isSelected,
+          disableJourneys,
+        });
 
         el.setAttribute("aria-label", ariaLabelText);
         el.setAttribute("aria-pressed", isSelected ? "true" : "false");
@@ -1131,13 +1233,10 @@ export function MapGraphic({
           pinWrap.appendChild(countBadge);
         }
 
-        el.appendChild(pinWrap);
-
         const tooltip = document.createElement("span");
         tooltip.className = "marker-tooltip";
         tooltip.textContent = tooltipText;
         tooltip.setAttribute("aria-hidden", "true");
-        el.appendChild(tooltip);
 
         // Venue and City Badge displaying rich venue details
         const venuePill = document.createElement("div");
@@ -1156,29 +1255,55 @@ export function MapGraphic({
         }
 
         venuePill.setAttribute("aria-hidden", "true");
-        el.appendChild(venuePill);
+        el.replaceChildren(pinWrap, tooltip, venuePill);
 
-        const handleActivate = () => {
-          onSelect?.(rep.id);
+        const activateCurrent = () => {
+          onSelectRef.current?.(rep.id);
         };
 
-        el.addEventListener("click", handleActivate);
-        el.addEventListener("keydown", (evt) => {
-          if (evt.key === "Enter" || evt.key === " ") {
-            evt.preventDefault();
-            handleActivate();
+        if (existingEntry) {
+          existingEntry.onActivate = activateCurrent;
+          existingEntry.marker.setLngLat([longitude, latitude]);
+        } else {
+          const newEntry = {
+            marker: null as unknown as MapLibreMarker,
+            el,
+            onActivate: activateCurrent,
+          };
+          el.addEventListener("click", () => newEntry.onActivate());
+          el.addEventListener("keydown", (evt) => {
+            if (evt.key === "Enter" || evt.key === " ") {
+              evt.preventDefault();
+              newEntry.onActivate();
+            }
+          });
+          newEntry.marker = new Marker({ element: el, anchor: "bottom" })
+            .setLngLat([longitude, latitude])
+            .addTo(map);
+          markerEntriesRef.current.set(groupKey, newEntry);
+          if (
+            focusedVenueId &&
+            eventList.some((e) => e.id === focusedVenueId || e.slug === focusedVenueId)
+          ) {
+            replacementFocusTarget = el;
           }
-        });
-
-        const marker = new Marker({ element: el, anchor: "bottom" })
-          .setLngLat([longitude, latitude])
-          .addTo(map);
-
-        markersRef.current.push(marker);
+        }
       });
 
+      markerEntriesRef.current.forEach((entry, key) => {
+        if (!seenGroupKeys.has(key)) {
+          entry.marker.remove();
+          markerEntriesRef.current.delete(key);
+        }
+      });
+      markersRef.current = Array.from(markerEntriesRef.current.values()).map((e) => e.marker);
+
+      if (replacementFocusTarget && document.activeElement !== replacementFocusTarget) {
+        (replacementFocusTarget as HTMLButtonElement).focus({ preventScroll: true });
+      }
+
       // Synchronize darkened past trails and future trajectories
-      syncMapTrajectories(map, points, selectedIndex, mapTheme);
+      syncMapTrajectories(map, points, selectedIndex, mapTheme, disableJourneys);
 
       // Dynamic Transit Animation: Air/Helicopter 3D Arc vs Ground Progressively Drawn Network Path
       if (
@@ -1457,6 +1582,7 @@ export function MapGraphic({
     getInitialTelemetryAlt,
     setTelemetryValues,
     finalizeArrivalTelemetry,
+    disableJourneys,
   ]);
 
   // Smooth fly-to camera movement on selection change with high-resolution venue zoom
@@ -1479,7 +1605,6 @@ export function MapGraphic({
       pitch: cam.pitch,
       bearing: cam.bearing,
       duration: 1100,
-      essential: true,
     });
   }, [selectedEvent, mapMode, mapTheme, activeJourney.isJourney, activeJourney.mode]);
 
@@ -1498,7 +1623,9 @@ export function MapGraphic({
       {/* Live Region for Screen Readers */}
       <div className="sr-only" role="status" aria-live="polite">
         {selected && selectedEvent && selectedEvent.id === selected
-          ? `Selected event: ${selectedEvent.eventName}, ${selectedEvent.city}, ${selectedEvent.startDate}`
+          ? disableJourneys || !selectedEvent.startDate
+            ? `Selected venue: ${selectedEvent.eventName}, ${selectedEvent.city}, ${selectedEvent.country}`
+            : `Selected event: ${selectedEvent.eventName}, ${selectedEvent.city}, ${selectedEvent.startDate}`
           : ""}
       </div>
 
@@ -1776,16 +1903,16 @@ export function MapGraphic({
             <line x1="75" y1="0" x2="75" y2="100" className="grid-lon" aria-hidden="true" />
 
             {/* Future Geodesic Flight & Transit Arcs (Subtle Ghosted) */}
-            {futureArcs && <path d={futureArcs} className="svg-trajectory-arc future" />}
+            {!disableJourneys && futureArcs && <path d={futureArcs} className="svg-trajectory-arc future" />}
 
             {/* Past Geodesic Flight & Transit Arcs (Darkened) */}
-            {pastArcs && <path d={pastArcs} className="svg-trajectory-arc past" />}
+            {!disableJourneys && pastArcs && <path d={pastArcs} className="svg-trajectory-arc past" />}
 
             {/* Complete trajectory arc fallback */}
-            {arcs && !pastArcs && <path d={arcs} className="svg-trajectory-arc" />}
+            {!disableJourneys && arcs && !pastArcs && <path d={arcs} className="svg-trajectory-arc" />}
 
             {/* Active Highlighted Journey Arc */}
-            {activeSvgArc && (
+            {!disableJourneys && activeSvgArc && (
               <path d={activeSvgArc} className="svg-active-journey-arc svg-active-route-pulse" />
             )}
           </svg>
@@ -1795,16 +1922,26 @@ export function MapGraphic({
             const isSelected = c.hasSelected;
             const isVisited = c.isVisited;
             const venueLabel = c.event.venueName || c.event.city;
+            const verificationClass = c.isCatalogVenue
+              ? "catalog-venue"
+              : c.allVerified
+                ? "verified"
+                : "provisional";
+            const pinAriaLabel = buildMapPinAriaLabel({
+              rep: c.event,
+              clusterCount: c.count,
+              catalogRecordCount: c.catalogRecordCount,
+              isSelected,
+              disableJourneys,
+            });
             return (
               <button
                 key={`${c.x}-${c.y}`}
                 type="button"
-                className={`forensic-svg-pin ${isSelected ? "selected active-focus" : isVisited ? "visited" : "future-location"} ${
-                  c.allVerified ? "verified" : "provisional"
-                }`}
+                className={`forensic-svg-pin ${isSelected ? "selected active-focus" : isVisited ? "visited" : "future-location"} ${verificationClass}`}
                 style={{ left: `${c.x}%`, top: `${c.y}%` }}
                 onClick={() => onSelect?.(c.event.id)}
-                aria-label={`${isSelected ? "Active stop: " : ""}${c.event.venueName ? `${c.event.venueName}, ` : ""}${c.event.city}, ${c.event.eventName} (${c.count} records)`}
+                aria-label={pinAriaLabel}
                 aria-pressed={isSelected}
               >
                 <div className="svg-pin-wrapper">

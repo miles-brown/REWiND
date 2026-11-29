@@ -444,6 +444,8 @@ export interface EventRecord {
   mainCity?: string;
   mainCountry?: string;
   participantNarrative?: string;
+  pointType?: "event" | "catalog-venue";
+  eventCount?: number;
 }
 
 export type TravelInferenceType =
@@ -830,6 +832,7 @@ export interface VenueAreaNode {
 export interface VenueNode {
   id: string;
   slug: string;
+  citySlug?: string;
   name: string;
   venueType: string;
   city: string;
@@ -845,6 +848,10 @@ export interface VenueNode {
   longitude?: number | null;
   venueAreas?: VenueAreaNode[];
   eventCount: number;
+  eventIds?: string[];
+  mergedPlaceIds?: string[];
+  mergedVenueIds?: string[];
+  mergedPlaceSlugs?: string[];
 }
 
 /**
@@ -860,6 +867,7 @@ export function isMobileVenue(venue: Partial<VenueNode> | null | undefined): boo
 export interface AddressNode {
   id: string;
   slug: string;
+  citySlug?: string;
   formattedAddress: string;
   streetNumber?: string | null;
   streetName?: string | null;
@@ -871,6 +879,7 @@ export interface AddressNode {
   latitude?: number | null;
   longitude?: number | null;
   venuesLocatedHere: string[];
+  addressIds?: string[];
   eventCount: number;
 }
 
@@ -905,6 +914,8 @@ export interface GeographicHierarchySummary {
   totalVenues: number;
   totalAddresses: number;
   totalEvents: number;
+  isIncomplete?: boolean;
+  error?: string | null;
 }
 
 export interface GeographicHierarchyTree {
@@ -919,6 +930,7 @@ export interface GeographicHierarchyTree {
   allVenues: VenueNode[];
   allAddresses: AddressNode[];
   summary: GeographicHierarchySummary;
+  error?: string | null;
 }
 
 export interface PlaceRecord {
@@ -930,7 +942,9 @@ export interface PlaceRecord {
   latitude?: number | null;
   longitude?: number | null;
   placeType: string;
+  sourceTable?: "places" | "venues";
   addressId?: string | null;
+  addressIds?: string[];
   streetAddress?: string | null;
   geographicLevel?: GeographicLevel;
   venueAreas?: VenueAreaNode[];
@@ -992,6 +1006,14 @@ export interface EventFilters {
   year?: string;
   personSlug?: string;
   placeSlug?: string;
+  placeId?: string;
+  venueId?: string;
+  addressIds?: string[];
+  legacyAddressQuery?: {
+    streetAddress: string;
+    city?: string;
+    country?: string;
+  };
   verification?: string;
   category?: string;
 }

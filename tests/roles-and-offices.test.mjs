@@ -1,0 +1,1004 @@
+/**
+ * REWIND EVIDENCE ATLAS — FORENSIC VERIFICATION SUITE: ROLES & SUCCESSION
+ *
+ * Validates canonical prominent offices, succession lineages, scrollytelling contracts,
+ * navigation integration, and WCAG AA accessibility compliance.
+ */
+
+import test, { after } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { createServer } from "vite";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+
+const vite = await createServer({
+  appType: "custom",
+  configFile: false,
+  root,
+  resolve: { alias: { "@": root } },
+  server: { middlewareMode: true },
+});
+
+after(async () => {
+  if (vite) await vite.close();
+});
+
+test("Roles & Succession — Canonical Prominent Offices Register", async (t) => {
+  const { prominentOfficesSeed } = await vite.ssrLoadModule("/data/seeds/prominent-offices.ts");
+
+  await t.test("verifies all prominent offices exist and conform to schema", () => {
+    assert.ok(prominentOfficesSeed.length >= 8, `Expected at least 8 prominent offices, got ${prominentOfficesSeed.length}`);
+
+    const expectedOffices = [
+      "president-of-the-united-states",
+      "prime-minister-of-the-united-kingdom",
+      "prime-minister-of-israel",
+      "secretary-general-of-the-united-nations",
+      "united-states-secretary-of-state",
+      "chancellor-of-germany",
+      "president-of-france",
+      "monarch-of-the-united-kingdom",
+      "pope-bishop-of-rome",
+    ];
+
+    for (const officeId of expectedOffices) {
+      const office = prominentOfficesSeed.find((o) => o.id === officeId);
+      assert.ok(office, `Prominent office missing: ${officeId}`);
+      assert.ok(office.title && office.title.length > 5, `Office ${officeId} has invalid title`);
+      assert.ok(office.jurisdiction && office.jurisdiction.length > 3, `Office ${officeId} has invalid jurisdiction`);
+      assert.ok(office.flag && office.flag.length > 0, `Office ${officeId} missing flag`);
+      assert.ok(office.residence && office.residence.length > 3, `Office ${officeId} missing residence`);
+      assert.ok(office.description && office.description.length > 20, `Office ${officeId} missing description`);
+      assert.ok(Array.isArray(office.holders) && office.holders.length > 0, `Office ${officeId} has zero holders`);
+    }
+  });
+
+  await t.test("verifies officeholder tenures, chronological ordering, and ISO dates", () => {
+    const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
+
+    for (const office of prominentOfficesSeed) {
+      assert.ok(office.holders.length > 0, `${office.id} must have holders`);
+
+      let prevStartDate = "";
+      for (const holder of office.holders) {
+        assert.ok(holder.name && holder.name.length > 2, `Holder missing name in ${office.id}`);
+        assert.ok(holder.ordinal > 0, `Holder ${holder.name} invalid ordinal`);
+        assert.ok(holder.ordinalLabel, `Holder ${holder.name} missing ordinalLabel`);
+        assert.match(holder.startDate, isoDateRegex, `Holder ${holder.name} startDate must be ISO-8601`);
+
+        if (holder.endDate) {
+          assert.match(holder.endDate, isoDateRegex, `Holder ${holder.name} endDate must be ISO-8601`);
+          assert.ok(
+            holder.startDate <= holder.endDate,
+            `Holder ${holder.name} startDate (${holder.startDate}) must precede or equal endDate (${holder.endDate})`
+          );
+        } else {
+          assert.ok(holder.isCurrent, `Holder ${holder.name} with null endDate must be isCurrent: true`);
+        }
+
+        assert.ok(holder.era && holder.era.length > 2, `Holder ${holder.name} missing era`);
+        assert.ok(holder.summary && holder.summary.length > 20, `Holder ${holder.name} missing summary`);
+
+        // Check non-decreasing start dates
+        assert.ok(
+          holder.startDate >= prevStartDate,
+          `Holders in ${office.id} must be ordered chronologically: ${holder.name} (${holder.startDate}) vs prev (${prevStartDate})`
+        );
+        prevStartDate = holder.startDate;
+      }
+    }
+  });
+
+  await t.test("verifies current incumbents across sovereign and multilateral offices", () => {
+    const currentUSPresident = prominentOfficesSeed
+      .find((o) => o.id === "president-of-the-united-states")
+      ?.holders.find((h) => h.isCurrent);
+    assert.ok(currentUSPresident, "US Presidency must have a current incumbent");
+    assert.equal(currentUSPresident.name, "Donald Trump");
+    assert.equal(currentUSPresident.ordinal, 47);
+
+    const ukPmOffice = prominentOfficesSeed.find((o) => o.id === "prime-minister-of-the-united-kingdom");
+    const sunakTenure = ukPmOffice?.holders.find((h) => h.personSlug === "rishi-sunak");
+    assert.equal(sunakTenure?.ordinal, 57, "Rishi Sunak must use UK PM ordinal 57");
+    assert.equal(sunakTenure?.ordinalLabel, "57th Prime Minister");
+    const starmerTenure = ukPmOffice?.holders.find((h) => h.personSlug === "keir-starmer");
+    assert.ok(starmerTenure, "Sir Keir Starmer completed tenure must be preserved");
+    assert.equal(starmerTenure.ordinal, 58);
+    assert.equal(starmerTenure.endDate, "2026-07-20");
+    assert.equal(starmerTenure.isCurrent, false);
+
+    const currentUKPM = ukPmOffice?.holders.find((h) => h.isCurrent);
+    assert.ok(currentUKPM, "UK Prime Minister must have a current incumbent");
+    assert.equal(currentUKPM.name, "Andy Burnham");
+    assert.equal(currentUKPM.ordinal, 59);
+    assert.equal(currentUKPM.ordinalLabel, "59th Prime Minister");
+    assert.equal(currentUKPM.startDate, "2026-07-20");
+    assert.ok(
+      !currentUKPM.keyEvents.includes("2026 Labour Party Leadership Election"),
+      "Burnham keyEvents must exclude pre-tenure Labour Party leadership election"
+    );
+
+    const germanChancellorOffice = prominentOfficesSeed.find((o) => o.id === "chancellor-of-germany");
+    const scholzTenure = germanChancellorOffice?.holders.find((h) => h.personSlug === "olaf-scholz");
+    assert.equal(scholzTenure?.endDate, "2025-05-06");
+    assert.equal(scholzTenure?.isCurrent, false);
+    const currentChancellor = germanChancellorOffice?.holders.find((h) => h.isCurrent);
+    assert.equal(currentChancellor?.name, "Friedrich Merz");
+    assert.equal(currentChancellor?.startDate, "2025-05-06");
+    assert.ok(
+      !currentChancellor?.keyEvents.includes("2025 German Federal Election Victory"),
+      "Merz keyEvents must exclude pre-tenure February 2025 federal election"
+    );
+
+    const popeOffice = prominentOfficesSeed.find((o) => o.id === "pope-bishop-of-rome");
+    const francisTenure = popeOffice?.holders.find((h) => h.personSlug === "pope-francis");
+    assert.equal(francisTenure?.endDate, "2025-04-21");
+    assert.equal(francisTenure?.isCurrent, false);
+    const currentPope = popeOffice?.holders.find((h) => h.isCurrent);
+    assert.equal(currentPope?.name, "Pope Leo XIV");
+    assert.equal(currentPope?.startDate, "2025-05-08");
+
+    const unSecGenOffice = prominentOfficesSeed.find((o) => o.id === "secretary-general-of-the-united-nations");
+    const trygveLie = unSecGenOffice?.holders.find((h) => h.name === "Trygve Lie");
+    assert.equal(trygveLie?.endDate, "1953-04-10", "Trygve Lie endDate must reflect April 10, 1953 end of service");
+    const unHoldersWithoutDossier = unSecGenOffice?.holders.filter((h) =>
+      ["Trygve Lie", "U Thant", "Kurt Waldheim"].includes(h.name)
+    );
+    assert.ok(unHoldersWithoutDossier && unHoldersWithoutDossier.length === 3);
+    for (const h of unHoldersWithoutDossier) {
+      assert.equal(h.personSlug, null, `Holder ${h.name} without dossier seed must have personSlug: null`);
+    }
+
+    const kissinger = prominentOfficesSeed
+      .find((o) => o.id === "united-states-secretary-of-state")
+      ?.holders.find((h) => h.personSlug === "henry-kissinger");
+    assert.ok(
+      !kissinger?.keyEvents?.some((ev) => ev.includes("Paris Peace Accords")),
+      "Kissinger Secretary of State keyEvents must exclude pre-tenure January 1973 Paris Peace Accords"
+    );
+    const deGaulle = prominentOfficesSeed
+      .find((o) => o.id === "president-of-france")
+      ?.holders.find((h) => h.personSlug === "charles-de-gaulle");
+    assert.ok(
+      !deGaulle?.keyEvents?.some((ev) => ev.startsWith("1958")),
+      "De Gaulle presidential keyEvents must exclude pre-tenure 1958 founding event"
+    );
+
+    const currentUNSecGen = prominentOfficesSeed
+      .find((o) => o.id === "secretary-general-of-the-united-nations")
+      ?.holders.find((h) => h.isCurrent);
+    assert.ok(currentUNSecGen, "UN Secretary-General must have a current incumbent");
+    assert.equal(currentUNSecGen.name, "António Guterres");
+
+    const currentMonarch = prominentOfficesSeed
+      .find((o) => o.id === "monarch-of-the-united-kingdom")
+      ?.holders.find((h) => h.isCurrent);
+    assert.ok(currentMonarch, "British Monarchy must have a current incumbent");
+    assert.equal(currentMonarch.name, "King Charles III");
+  });
+});
+
+test("Roles & Succession — Domain Engine & Query Methods", async (t) => {
+  const {
+    getProminentOffices,
+    getProminentOfficeBySlug,
+    getOfficeHolders,
+  } = await vite.ssrLoadModule("/lib/rewind/offices.ts");
+
+  await t.test("getProminentOffices returns all offices", async () => {
+    const offices = await getProminentOffices();
+    assert.ok(offices.length >= 8);
+  });
+
+  await t.test("getProminentOfficeBySlug returns specific office or null", async () => {
+    const usPres = await getProminentOfficeBySlug("president-of-the-united-states");
+    assert.ok(usPres);
+    assert.equal(usPres.shortTitle, "US President");
+
+    const missing = await getProminentOfficeBySlug("non-existent-office-slug");
+    assert.equal(missing, null);
+  });
+
+  await t.test("getOfficeHolders returns sorted officeholder array", async () => {
+    const holders = await getOfficeHolders("prime-minister-of-israel");
+    assert.ok(holders.length > 5);
+    assert.equal(holders[0].name, "David Ben-Gurion");
+    assert.equal(holders[0].startDate, "1948-05-14");
+  });
+});
+
+test("Roles & Succession — Navigation and Viewport Integration", async (t) => {
+  await t.test("Shell.tsx includes Roles navigation link in primary nav", () => {
+    const shellContent = fs.readFileSync(path.join(process.cwd(), "components/rewind/Shell.tsx"), "utf8");
+    assert.match(shellContent, /label:\s*"Roles"/, "Shell.tsx must define Roles in baseNav");
+    assert.match(shellContent, /href:\s*"\/roles"/, "Shell.tsx must point Roles to /roles");
+  });
+
+  await t.test("Home page launchpad features Roles card", () => {
+    const homeContent = fs.readFileSync(path.join(process.cwd(), "app/page.tsx"), "utf8");
+    assert.match(homeContent, /href="\/roles"/, "Home page must link to /roles in launchpad");
+    assert.match(homeContent, /<b>Roles<\/b>/, "Home page must render Roles launch card title");
+  });
+
+  await t.test("Person roles timeline includes cross-link to /roles", () => {
+    const timelineContent = fs.readFileSync(
+      path.join(process.cwd(), "components/rewind/RolesTimeline.tsx"),
+      "utf8"
+    );
+    assert.match(timelineContent, /href="\/roles"/, "RolesTimeline must cross-link to /roles");
+  });
+
+  await t.test("globals.css defines roles scrollytelling styles and complies with WCAG AA", () => {
+    const cssContent = fs.readFileSync(path.join(process.cwd(), "app/globals.css"), "utf8");
+    assert.match(cssContent, /\.roles-hub-root/, "globals.css must define .roles-hub-root");
+    assert.match(cssContent, /\.roles-scrollytelling-layout/, "globals.css must define .roles-scrollytelling-layout");
+    assert.match(cssContent, /\.roles-scrolly-card/, "globals.css must define .roles-scrolly-card");
+    assert.match(cssContent, /\.roles-scrolly-hud/, "globals.css must define .roles-scrolly-hud");
+
+    assert.match(cssContent, /\.roles-overview-stats\s*\{[^}]*flex-wrap:\s*wrap;/, ".roles-overview-stats must allow wrapping on narrow viewports");
+    assert.match(cssContent, /\.roles-search-wrapper\s*\{[^}]*min-width:\s*min\(260px,\s*100%\);/, ".roles-search-wrapper must cap min-width at 100%");
+    assert.doesNotMatch(cssContent, /\.roles-badge-active-pulse\s*\{[^}]*animation:\s*pulse/, ".roles-badge-active-pulse must not use opacity pulse animation on text badge");
+
+    // Strict contrast check
+    assert.doesNotMatch(
+      cssContent,
+      /#64748b/i,
+      "globals.css must contain zero occurrences of low-contrast #64748b token"
+    );
+  });
+});
+
+test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Venue Areas", async (t) => {
+  const { getPersonBySlugWithStatus } = await vite.ssrLoadModule("/lib/rewind/people.ts");
+  const { generateAllEnrichmentSql } = await vite.ssrLoadModule("/scripts/generate-enrichment-sql.ts");
+
+  await t.test("getPersonBySlugWithStatus suppresses withdrawn database records without seed fallback", async () => {
+    const mockSupabase = {
+      from: () => ({
+        select: () => ({
+          or: () => ({
+            maybeSingle: async () => ({
+              data: {
+                id: "person-withdrawn",
+                slug: "benjamin-netanyahu",
+                publication_status: "withdrawn",
+              },
+              error: null,
+            }),
+          }),
+        }),
+      }),
+    };
+
+    const res = await getPersonBySlugWithStatus("benjamin-netanyahu", mockSupabase);
+    assert.equal(res.data, null, "Withdrawn database row must return null data and suppress dossier");
+    assert.equal(res.error, null, "Suppression must not return database error");
+  });
+
+  await t.test("getPersonBySlugWithStatus preserves publication restrictions and returns canonical miss for absent or unpublished records", async () => {
+    const mockSupabase = {
+      from: () => ({
+        select: () => ({
+          or: () => ({
+            maybeSingle: async () => ({
+              data: null,
+              error: null,
+            }),
+          }),
+        }),
+      }),
+    };
+
+    const res = await getPersonBySlugWithStatus("benjamin-netanyahu", mockSupabase);
+    assert.equal(res.data, null, "Public query with no matching published DB row must return canonical miss to preserve RLS publication restrictions");
+    assert.equal(res.error, null);
+  });
+
+  await t.test("getPersonBySlugWithStatus falls back to seed when Supabase client is unavailable in dev/test", async () => {
+    const res = await getPersonBySlugWithStatus("benjamin-netanyahu", null);
+    assert.ok(res.data, "Unavailable DB client in dev/test must safely fall back to seed");
+    assert.equal(res.data.slug, "benjamin-netanyahu");
+  });
+
+  await t.test("purge-delegation-placeholders script strictly enforces AGENTS.md Permanent Addition & Non-Deletion Rule", () => {
+    const scriptPath = path.join(process.cwd(), "scripts/purge-delegation-placeholders.mjs");
+    const scriptCode = fs.readFileSync(scriptPath, "utf8");
+    assert.ok(!scriptCode.includes(".delete()"), "Script must never call .delete() per AGENTS.md Permanent Addition & Non-Deletion Rule");
+    assert.ok(scriptCode.includes('publication_status: "archived"'), "Script must archive records in place");
+    assert.ok(scriptCode.includes("Archival Provenance Audit"), "Script must record archival provenance audit notes");
+    assert.ok(scriptCode.includes('typeof qRes.count !== "number"'), "Script must validate evidence counts");
+    assert.ok(scriptCode.includes("archive_delegation_placeholder"), "Script must invoke atomic body-based RPC to compare summary and update");
+    assert.ok(!scriptCode.includes('query.eq("summary"'), "Script must not place unbounded summary into URL-encoded filter");
+    assert.ok(scriptCode.includes('query.is("primary_role", null)'), "Script must handle null condition on primary_role predicate");
+    assert.ok(scriptCode.includes('query.is("updated_at", null)'), "Script must handle bounded revision token on update");
+    assert.ok(scriptCode.includes("missingIds.length > 0"), "Script must reject verification if expected IDs are missing");
+
+    const migrationPath = path.join(process.cwd(), "supabase/migrations/20260904120000_archive_delegation_placeholder_rpc.sql");
+    const migrationSql = fs.readFileSync(migrationPath, "utf8");
+    assert.ok(
+      migrationSql.includes("REVOKE EXECUTE ON FUNCTION public.archive_delegation_placeholder") &&
+      migrationSql.includes("FROM PUBLIC, anon, authenticated;"),
+      "Migration must revoke EXECUTE from PUBLIC, anon, and authenticated on SECURITY DEFINER RPC"
+    );
+    assert.ok(
+      migrationSql.includes("GRANT EXECUTE ON FUNCTION public.archive_delegation_placeholder") &&
+      migrationSql.includes("TO service_role;"),
+      "Migration must grant EXECUTE exclusively to service_role"
+    );
+  });
+
+  await t.test("generateAllEnrichmentSql advances updated_at across all people update and upsert statements", () => {
+    const sqls = generateAllEnrichmentSql();
+    const peopleStatements = sqls.peopleSql;
+    assert.ok(peopleStatements.length > 0, "Expected people SQL statements");
+    let aliasInsertCount = 0;
+    for (const stmt of peopleStatements) {
+      if (stmt.includes("INSERT INTO public.person_aliases")) {
+        aliasInsertCount++;
+        assert.ok(stmt.includes("ON CONFLICT DO NOTHING"), "person_aliases insert must skip duplicate aliases");
+        continue;
+      }
+      if (stmt.includes("DO UPDATE SET")) {
+        const updateClause = stmt.split("DO UPDATE SET")[1];
+        assert.ok(updateClause.includes("updated_at"), "Every people upsert statement must advance updated_at in its DO UPDATE SET clause");
+      } else {
+        const match = stmt.match(/\bSET\b([\s\S]+)\bWHERE\b/i);
+        assert.ok(match && match[1].includes("updated_at"), "Every plain people update statement must advance updated_at in its SET list");
+      }
+    }
+    assert.ok(aliasInsertCount > 0, "Enrichment SQL must persist statesman seed aliases into public.person_aliases");
+    assert.ok(
+      peopleStatements.some((s) => s.includes("Cy Vance") && s.includes("public.person_aliases")),
+      "Cy Vance alias must be persisted to public.person_aliases"
+    );
+    const salvoUpsert = peopleStatements.find((s) => s.includes("'salvo-commentator'") && s.includes("DO UPDATE SET"));
+    assert.ok(salvoUpsert && salvoUpsert.includes("publication_status = CASE"), "Statesman upsert must synchronize draft/staging publication_status while preserving withdrawn");
+    assert.ok(salvoUpsert.includes("date_precision = CASE"), "Statesman upsert must update birth_date and date_precision together as a pair");
+    const pelosiUpdate = peopleStatements.find((s) => s.includes("'nancy-pelosi'") && s.includes("UPDATE public.people SET"));
+    assert.ok(pelosiUpdate && pelosiUpdate.includes("parliamentary-leader"), "Master people update must synchronize parliamentary-leader qualification");
+  });
+
+  await t.test("generateAllEnrichmentSql preserves existing room coordinates as pairs and home base IDs", () => {
+    const sqls = generateAllEnrichmentSql();
+    const venueAreaStatements = sqls.venueAreasSql;
+    assert.ok(venueAreaStatements.length > 0, "Expected venue area statements");
+
+    // Room position preservation check (pair-wise coordinate preservation)
+    const sampleArea = venueAreaStatements.find((s) => s.includes("public.venue_areas.latitude IS NOT NULL AND public.venue_areas.longitude IS NOT NULL"));
+    assert.ok(sampleArea, "Venue areas upsert must preserve existing room positions as complete pairs");
+
+    // Home base place preservation check
+    const sampleVenue = sqls.venuesSql.find((s) => s.includes("COALESCE(EXCLUDED.home_base_place_id, public.venues.home_base_place_id)"));
+    assert.ok(sampleVenue, "Venues upsert must preserve existing home base places using COALESCE");
+  });
+
+  await t.test("PlacesExplorer VenueTargetButton specifies accessible focus outline and offset", () => {
+    const placesExplorerCode = fs.readFileSync(path.join(process.cwd(), "components/rewind/PlacesExplorer.tsx"), "utf8");
+    assert.match(placesExplorerCode, /focus-visible:outline-\[#38bdf8\]/, "VenueTargetButton must use focus-visible:outline-[#38bdf8] per the focus-visible standard");
+    assert.match(placesExplorerCode, /focus-visible:outline-offset-2/, "VenueTargetButton must use focus-visible:outline-offset-2");
+    assert.match(placesExplorerCode, /bg-sky-700\s+text-white\s+border-sky-700/, "VenueTargetButton selected state must use bg-sky-700 for >= 4.5:1 contrast against white text");
+  });
+
+  await t.test("formatStandardPersonName maps King and Queen in comma-form royal names and extractPersonNameParts strips regnal ordinals", async () => {
+    const { formatStandardPersonName, extractPersonNameParts, filterDistinctAwards } = await vite.ssrLoadModule("/lib/rewind/utils.ts");
+    assert.equal(
+      formatStandardPersonName({ displayName: "Louis XIV, King of France", classification: "monarch-royal" }),
+      "King Louis XIV"
+    );
+    assert.equal(
+      formatStandardPersonName({ displayName: "Elizabeth II, Queen of the United Kingdom", classification: "monarch-royal" }),
+      "Queen Elizabeth II"
+    );
+
+    const carlParts = extractPersonNameParts({ displayName: "King Carl XVI Gustaf" });
+    assert.equal(carlParts.firstName, "Carl Gustaf");
+    assert.equal(carlParts.lastName, "Carl Gustaf");
+
+    // Verify duplicate 1972 valor honor deduplication across milestones and awards
+    const dedupedAwards = filterDistinctAwards(
+      [
+        {
+          id: "mlst-netanyahu-1972-operation-isotope",
+          title: "Decorated for Valor in Sabena Flight 571 Counter-Terrorist Hostage Rescue",
+          category: "honor",
+          year: 1972,
+          description: "Led Sayeret Matkal assault team storming hijacked aircraft at Lod Airport.",
+        },
+      ],
+      [
+        {
+          id: "awd-netanyahu-1",
+          awardName: "IDF Valor Citation Commendation",
+          yearReceived: "1972",
+          citation: "For courage and leadership during Sabena Flight 571 hostage rescue operation",
+        },
+        {
+          id: "awd-distinct-1972",
+          awardName: "MIT Dean's Academic Architecture Prize",
+          yearReceived: "1972",
+          citation: "For undergraduate architectural studio excellence",
+        },
+      ]
+    );
+    assert.equal(dedupedAwards.length, 1, "Duplicate 1972 Sabena valor honor must be collapsed while distinct awards remain");
+    assert.equal(dedupedAwards[0].id, "awd-distinct-1972");
+
+    // Verify Peres 2012 Presidential Medal of Freedom is deduplicated both with split milestones and composite honor milestone titles
+    const { milestonesSeed } = await vite.ssrLoadModule("/data/seeds/milestones-seed.ts");
+    const { figuresAwardsSeed } = await vite.ssrLoadModule("/data/seeds/figures-bio-details-seed.ts");
+    const peresMilestones = milestonesSeed.filter((m) => m.personId === "shimon-peres");
+    const peresAwards = figuresAwardsSeed.filter((a) => a.personId === "shimon-peres");
+    const peresDistinctFromSeed = filterDistinctAwards(peresMilestones, peresAwards);
+    assert.equal(peresDistinctFromSeed.length, 0, "All 3 Peres awards (1994 Nobel, 2012 Medal of Freedom, 2014 Congressional Gold Medal) are covered by milestones");
+
+    const crossYearAndSameYearDedup = filterDistinctAwards(
+      [
+        {
+          id: "mlst-honor-2014",
+          title: "Presidential Medal of Freedom",
+          category: "honor",
+          year: 2014,
+        },
+      ],
+      [
+        { id: "awd-earlier-2012", awardName: "Presidential Medal of Freedom", yearReceived: "2012" },
+        { id: "awd-same-year-2014", awardName: "Presidential Medal of Freedom", yearReceived: "2014" },
+        { id: "awd-other-2014", awardName: "Israel Prize for Lifetime Achievement", yearReceived: "2014" },
+      ]
+    );
+    assert.deepEqual(
+      crossYearAndSameYearDedup.map((a) => a.id),
+      ["awd-earlier-2012", "awd-other-2014"],
+      "Title and phrase milestone matching must suppress same-year duplicate honors while preserving awards received in different years"
+    );
+  });
+
+  await t.test("mobile vessels, accented-city disambiguation, and country-scoped sibling place lookup work accurately", async () => {
+    const placesMod = await vite.ssrLoadModule("/lib/rewind/places.ts");
+    assert.equal(
+      placesMod.GLOBAL_GAZETTEER_METADATA["marine one (sikorsky vh-3d / vh-92a)"].vesselType,
+      "aircraft",
+      "Marine One must use controlled vesselType 'aircraft'"
+    );
+
+    // Mock Supabase hierarchy with:
+    // 1. Marine One recorded in Washington, D.C. (outside Quantico home base)
+    // 2. Two 'Community Hall' venues in Zürich vs Zurich with distinct street addresses
+    let placesCalled = false;
+    let venuesCalled = false;
+    let eventsCalled = false;
+    const mockHierarchyClient = {
+      from(table) {
+        if (table === "places") {
+          const chain = {
+            order() {
+              return chain;
+            },
+            range() {
+              if (placesCalled) {
+                return Promise.resolve({ data: [], error: null });
+              }
+              placesCalled = true;
+              return Promise.resolve({
+                data: [
+                  {
+                    id: "plc-dc-marine-one",
+                    slug: "dc-marine-one",
+                    venue: "Marine One (Sikorsky VH-3D / VH-92A)",
+                    city: "Washington, D.C.",
+                    country: "United States",
+                    latitude: 38.8977,
+                    longitude: -77.0365,
+                    place_type: "transport",
+                  },
+                ],
+                error: null,
+              });
+            },
+          };
+          return { select: () => chain };
+        }
+        if (table === "venues") {
+          const chain = {
+            order() {
+              return chain;
+            },
+            range() {
+              if (venuesCalled) {
+                return Promise.resolve({ data: [], error: null });
+              }
+              venuesCalled = true;
+              return Promise.resolve({
+                data: [
+                  { id: "ven-zurich-hall-1", name: "Community Hall", address_id: "addr-zh-1", latitude: 47.3769, longitude: 8.5417 },
+                  { id: "ven-zurich-hall-2", name: "Community Hall", address_id: "addr-zh-2", latitude: 47.38, longitude: 8.55 },
+                ],
+                error: null,
+              });
+            },
+          };
+          return { select: () => chain };
+        }
+        if (table === "addresses") {
+          return {
+            select: () => ({
+              in: () =>
+                Promise.resolve({
+                  data: [
+                    { id: "addr-zh-1", city: "Zürich", country_code: "CH", formatted_english: "Bahnhofstrasse 10" },
+                    { id: "addr-zh-2", city: "Zurich", country_code: "CH", formatted_english: "Limmatquai 42" },
+                  ],
+                  error: null,
+                }),
+            }),
+          };
+        }
+        if (table === "events") {
+          const chain = {
+            eq: () => chain,
+            order: () => chain,
+            range: () => {
+              if (!eventsCalled) {
+                eventsCalled = true;
+                return Promise.resolve({
+                  data: [
+                    {
+                      id: "evt-zh-1",
+                      slug: "evt-zh-1",
+                      place_id: null,
+                      venue_id: null,
+                      address_id: "addr-zh-1",
+                      city: "Zurich",
+                      country: "Switzerland",
+                      venue_name: "Community Hall",
+                      address: "Bahnhofstrasse 10",
+                    },
+                  ],
+                  error: null,
+                });
+              }
+              return Promise.resolve({ data: [], error: null });
+            },
+          };
+          return { select: () => chain };
+        }
+        throw new Error(`Unexpected table ${table}`);
+      },
+    };
+
+    const hierarchy = await placesMod.getGeographicHierarchyStrict(mockHierarchyClient);
+    const marineOneVenue = hierarchy.allVenues.find((v) => v.id === "plc-dc-marine-one");
+    assert.ok(marineOneVenue, "Marine One in Washington must exist in allVenues");
+    assert.equal(marineOneVenue.isMobileVessel, true, "Mobile vessel identity must be preserved outside home-base city");
+    assert.equal(marineOneVenue.vesselType, "aircraft");
+    assert.equal(marineOneVenue.homeBasePlaceId, "plc-mcaf-quantico");
+    assert.equal(marineOneVenue.latitude, 38.8977, "Recorded coordinates must be preserved");
+    assert.equal(marineOneVenue.streetAddress, null, "Mobile vessel must not carry a fixed street address");
+
+    const zurichVenues = hierarchy.allVenues.filter((v) => v.name === "Community Hall");
+    assert.equal(zurichVenues.length, 2, "Distinct street addresses in Zürich/Zurich must remain separate venue nodes");
+    const hall1 = zurichVenues.find((v) => v.id === "ven-zurich-hall-1");
+    const hall2 = zurichVenues.find((v) => v.id === "ven-zurich-hall-2");
+    assert.equal(hall1?.eventCount, 1, "Bahnhofstrasse 10 hall must receive its 1 matching event");
+    assert.equal(hall2?.eventCount, 0, "Limmatquai 42 hall must not receive Bahnhofstrasse 10's event across accented/unaccented city names");
+  });
+
+  await t.test("event page, skip-link, and places layout CSS comply with Forensic Obsidian and WCAG AA standards", () => {
+    const globalsCss = fs.readFileSync(path.join(process.cwd(), "app/globals.css"), "utf8");
+    assert.match(globalsCss, /\.skip-link\s*\{[^}]*color:\s*var\(--ink\);/, ".skip-link must define dark foreground color on white background");
+    assert.match(globalsCss, /\.places-layout-btn:focus-visible\s*\{[^}]*outline:\s*2px solid #38bdf8;[^}]*outline-offset:\s*2px;/, ".places-layout-btn must define 2px #38bdf8 focus-visible outline");
+    assert.match(
+      globalsCss,
+      /\.places-map-sticky-column:has\(\.evidence-map-wrapper\.expanded-view\)\s*\{[^}]*z-index:\s*1000;/,
+      ".places-map-sticky-column must elevate z-index when .evidence-map-wrapper.expanded-view is active"
+    );
+    assert.match(
+      globalsCss,
+      /@media\s*\(max-width:\s*1180px\)\s*\{[\s\S]*?\.places-map-sticky-column\s*\{[^}]*height:\s*auto;[^}]*min-height:\s*0;/,
+      ".places-map-sticky-column narrow breakpoint must size to content without clipping venue address preview"
+    );
+    assert.match(globalsCss, /\.event-page\s*\{[^}]*background:\s*var\(--bg-primary,\s*#050811\);[^}]*color:\s*#f8fafc;/, "event-page must use dark Obsidian background and #f8fafc text");
+    assert.match(globalsCss, /\.participant-list a\s*\{[^}]*color:\s*#f8fafc;/, "participant-list a must set #f8fafc foreground on dark surface");
+    assert.match(globalsCss, /\.evidence-rail article\s*\{[^}]*color:\s*#f8fafc;/, "evidence-rail article must set #f8fafc foreground on dark surface");
+    assert.match(globalsCss, /\.event-pager > a\s*\{[^}]*color:\s*#f8fafc;/, "event-pager a must set #f8fafc foreground on dark surface");
+    assert.match(globalsCss, /\.event-summary\s*\{[^}]*color:\s*#cbd5e1;/, "event-summary must use high-contrast #cbd5e1 on dark canvas");
+
+    const placesExplorerCode = fs.readFileSync(path.join(process.cwd(), "components/rewind/PlacesExplorer.tsx"), "utf8");
+    assert.doesNotMatch(
+      placesExplorerCode,
+      /scrollIntoView\(\{\s*behavior:\s*"smooth"/,
+      "PlacesExplorer must not hardcode behavior: 'smooth' on scrollIntoView, allowing CSS reduced-motion rules to govern"
+    );
+    assert.doesNotMatch(
+      placesExplorerCode,
+      /\.country\.toLowerCase\(\)\.replace\(\/\\s\+\/g,\s*"-"\)/,
+      "PlacesExplorer must normalize country slugs via sanitizePlaceSlug rather than ad-hoc whitespace replacement"
+    );
+  });
+
+  await t.test("Air Force One alias, Lod Area city alias, fallback 100-page limit, independent address nodes, and injected-client merged venue dossiers", async () => {
+    const placesMod = await vite.ssrLoadModule("/lib/rewind/places.ts");
+
+    // 1. Air Force One alias resolves cleanly
+    const afoMeta = placesMod.resolveVenueMetadata("Air Force One");
+    assert.ok(afoMeta, "resolveVenueMetadata('Air Force One') must resolve to Air Force One metadata");
+    assert.equal(afoMeta.isMobileVessel, true);
+    assert.equal(afoMeta.homeBasePlaceId, "plc-joint-base-andrews");
+
+    // 2. Fallback pagination distinguishes exact 100-page completion from 101-page truncation
+    const emptyPlacesClient = {
+      from(table) {
+        if (table === "places" || table === "venues") {
+          const chain = { order: () => chain, range: () => Promise.resolve({ data: [], error: null }) };
+          return { select: () => chain };
+        }
+        if (table === "events") {
+          const chain = { eq: () => chain, order: () => chain, range: () => Promise.resolve({ data: null, error: new Error("Primary scan failed") }) };
+          return { select: () => chain };
+        }
+        throw new Error(`Unexpected table ${table}`);
+      },
+    };
+
+    const complete100 = await placesMod.getGeographicHierarchyStrict(emptyPlacesClient, {
+      fallbackGetEvents: async ({ page }) => ({
+        data: [{ id: `evt-p-${page}`, slug: `evt-p-${page}`, city: "London", country: "United Kingdom", address: "221B Baker Street" }],
+        totalPages: 100,
+        error: null,
+      }),
+    });
+    assert.equal(complete100.error || null, null, "Exact 100-page fallback scan must complete without error");
+    assert.equal(complete100.summary.isIncomplete, undefined);
+    assert.equal(complete100.allAddresses.length, 1, "Address-only events must build an independent Tier 4 AddressNode");
+    assert.equal(complete100.allAddresses[0].formattedAddress, "221B Baker Street");
+    assert.equal(complete100.allAddresses[0].eventCount, 100);
+    assert.equal(complete100.allVenues.length, 0, "Address-only events must not fabricate a venue node");
+
+    const truncated101 = await placesMod.getGeographicHierarchyStrict(emptyPlacesClient, {
+      fallbackGetEvents: async ({ page }) => ({
+        data: [{ id: `evt-p-${page}`, slug: `evt-p-${page}`, city: "London", country: "United Kingdom" }],
+        totalPages: 101,
+        error: null,
+      }),
+    });
+    assert.equal(truncated101.summary.isIncomplete, true, "101-page fallback scan hitting 100-page limit must mark summary.isIncomplete = true");
+    assert.match(truncated101.error || "", /Incomplete event scan/, "101-page truncation must report incomplete status");
+
+    // 3. Lod Area matches Lod in hierarchy while preserving country check
+    let lodPlacesCalled = false;
+    const lodClient = {
+      from(table) {
+        if (table === "places") {
+          const chain = {
+            order: () => chain,
+            range: () => {
+              if (lodPlacesCalled) return Promise.resolve({ data: [], error: null });
+              lodPlacesCalled = true;
+              return Promise.resolve({
+                data: [
+                  { id: "plc-bga-lod-area", slug: "bga-lod-area", venue: "Ben Gurion International Airport", city: "Lod Area", country: "Israel", latitude: null, longitude: null, place_type: "airport" },
+                  { id: "plc-bga-other-country", slug: "bga-canada", venue: "Ben Gurion International Airport", city: "Lod Area", country: "Canada", latitude: null, longitude: null, place_type: "airport" },
+                ],
+                error: null,
+              });
+            },
+          };
+          return { select: () => chain };
+        }
+        if (table === "venues" || table === "events") {
+          const chain = { eq: () => chain, order: () => chain, range: () => Promise.resolve({ data: [], error: null }) };
+          return { select: () => chain };
+        }
+        throw new Error(`Unexpected table ${table}`);
+      },
+    };
+    const lodHierarchy = await placesMod.getGeographicHierarchyStrict(lodClient);
+    const ilBga = lodHierarchy.allVenues.find((v) => v.country === "Israel");
+    const caBga = lodHierarchy.allVenues.find((v) => v.country === "Canada");
+    assert.ok(ilBga?.latitude != null && ilBga?.longitude != null, "Ben Gurion International Airport in Lod Area, Israel must inherit gazetteer coordinates");
+    assert.equal(caBga?.latitude, null, "Same-named venue in another country must not inherit Israel coordinates");
+
+    // 4. getPlaceBySlug uses injected client, discovers paginated sibling venues rows (with no places row), excludes distinct addresses, and sorts merged events globally
+    const venueRowsPage1 = Array.from({ length: 1000 }, (_, i) =>
+      i === 0
+        ? { id: "ven-london-hall-a", name: "Civic Assembly Hall", address_id: "addr-hall-10", latitude: 51.5, longitude: -0.12 }
+        : { id: `ven-filler-${i}`, name: `Filler Venue ${i}`, address_id: null, latitude: null, longitude: null }
+    );
+    const venueRowsPage2 = [
+      { id: "ven-london-hall-b", name: "Civic Assembly Hall", address_id: "addr-hall-10", latitude: 51.5, longitude: -0.12 },
+      { id: "ven-london-hall-other-addr", name: "Civic Assembly Hall", address_id: "addr-hall-99", latitude: 51.51, longitude: -0.13 },
+    ];
+    const allVenueMockRows = [...venueRowsPage1, ...venueRowsPage2];
+
+    const sortMockRows = (rows, orders) => {
+      if (!orders || orders.length === 0) return rows;
+      return [...rows].sort((a, b) => {
+        for (const [col, asc] of orders) {
+          const va = String(a[col] ?? "");
+          const vb = String(b[col] ?? "");
+          if (va !== vb) {
+            return asc ? (va < vb ? -1 : 1) : (va > vb ? -1 : 1);
+          }
+        }
+        return 0;
+      });
+    };
+
+    const makeMockSelectChain = (rowsResolver) => {
+      const state = { orFilter: null, eqFilters: [], isFilters: [], inFilter: null, gtFilter: null, orders: [], limitVal: null, from: 0, to: null };
+      const chain = {
+        or(expr) {
+          state.orFilter = expr;
+          return chain;
+        },
+        eq(col, val) {
+          state.eqFilters.push([col, val]);
+          return chain;
+        },
+        is(col, val) {
+          state.isFilters.push([col, val]);
+          return chain;
+        },
+        in(col, vals) {
+          state.inFilter = [col, vals];
+          return chain;
+        },
+        ilike() {
+          return chain;
+        },
+        gt(col, val) {
+          state.gtFilter = [col, val];
+          return chain;
+        },
+        limit(val) {
+          state.limitVal = val;
+          return chain;
+        },
+        order(col, opts) {
+          if (col) {
+            state.orders.push([col, opts?.ascending !== false]);
+          }
+          return chain;
+        },
+        range(from, to) {
+          state.from = from;
+          state.to = to;
+          return chain;
+        },
+        async maybeSingle() {
+          const rows = rowsResolver(state);
+          if (rows.length === 0) {
+            return { data: null, error: null };
+          }
+          if (rows.length === 1) {
+            return { data: rows[0], error: null };
+          }
+          return {
+            data: null,
+            error: {
+              code: "PGRST116",
+              message: "JSON object requested, multiple (or no) rows returned",
+            },
+          };
+        },
+        then(resolve, reject) {
+          try {
+            const rows = rowsResolver(state);
+            resolve({ data: rows, count: rows.length, error: null });
+          } catch (e) {
+            reject(e);
+          }
+        },
+      };
+      return chain;
+    };
+
+    const injectedDossierClient = {
+      from(table) {
+        return {
+          select() {
+            if (table === "places") {
+              return makeMockSelectChain(() => []);
+            }
+            if (table === "venues") {
+              return makeMockSelectChain((st) => {
+                let rows = allVenueMockRows;
+                if (st.orFilter) {
+                  const m = st.orFilter.match(/id\.eq\.([^,]+)/g) || [];
+                  const ids = m.map((x) => x.replace("id.eq.", ""));
+                  rows = rows.filter((r) => ids.includes(r.id));
+                }
+                if (st.to !== null) {
+                  rows = rows.slice(st.from, st.to + 1);
+                }
+                return rows;
+              });
+            }
+            if (table === "addresses") {
+              const addrList = [
+                { id: "addr-hall-10", city: "London", country_code: "GB", formatted_english: "10 Whitehall" },
+                { id: "addr-hall-99", city: "London", country_code: "GB", formatted_english: "99 Bishopsgate" },
+              ];
+              return makeMockSelectChain((st) => {
+                if (st.eqFilters.length > 0) {
+                  const [, val] = st.eqFilters[0];
+                  return addrList.filter((a) => a.id === val);
+                }
+                if (st.inFilter) {
+                  const [, vals] = st.inFilter;
+                  return addrList.filter((a) => vals.includes(a.id));
+                }
+                return addrList;
+              });
+            }
+            if (table === "events") {
+              const evts = [
+                { id: "evt-older-primary", slug: "evt-older-primary", title: "2022 Hall Event", start_date: "2022-05-10", publication_status: "published", verification_status: "verified", venue_id: "ven-london-hall-a", city: "London", country: "United Kingdom" },
+                { id: "evt-newer-sibling", slug: "evt-newer-sibling", title: "2024 Sibling Venue Event", start_date: "2024-09-15", publication_status: "published", verification_status: "verified", venue_id: "ven-london-hall-b", city: "London", country: "United Kingdom" },
+                { id: "evt-other-addr", slug: "evt-other-addr", title: "2025 Different Address Event", start_date: "2025-01-01", publication_status: "published", verification_status: "verified", venue_id: "ven-london-hall-other-addr", city: "London", country: "United Kingdom" },
+              ];
+              return makeMockSelectChain((st) => {
+                let rows = evts;
+                for (const [col, val] of st.eqFilters) {
+                  rows = rows.filter((r) => r[col] === val);
+                }
+                if (st.to !== null) {
+                  rows = rows.slice(st.from, st.to + 1);
+                }
+                return rows;
+              });
+            }
+            // Empty hydration auxiliary tables
+            return makeMockSelectChain(() => []);
+          },
+        };
+      },
+    };
+
+    const dossierRes = await placesMod.getPlaceBySlug("ven-london-hall-a", injectedDossierClient);
+    assert.equal(dossierRes.error, null);
+    assert.ok(dossierRes.data, "Injected client must resolve venue dossier and its events");
+    assert.deepEqual(
+      dossierRes.data.events.map((e) => e.id),
+      ["evt-newer-sibling", "evt-older-primary"],
+      "Dossier must merge events from paginated venues-table sibling at same address (excluding 99 Bishopsgate) and sort newest-first"
+    );
+
+    // 5. Verify maybeSingle() mock rejects non-unique lookups with PGRST116
+    const dupRes = await makeMockSelectChain(() => [{ id: "a" }, { id: "b" }]).maybeSingle();
+    assert.equal(dupRes.data, null);
+    assert.equal(dupRes.error?.code, "PGRST116");
+
+    // 6. Verify venue_id precedence over national place_id, keyset pagination, empty-scan preservation, address_id dossier fetch, and no stripped-prefix alias leak
+    const { statesmenAndDiplomatsSeed } = await vite.ssrLoadModule("/data/seeds/statesmen-and-diplomats-seed.ts");
+    const higgins = statesmenAndDiplomatsSeed.find((p) => p.slug === "rosalyn-higgins");
+    assert.equal(higgins?.fullBirthName, "Rosalyn Cohen", "Rosalyn Higgins fullBirthName must contain only birth name");
+    assert.ok(higgins?.aliases?.includes("Baroness Higgins"));
+    const saud = statesmenAndDiplomatsSeed.find((p) => p.slug === "saud-al-faisal");
+    assert.match(saud?.culturalImpactSummary || "", /four royal reigns/);
+
+    // Empty primary scan must NOT invoke fallbackGetEvents
+    let fallbackCalledOnEmpty = false;
+    const validEmptyClient = {
+      from(table) {
+        return {
+          select() {
+            if (table === "places") {
+              return makeMockSelectChain((st) =>
+                st.from > 0 ? [] : [{ id: "plc-uk", slug: "united-kingdom", venue: null, city: "Unknown", country: "United Kingdom", place_type: "country" }]
+              );
+            }
+            return makeMockSelectChain(() => []);
+          },
+        };
+      },
+    };
+    const emptyScanTree = await placesMod.getGeographicHierarchyStrict(validEmptyClient, {
+      fallbackGetEvents: async () => {
+        fallbackCalledOnEmpty = true;
+        return { data: [], totalPages: 1, error: "Should not run" };
+      },
+    });
+    assert.equal(fallbackCalledOnEmpty, false, "Successful empty primary scan must not call fallback");
+    assert.equal(emptyScanTree.error || null, null);
+
+    // Collision-safe venue ID dossier must not query stripped-prefix place slug owned by another city
+    const collisionClient = {
+      from(table) {
+        return {
+          select() {
+            if (table === "places") {
+              const pRows = [
+                { id: "plc-paris-assembly-hall", slug: "assembly-hall", venue: "Assembly Hall", city: "Paris", country: "France", place_type: "venue" },
+              ];
+              return makeMockSelectChain((st) => {
+                let rows = pRows;
+                if (st.orFilter) {
+                  const matchesSlug = st.orFilter.includes("slug.eq.assembly-hall") && !st.orFilter.includes("slug.eq.ven-assembly-hall");
+                  const matchesId = st.orFilter.includes("id.eq.plc-paris-assembly-hall");
+                  if (!matchesSlug && !matchesId) return [];
+                }
+                if (st.to !== null) rows = rows.slice(st.from, st.to + 1);
+                return rows;
+              });
+            }
+            if (table === "venues") {
+              const vRows = [
+                { id: "ven-assembly-hall", name: "Assembly Hall", address_id: "addr-lon-1", latitude: 51.5, longitude: -0.12 },
+              ];
+              return makeMockSelectChain((st) => {
+                let rows = vRows;
+                if (st.orFilter) {
+                  const m = st.orFilter.match(/id\.eq\.([^,]+)/g) || [];
+                  const ids = m.map((x) => x.replace("id.eq.", ""));
+                  rows = rows.filter((r) => ids.includes(r.id));
+                }
+                if (st.to !== null) rows = rows.slice(st.from, st.to + 1);
+                return rows;
+              });
+            }
+            if (table === "addresses") {
+              const aRows = [{ id: "addr-lon-1", city: "London", country_code: "GB", formatted_english: "1 Dean's Yard" }];
+              return makeMockSelectChain((st) => {
+                if (st.eqFilters.length > 0) return aRows.filter((a) => a.id === st.eqFilters[0][1]);
+                if (st.inFilter) return aRows.filter((a) => st.inFilter[1].includes(a.id));
+                return aRows;
+              });
+            }
+            if (table === "events") {
+              const eRows = [
+                { id: "evt-paris-unrelated", slug: "evt-paris-unrelated", title: "Paris Event", start_date: "2023-01-01", publication_status: "published", verification_status: "verified", place_id: "plc-paris-assembly-hall", venue_id: null, address_id: null, city: "Paris", country: "France" },
+                { id: "evt-london-venue", slug: "evt-london-venue", title: "London Venue Event", start_date: "2023-06-01", publication_status: "published", verification_status: "verified", place_id: "plc-paris-assembly-hall", venue_id: "ven-assembly-hall", address_id: "addr-lon-1", city: null, country: null },
+                { id: "evt-london-addr-only", slug: "evt-london-addr-only", title: "Address Only Event", start_date: "2024-02-01", publication_status: "published", verification_status: "verified", place_id: null, venue_id: null, address_id: "addr-lon-1", city: null, country: null, address: null, venue_name: null },
+              ];
+              return makeMockSelectChain((st) => {
+                let rows = eRows;
+                for (const [col, val] of st.eqFilters) {
+                  rows = rows.filter((r) => r[col] === val);
+                }
+                for (const [col, val] of st.isFilters) {
+                  rows = rows.filter((r) => (val === null ? r[col] == null : r[col] === val));
+                }
+                rows = sortMockRows(rows, st.orders);
+                if (st.gtFilter) {
+                  const [col, val] = st.gtFilter;
+                  rows = rows.filter((r) => String(r[col]) > String(val));
+                }
+                if (st.limitVal != null) {
+                  rows = rows.slice(0, st.limitVal);
+                } else if (st.to !== null) {
+                  rows = rows.slice(st.from, st.to + 1);
+                }
+                return rows;
+              });
+            }
+            return makeMockSelectChain(() => []);
+          },
+        };
+      },
+    };
+
+    const venDossier = await placesMod.getPlaceBySlug("ven-assembly-hall", collisionClient);
+    assert.equal(venDossier.error, null);
+    assert.deepEqual(
+      venDossier.data?.events.map((e) => e.id),
+      ["evt-london-venue"],
+      "ven-assembly-hall dossier must not include unrelated Paris assembly-hall events via stripped prefix"
+    );
+
+    const treeForAddr = await placesMod.getGeographicHierarchyStrict(collisionClient);
+    const londonCity = treeForAddr.allCities.find((c) => c.name === "London");
+    assert.equal(londonCity?.eventCount, 2, "Explicit venue_id geography must assign event to London rather than broader place_id");
+    const deansYardAddr = treeForAddr.allAddresses.find((a) => a.formattedAddress === "1 Dean's Yard");
+    assert.ok(deansYardAddr?.addressIds?.includes("addr-lon-1"), "Address node must retain source addressIds");
+    const addrDossier = await placesMod.getPlaceBySlug(deansYardAddr.slug, collisionClient);
+    assert.equal(addrDossier.error, null);
+    assert.ok(
+      addrDossier.data?.events.some((e) => e.id === "evt-london-addr-only"),
+      "Address dossier must retrieve address_id-linked events even when location text is null"
+    );
+  });
+});
