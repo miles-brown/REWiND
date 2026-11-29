@@ -241,10 +241,10 @@ export default async function PersonPage({
             </div>
           </div>
 
-          {/* Chronology Source Coverage & Verification Breakdown */}
-          <div className="telemetry-accuracy-section" aria-label="Chronology primary source coverage">
+          {/* Chronology Verification Coverage & Breakdown */}
+          <div className="telemetry-accuracy-section" aria-label="Chronology verified event coverage">
             <div className="telemetry-accuracy-header">
-              <span className="telemetry-accuracy-title">Primary Source Coverage</span>
+              <span className="telemetry-accuracy-title">Verified Event Coverage</span>
               <span className={`telemetry-accuracy-badge ${!hasChronology || confidenceLevel === "Limited" ? "limited" : ""}`}>
                 {!hasChronology || confidenceLevel === "Limited" ? (
                   <Shield size={12} aria-hidden="true" />
@@ -253,7 +253,7 @@ export default async function PersonPage({
                 )}
                 <span>
                   {hasChronology && verifiedPercent !== null
-                    ? `${verifiedPercent}% Primary-Source Coverage (${confidenceLevel})`
+                    ? `${verifiedPercent}% Verified-Event Coverage (${confidenceLevel})`
                     : "No Chronology Evidenced"}
                 </span>
               </span>
@@ -263,11 +263,11 @@ export default async function PersonPage({
               <div
                 className="telemetry-confidence-bar"
                 role="meter"
-                aria-label="Chronology primary source coverage percentage"
+                aria-label="Chronology verified event coverage percentage"
                 aria-valuenow={verifiedPercent}
                 aria-valuemin={0}
                 aria-valuemax={100}
-                aria-valuetext={`${verifiedPercent}% primary-source coverage, ${confidenceLevel} confidence`}
+                aria-valuetext={`${verifiedPercent}% verified-event coverage, ${confidenceLevel} confidence`}
               >
                 <div
                   className="bar-fill verified"

@@ -323,7 +323,15 @@ const GENERIC_HONOR_STOPWORDS = new Set([
  * preventing double-counting of identical decorations across Record Summary and workspace tabs.
  */
 export function filterDistinctAwards<T extends Partial<PersonAward> & { title?: string; yearReceived?: string | number; citation?: string }>(
-  milestones: Array<{ id?: string | number; title: string; category?: string; date?: string | null; year?: number | null; description?: string | null }>,
+  milestones: Array<{
+    id?: string | number;
+    awardIds?: Array<string | number>;
+    title: string;
+    category?: string;
+    date?: string | null;
+    year?: number | null;
+    description?: string | null;
+  }>,
   awards?: T[] | null
 ): T[] {
   if (!awards || awards.length === 0) return [];
@@ -332,6 +340,7 @@ export function filterDistinctAwards<T extends Partial<PersonAward> & { title?: 
   return awards.filter((award) => {
     const aName = (award.awardName || award.title || "").toLowerCase().trim();
     const aYear = String(award.awardYear ?? award.yearReceived ?? "").trim().slice(0, 4);
+    const hasValidAwardYear = /^\d{4}$/.test(aYear);
     const aCitation = (award.citationReason || award.citation || "").toLowerCase().trim();
     const awardNameTokens = aName
       .replace(/[^a-z0-9\s]/g, " ")
@@ -348,16 +357,30 @@ export function filterDistinctAwards<T extends Partial<PersonAward> & { title?: 
 
     return !milestones.some((m) => {
       if (award.id && m.id && String(award.id) === String(m.id)) return true;
-      const mTitle = (m.title || "").toLowerCase().trim();
-      if (aName && mTitle === aName) return true;
-
-      // Match composite honor milestone titles that explicitly name a multi-word decoration verbatim
-      if (m.category === "honor" && escapedNameRegex && escapedNameRegex.test(mTitle)) {
+      if (
+        award.id &&
+        Array.isArray(m.awardIds) &&
+        m.awardIds.some((linkedId) => String(linkedId) === String(award.id))
+      ) {
         return true;
       }
 
       const mYear = m.year ? String(m.year).slice(0, 4) : (m.date || "").slice(0, 4);
-      if (m.category === "honor" && aYear.length === 4 && mYear === aYear) {
+      const hasValidMilestoneYear = /^\d{4}$/.test(mYear);
+      // Require both years to be present and equal before matching by title, phrase, or honor tokens
+      if (!hasValidAwardYear || !hasValidMilestoneYear || aYear !== mYear) {
+        return false;
+      }
+
+      const mTitle = (m.title || "").toLowerCase().trim();
+      if (aName && mTitle === aName) return true;
+
+      // Match same-year composite honor milestone titles that explicitly name a multi-word decoration verbatim
+      if (m.category === "honor" && escapedNameRegex && escapedNameRegex.test(mTitle)) {
+        return true;
+      }
+
+      if (m.category === "honor") {
         const mText = `${mTitle} ${(m.description || "").toLowerCase()}`;
         if (aName && mText.includes(aName)) return true;
         const mTokenSet = new Set(

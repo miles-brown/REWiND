@@ -161,7 +161,7 @@ function VenueTargetButton({
           onToggle(venue.id);
         }
       }}
-      className={`focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#38bdf8] rounded font-medium border transition ${paddingClass} ${!hasCoords
+      className={`focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#38bdf8] focus-visible:shadow-[0_0_0_2px_#0f172a,0_0_0_5px_#0f172a] rounded font-medium border transition ${paddingClass} ${!hasCoords
         ? "bg-slate-200 text-slate-500 border-slate-300 cursor-not-allowed opacity-50"
         : isSelected
           ? "bg-sky-700 text-white border-sky-700 shadow-sm"
@@ -312,6 +312,13 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
     });
   }, [hierarchy.allCities, selectedCountry, selectedCity, q, sortOption]);
 
+  const matchesVenueSearch = (v: VenueNode, search: string): boolean =>
+    v.name.toLowerCase().includes(search) ||
+    v.city.toLowerCase().includes(search) ||
+    v.country.toLowerCase().includes(search) ||
+    Boolean(v.streetAddress && v.streetAddress.toLowerCase().includes(search)) ||
+    Boolean(v.venueAreas && v.venueAreas.some((a) => a.name.toLowerCase().includes(search)));
+
   const filteredVenues = useMemo(() => {
     let result = hierarchy.allVenues;
     if (selectedCountry !== "all") {
@@ -329,14 +336,7 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
       result = result.filter((v) => v.venueType === selectedVenueType);
     }
     if (q) {
-      result = result.filter(
-        (v) =>
-          v.name.toLowerCase().includes(q) ||
-          v.city.toLowerCase().includes(q) ||
-          v.country.toLowerCase().includes(q) ||
-          (v.streetAddress && v.streetAddress.toLowerCase().includes(q)) ||
-          (v.venueAreas && v.venueAreas.some((a) => a.name.toLowerCase().includes(q)))
-      );
+      result = result.filter((v) => matchesVenueSearch(v, q));
     }
     return [...result].sort((a, b) => {
       if (sortOption === "name-asc") return a.name.localeCompare(b.name);
@@ -382,12 +382,7 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
         const matchesAnyCity = c.cities.some(
           (city) =>
             city.name.toLowerCase().includes(q) ||
-            city.venues.some(
-              (v) =>
-                v.name.toLowerCase().includes(q) ||
-                (v.streetAddress && v.streetAddress.toLowerCase().includes(q)) ||
-                (v.venueAreas && v.venueAreas.some((a) => a.name.toLowerCase().includes(q)))
-            ) ||
+            city.venues.some((v) => matchesVenueSearch(v, q)) ||
             city.addresses.some(
               (a) =>
                 a.formattedAddress.toLowerCase().includes(q) ||
@@ -402,12 +397,7 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
             if (selectedCity !== "all" && city.slug !== selectedCity) return false;
             if (!q) return true;
             const matchesCity = city.name.toLowerCase().includes(q);
-            const matchesVenue = city.venues.some(
-              (v) =>
-                v.name.toLowerCase().includes(q) ||
-                (v.streetAddress && v.streetAddress.toLowerCase().includes(q)) ||
-                (v.venueAreas && v.venueAreas.some((a) => a.name.toLowerCase().includes(q)))
-            );
+            const matchesVenue = city.venues.some((v) => matchesVenueSearch(v, q));
             const matchesAddress = city.addresses.some(
               (a) =>
                 a.formattedAddress.toLowerCase().includes(q) ||
@@ -419,16 +409,14 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
             const venues = city.venues.filter((v) => {
               if (selectedVenueType !== "all" && v.venueType !== selectedVenueType) return false;
               if (!q) return true;
-              return (
-                v.name.toLowerCase().includes(q) ||
-                (v.streetAddress && v.streetAddress.toLowerCase().includes(q)) ||
-                (v.venueAreas && v.venueAreas.some((a) => a.name.toLowerCase().includes(q)))
-              );
+              return matchesVenueSearch(v, q);
             });
             const addresses = city.addresses.filter((a) => {
               if (!q) return true;
               return (
                 a.formattedAddress.toLowerCase().includes(q) ||
+                a.city.toLowerCase().includes(q) ||
+                a.country.toLowerCase().includes(q) ||
                 a.venuesLocatedHere.some((v) => v.toLowerCase().includes(q))
               );
             });
@@ -447,6 +435,8 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
   }, [hierarchy.countries, selectedCountry, selectedCity, selectedVenueType, q]);
 
   const summary = hierarchy.summary;
+  const activeRegistryError = error || hierarchy.error || summary.error;
+  const isSummaryIncomplete = Boolean(summary.isIncomplete || activeRegistryError);
 
   // Dynamic screen reader status message for filter & search updates
   const liveAnnouncementText = useMemo(() => {
@@ -506,12 +496,13 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
           summary: v.streetAddress
             ? `${v.name} · ${v.streetAddress}, ${v.city}`
             : `${v.name} situated in ${v.city}, ${v.country}`,
-          verificationStatus: "verified",
-          confidence: "confirmed",
+          verificationStatus: "provisional",
+          confidence: "limited",
+          pointType: "catalog-venue",
           sourceIds: [],
           participants: [],
           ...(v.eventCount != null ? { eventCount: v.eventCount } : {}),
-        } as EventRecord);
+        });
       }
     }
     return list;
@@ -535,16 +526,26 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
 
   // Helper to resolve home base location for mobile vessels without mislabeling their current operating city
   const getHomeBaseLabel = (v: VenueNode) => {
-    if (v.homeBasePlaceId) {
-      const cleanId = v.homeBasePlaceId.replace(/^plc-|^ven-/, "");
+    const baseId = v.homeBasePlaceId;
+    if (baseId) {
+      const cleanId = baseId.replace(/^plc-|^ven-/, "");
       const match = hierarchy.allVenues.find(
-        (cand) => cand.id === v.homeBasePlaceId || cand.slug === cleanId
+        (cand) =>
+          cand.id === baseId ||
+          cand.slug === baseId ||
+          cand.slug === cleanId ||
+          cand.mergedPlaceIds?.includes(baseId) ||
+          cand.mergedPlaceSlugs?.includes(baseId) ||
+          cand.mergedPlaceSlugs?.includes(cleanId)
       );
       if (match) {
         return `${match.name}, ${match.city}`;
       }
       const cityMatch = hierarchy.allCities.find(
-        (cand) => cand.id === v.homeBasePlaceId || cand.slug === cleanId
+        (cand) =>
+          cand.id === baseId ||
+          cand.slug === baseId ||
+          cand.slug === cleanId
       );
       if (cityMatch) {
         return `${cityMatch.name}, ${cityMatch.country}`;
@@ -593,8 +594,8 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
         <div className="stat-pill tier-events">
           <ShieldCheck size={16} aria-hidden="true" />
           <div>
-            <b>{summary.totalEvents}{summary.isIncomplete ? "+" : ""}</b>
-            <span>{summary.isIncomplete ? "Partial Events (Incomplete)" : "Documented Events"}</span>
+            <b>{summary.totalEvents}{isSummaryIncomplete ? "+" : ""}</b>
+            <span>{isSummaryIncomplete ? "Partial Events (Incomplete)" : "Documented Events"}</span>
           </div>
         </div>
       </div>
@@ -659,6 +660,7 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
           <div className="places-layout-controls" role="group" aria-label="Map Layout Mode">
             <button
               type="button"
+              aria-pressed={mapLayout === "split"}
               className={`places-layout-btn ${mapLayout === "split" ? "active" : ""}`}
               onClick={() => setMapLayout("split")}
               title="Split View: Scroll list while map stays pinned"
@@ -669,6 +671,7 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
             </button>
             <button
               type="button"
+              aria-pressed={mapLayout === "map"}
               className={`places-layout-btn ${mapLayout === "map" ? "active" : ""}`}
               onClick={() => setMapLayout("map")}
               title="Full Map View"
@@ -679,6 +682,7 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
             </button>
             <button
               type="button"
+              aria-pressed={mapLayout === "list"}
               className={`places-layout-btn ${mapLayout === "list" ? "active" : ""}`}
               onClick={() => setMapLayout("list")}
               title="List Only View"
@@ -833,9 +837,9 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
       </div>
 
       {/* Error state if database error or incomplete fallback scan */}
-      {(error || hierarchy.error || summary.error) && (
+      {activeRegistryError && (
         <div className="hierarchy-error-banner" role="alert">
-          <p>⚠️ Notice: Live geographic registry sync error ({error || hierarchy.error || summary.error}). Displaying authoritative gazetteer fallback.</p>
+          <p>⚠️ Notice: Geographic registry data is incomplete ({activeRegistryError}). Showing available location records and partial event counts.</p>
         </div>
       )}
 
@@ -1046,7 +1050,10 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
                                                                 {venue.vesselType ? venue.vesselType.toUpperCase() : "Mobile Vessel"}
                                                                 {(() => {
                                                                   const homeBase = getHomeBaseLabel(venue);
-                                                                  return homeBase ? ` (Home Base: ${homeBase})` : ` (${venue.city})`;
+                                                                  if (homeBase) return ` (Home Base: ${homeBase})`;
+                                                                  return venue.city && venue.city !== "Unknown"
+                                                                    ? ` · Current City: ${venue.city}`
+                                                                    : "";
                                                                 })()}
                                                               </span>
                                                             </div>
@@ -1319,7 +1326,10 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
                                   {venue.vesselType ? `${venue.vesselType.toUpperCase()} Mobile Vessel` : "Mobile Transport Vessel"}
                                   {(() => {
                                     const homeBase = getHomeBaseLabel(venue);
-                                    return homeBase ? ` · Home Base: ${homeBase}` : ` · Operational Hub: ${venue.city}`;
+                                    if (homeBase) return ` · Home Base: ${homeBase}`;
+                                    return venue.city && venue.city !== "Unknown"
+                                      ? ` · Current City: ${venue.city}`
+                                      : "";
                                   })()}
                                 </p>
                               </div>
@@ -1471,22 +1481,26 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
                       (v) => v.id === id || v.slug === id
                     );
                     if (targetVenue) {
-                      const countrySlug = sanitizePlaceSlug(targetVenue.country);
-                      const citySlug =
-                        targetVenue.citySlug ||
-                        getCanonicalCitySlug(targetVenue.country, targetVenue.city);
-                      setExpandedCountries((prev) => {
-                        if (prev.has(countrySlug)) return prev;
-                        const next = new Set(prev);
-                        next.add(countrySlug);
-                        return next;
-                      });
-                      setExpandedCities((prev) => {
-                        if (prev.has(citySlug)) return prev;
-                        const next = new Set(prev);
-                        next.add(citySlug);
-                        return next;
-                      });
+                      if (activeTab !== "tree" && activeTab !== "venues") {
+                        setActiveTab("venues");
+                      } else {
+                        const countrySlug = sanitizePlaceSlug(targetVenue.country);
+                        const citySlug =
+                          targetVenue.citySlug ||
+                          getCanonicalCitySlug(targetVenue.country, targetVenue.city);
+                        setExpandedCountries((prev) => {
+                          if (prev.has(countrySlug)) return prev;
+                          const next = new Set(prev);
+                          next.add(countrySlug);
+                          return next;
+                        });
+                        setExpandedCities((prev) => {
+                          if (prev.has(citySlug)) return prev;
+                          const next = new Set(prev);
+                          next.add(citySlug);
+                          return next;
+                        });
+                      }
                       requestAnimationFrame(() => {
                         document
                           .getElementById(`venue-card-${targetVenue.id}`)

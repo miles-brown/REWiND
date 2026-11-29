@@ -1709,6 +1709,7 @@ svg { flex: 0 0 auto; }
 .webgl-map-marker.selected .pin-visual-wrapper { transform: scale(1.18); }
 .forensic-pin-svg .pin-drop-body { fill: #d97706; filter: drop-shadow(0 2px 8px rgba(0,0,0,0.6)); transition: fill 0.2s, filter 0.2s; }
 .webgl-map-marker.verified .forensic-pin-svg .pin-drop-body { fill: #059669; }
+.webgl-map-marker.catalog-venue .forensic-pin-svg .pin-drop-body { fill: #475569; }
 .webgl-map-marker.selected .forensic-pin-svg .pin-drop-body { fill: #0284c7; filter: drop-shadow(0 0 14px rgba(56,189,248,0.85)); }
 .webgl-map-marker.future-location .pin-visual-wrapper { opacity: 0.45; filter: saturate(0.5); }
 .webgl-map-marker.future-location:hover .pin-visual-wrapper { opacity: 0.95; filter: none; }
@@ -1968,6 +1969,7 @@ svg { flex: 0 0 auto; }
 .svg-pin-wrapper { position: relative; }
 .svg-pin-graphic .pin-body-shape { fill: #d97706; }
 .forensic-svg-pin.verified .svg-pin-graphic .pin-body-shape { fill: #059669; }
+.forensic-svg-pin.catalog-venue .svg-pin-graphic .pin-body-shape { fill: #475569; }
 .forensic-svg-pin.selected .svg-pin-graphic .pin-body-shape { fill: #0284c7; filter: drop-shadow(0 0 10px #38bdf8); }
 .forensic-svg-pin.future-location .svg-pin-wrapper { opacity: 0.45; }
 .forensic-svg-pin.future-location:hover .svg-pin-wrapper { opacity: 0.95; }
@@ -5936,12 +5938,17 @@ svg { flex: 0 0 auto; }
 
 .hierarchy-error-banner {
   padding: 12px 18px;
-  background: rgba(245, 158, 11, 0.1);
-  border: 1px solid rgba(245, 158, 11, 0.3);
+  background: #2b1d07;
+  border: 1px solid #d97706;
   border-radius: 8px;
-  color: #b45309;
+  color: #fde68a;
   font-size: 13px;
   font-weight: 500;
+}
+
+.hierarchy-error-banner p {
+  margin: 0;
+  color: inherit;
 }
 
 /* 3. Hierarchy Tree View */
@@ -7224,6 +7231,19 @@ svg { flex: 0 0 auto; }
   box-shadow: 0 0 14px rgba(2, 132, 199, 0.25);
 }
 
+.roles-pill-btn:focus-visible,
+.roles-era-tag:focus-visible,
+.roles-reset-btn:focus-visible,
+.roles-search-clear:focus-visible,
+.roles-hud-btn:focus-visible,
+.roles-monogram-link:focus-visible,
+.roles-person-link:focus-visible,
+.roles-action-link:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px #0f172a, 0 0 0 5px #0f172a;
+}
+
 .roles-pill-flag {
   font-size: 15px;
 }
@@ -7430,6 +7450,7 @@ svg { flex: 0 0 auto; }
 .roles-search-input:focus-visible {
   outline: 2px solid #38bdf8;
   outline-offset: 2px;
+  box-shadow: 0 0 0 2px #0f172a, 0 0 0 5px #0f172a;
 }
 
 .roles-search-clear {
@@ -7911,11 +7932,13 @@ svg { flex: 0 0 auto; }
 }
 
 .roles-action-primary {
-  color: #0284c7;
+  color: #0369a1;
 }
 
 .roles-action-primary:hover {
-  color: #0369a1;
+  color: #075985;
+  text-decoration: underline;
+  text-underline-offset: 3px;
   transform: translateX(2px);
 }
 

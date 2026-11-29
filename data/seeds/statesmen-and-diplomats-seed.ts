@@ -541,7 +541,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     inclusionRationale:
       "Served 40 consecutive years as Saudi Foreign Minister; presented the Arab Peace Initiative to the international community at the 2002 Beirut Arab League Summit and represented the Kingdom at every major Middle East conference.",
     culturalImpactSummary:
-      "Eminent statesman who defined Saudi foreign policy across five royal reigns (Khalid, Fahd, Abdullah, Salman), balancing regional alliances and US partnerships.",
+      "Eminent statesman who defined Saudi foreign policy across four royal reigns (Khalid, Fahd, Abdullah, Salman), balancing regional alliances and US partnerships.",
     achievements: [
       { milestone: "World's longest-serving Foreign Minister (40-year tenure)", year: 2015 },
       { milestone: "Key diplomatic architect of the Arab Peace Initiative adopted in Beirut", year: 2002 },
@@ -1828,7 +1828,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     canonicalName: "Rosalyn Higgins",
     displayName: "Rosalyn Higgins",
     nativeName: null,
-    fullBirthName: "Rosalyn Cohen, Baroness Higgins",
+    fullBirthName: "Rosalyn Cohen",
     birthDate: "1937-06-02",
     deathDate: null,
     datePrecision: "exact-day",

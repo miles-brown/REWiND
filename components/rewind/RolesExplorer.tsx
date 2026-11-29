@@ -42,29 +42,28 @@ export function RolesExplorer({ offices, initialOfficeId }: RolesExplorerProps) 
     if (!selectedOffice) return [];
     if (!searchQuery.trim()) return selectedOffice.holders;
     const q = searchQuery.toLowerCase().trim();
-    const yearMatch = /^\d{4}$/.test(q.trim());
-    const queryYear = yearMatch ? parseInt(q.trim(), 10) : null;
+    if (/^\d{4}$/.test(q)) {
+      const queryYear = parseInt(q, 10);
+      return selectedOffice.holders.filter((h) => {
+        if (!h.startDate) return false;
+        const startYear = parseInt(h.startDate.slice(0, 4), 10);
+        const endYear = h.endDate
+          ? parseInt(h.endDate.slice(0, 4), 10)
+          : Math.max(new Date().getFullYear(), startYear);
+        return queryYear >= startYear && queryYear <= endYear;
+      });
+    }
 
     return selectedOffice.holders.filter((h) => {
-      if (
+      return Boolean(
         h.name.toLowerCase().includes(q) ||
-        h.ordinalLabel.toLowerCase().includes(q) ||
-        (h.party && h.party.toLowerCase().includes(q)) ||
-        h.era.toLowerCase().includes(q) ||
-        (h.startDate && h.startDate.includes(q)) ||
-        (h.endDate && h.endDate.includes(q)) ||
-        h.summary.toLowerCase().includes(q)
-      ) {
-        return true;
-      }
-      if (queryYear !== null && h.startDate) {
-        const startYear = parseInt(h.startDate.slice(0, 4), 10);
-        const endYear = h.endDate ? parseInt(h.endDate.slice(0, 4), 10) : new Date().getFullYear();
-        if (queryYear >= startYear && queryYear <= endYear) {
-          return true;
-        }
-      }
-      return false;
+          h.ordinalLabel.toLowerCase().includes(q) ||
+          (h.party && h.party.toLowerCase().includes(q)) ||
+          h.era.toLowerCase().includes(q) ||
+          (h.startDate && h.startDate.includes(q)) ||
+          (h.endDate && h.endDate.includes(q)) ||
+          h.summary.toLowerCase().includes(q)
+      );
     });
   }, [selectedOffice, searchQuery]);
 

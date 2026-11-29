@@ -237,7 +237,11 @@ export function generateAllEnrichmentSql(): {
   }
 
   // B. Statesmen and Diplomats
+  const datePrecisionRankSql = (col: string) =>
+    `(CASE ${col} WHEN 'exact-time' THEN 5 WHEN 'hour' THEN 4 WHEN 'exact-day' THEN 3 WHEN 'day' THEN 3 WHEN 'month' THEN 2 WHEN 'year' THEN 1 ELSE 0 END)`;
+
   for (const p of statesmenAndDiplomatsSeed) {
+    const personLookupSql = `(SELECT id FROM public.people WHERE slug = ${escapeSql(p.slug)} OR id = ${escapeSql(p.id)} LIMIT 1)`;
     peopleSql.push(
       `INSERT INTO public.people (
          id, slug, canonical_name, display_name, native_name, full_birth_name,
@@ -248,7 +252,7 @@ export function generateAllEnrichmentSql(): {
          programme_id, is_living, monitoring_priority, publication_status,
          wikidata_id, viaf_id, summary, updated_at
        ) VALUES (
-         COALESCE((SELECT id FROM public.people WHERE slug = ${escapeSql(p.slug)} OR id = ${escapeSql(p.id)} LIMIT 1), ${escapeSql(p.id)}),
+         COALESCE(${personLookupSql}, ${escapeSql(p.id)}),
          ${escapeSql(p.slug)}, ${escapeSql(p.canonicalName)}, ${escapeSql(p.displayName)},
          ${escapeSql(p.nativeName)}, ${escapeSql(p.fullBirthName || null)}, ${escapeSql(p.birthDate)},
          ${escapeSql(p.deathDate)}, ${escapeSql(p.datePrecision)}, ${escapeSql(p.nationality)},
@@ -268,7 +272,16 @@ export function generateAllEnrichmentSql(): {
          display_name = EXCLUDED.display_name,
          native_name = COALESCE(EXCLUDED.native_name, public.people.native_name),
          full_birth_name = COALESCE(EXCLUDED.full_birth_name, public.people.full_birth_name),
-         birth_date = COALESCE(EXCLUDED.birth_date, public.people.birth_date),
+         birth_date = CASE
+           WHEN EXCLUDED.birth_date IS NULL THEN public.people.birth_date
+           WHEN public.people.birth_date IS NOT NULL AND ${datePrecisionRankSql("public.people.date_precision")} > ${datePrecisionRankSql("EXCLUDED.date_precision")} THEN public.people.birth_date
+           ELSE EXCLUDED.birth_date
+         END,
+         date_precision = CASE
+           WHEN EXCLUDED.birth_date IS NULL THEN public.people.date_precision
+           WHEN public.people.birth_date IS NOT NULL AND ${datePrecisionRankSql("public.people.date_precision")} > ${datePrecisionRankSql("EXCLUDED.date_precision")} THEN public.people.date_precision
+           ELSE EXCLUDED.date_precision
+         END,
          death_date = COALESCE(EXCLUDED.death_date, public.people.death_date),
          nationality = EXCLUDED.nationality,
          citizenship = EXCLUDED.citizenship,
@@ -287,23 +300,52 @@ export function generateAllEnrichmentSql(): {
          inclusion_rationale = EXCLUDED.inclusion_rationale,
          cultural_impact_summary = COALESCE(EXCLUDED.cultural_impact_summary, public.people.cultural_impact_summary),
          is_living = EXCLUDED.is_living,
+         publication_status = CASE
+           WHEN public.people.publication_status IN ('withdrawn', 'archived') THEN public.people.publication_status
+           WHEN EXCLUDED.publication_status IN ('draft', 'staging', 'withdrawn', 'archived') THEN EXCLUDED.publication_status
+           ELSE EXCLUDED.publication_status
+         END,
          wikidata_id = COALESCE(EXCLUDED.wikidata_id, public.people.wikidata_id),
          viaf_id = COALESCE(EXCLUDED.viaf_id, public.people.viaf_id),
          summary = EXCLUDED.summary,
          updated_at = NOW();`
     );
+
+    const seenAliases = new Set<string>();
+    for (const rawAlias of p.aliases || []) {
+      const trimmedAlias = (rawAlias || "").trim();
+      if (!trimmedAlias) continue;
+      const lowerAlias = trimmedAlias.toLowerCase();
+      if (seenAliases.has(lowerAlias)) continue;
+      seenAliases.add(lowerAlias);
+      peopleSql.push(
+        `INSERT INTO public.person_aliases (person_id, alias)
+         VALUES (COALESCE(${personLookupSql}, ${escapeSql(p.id)}), ${escapeSql(trimmedAlias)})
+         ON CONFLICT DO NOTHING;`
+      );
+    }
   }
 
   // C. Update masterPeopleSeed inclusion fields and demographics for existing people
+  const managedSeedCriteria = Array.from(
+    new Set(masterPeopleSeed.flatMap((seedPerson) => seedPerson.inclusionBasis || []))
+  );
+
   for (const p of masterPeopleSeed) {
-    const hasTechImpact = (p.inclusionBasis || []).includes("scientific-or-technological-impact");
-    const inclusionBasisSql = hasTechImpact
-      ? `CASE
-           WHEN inclusion_basis IS NULL OR cardinality(inclusion_basis) = 0 THEN ${escapeSql(p.inclusionBasis || ["substantial-independent-coverage"])}
-           WHEN NOT ('scientific-or-technological-impact' = ANY(inclusion_basis)) THEN array_append(inclusion_basis, 'scientific-or-technological-impact')
-           ELSE inclusion_basis
-         END`
-      : `CASE WHEN inclusion_basis IS NULL OR cardinality(inclusion_basis) = 0 THEN ${escapeSql(p.inclusionBasis || ["substantial-independent-coverage"])} ELSE inclusion_basis END`;
+    const seedBasis =
+      p.inclusionBasis && p.inclusionBasis.length > 0
+        ? p.inclusionBasis
+        : ["substantial-independent-coverage"];
+    const inclusionBasisSql = `CASE
+         WHEN inclusion_basis IS NULL OR cardinality(inclusion_basis) = 0 THEN ${escapeSql(seedBasis)}::text[]
+         ELSE ARRAY(
+           SELECT elem FROM unnest(${escapeSql(seedBasis)}::text[]) AS elem
+           UNION ALL
+           SELECT elem FROM unnest(inclusion_basis) AS elem
+           WHERE NOT (elem = ANY(${escapeSql(managedSeedCriteria)}::text[]))
+             AND NOT (elem = ANY(${escapeSql(seedBasis)}::text[]))
+         )
+       END`;
 
     peopleSql.push(
       `UPDATE public.people SET

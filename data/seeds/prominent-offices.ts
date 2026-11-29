@@ -291,8 +291,8 @@ export const prominentOfficesSeed: ProminentOffice[] = [
     description: "The head of His Majesty's Government in the United Kingdom, directing executive policy, chairing the Cabinet, and serving as First Lord of the Treasury.",
     holders: [
       {
-        ordinal: 61,
-        ordinalLabel: "61st Prime Minister",
+        ordinal: 41,
+        ordinalLabel: "41st Prime Minister",
         name: "Winston Churchill",
         personSlug: "winston-churchill",
         startDate: "1940-05-10",
@@ -304,8 +304,8 @@ export const prominentOfficesSeed: ProminentOffice[] = [
         keyEvents: ["1940 Battle of Britain Leadership", "1941 Atlantic Charter Conference", "1945 Yalta Conference"]
       },
       {
-        ordinal: 62,
-        ordinalLabel: "62nd Prime Minister",
+        ordinal: 42,
+        ordinalLabel: "42nd Prime Minister",
         name: "Clement Attlee",
         personSlug: "clement-attlee",
         startDate: "1945-07-26",
@@ -317,8 +317,8 @@ export const prominentOfficesSeed: ProminentOffice[] = [
         keyEvents: ["1945 Potsdam Conference", "1948 National Health Service Act Enactment", "1949 NATO Treaty Signing"]
       },
       {
-        ordinal: 63,
-        ordinalLabel: "Prime Minister (2nd Term)",
+        ordinal: 41,
+        ordinalLabel: "41st Prime Minister (2nd Term)",
         name: "Winston Churchill",
         personSlug: "winston-churchill",
         startDate: "1951-10-26",
@@ -330,8 +330,8 @@ export const prominentOfficesSeed: ProminentOffice[] = [
         keyEvents: ["1952 Operation Hurricane (First British Atomic Test)", "1953 Coronation of Elizabeth II"]
       },
       {
-        ordinal: 67,
-        ordinalLabel: "67th Prime Minister",
+        ordinal: 46,
+        ordinalLabel: "46th Prime Minister",
         name: "Harold Wilson",
         personSlug: "harold-wilson",
         startDate: "1964-10-16",
@@ -343,8 +343,8 @@ export const prominentOfficesSeed: ProminentOffice[] = [
         keyEvents: ["1965 Capital Punishment Abolition", "1967 Sexual Offences Act", "1969 Open University Charter"]
       },
       {
-        ordinal: 69,
-        ordinalLabel: "69th Prime Minister",
+        ordinal: 46,
+        ordinalLabel: "46th Prime Minister (2nd Term)",
         name: "Harold Wilson",
         personSlug: "harold-wilson",
         startDate: "1974-03-04",
@@ -356,8 +356,8 @@ export const prominentOfficesSeed: ProminentOffice[] = [
         keyEvents: ["1974 Three-Day Week Settlement", "1975 European Communities Referendum", "1975 Sex Discrimination Act"]
       },
       {
-        ordinal: 71,
-        ordinalLabel: "71st Prime Minister",
+        ordinal: 49,
+        ordinalLabel: "49th Prime Minister",
         name: "Margaret Thatcher",
         personSlug: "margaret-thatcher",
         startDate: "1979-05-04",
@@ -369,8 +369,8 @@ export const prominentOfficesSeed: ProminentOffice[] = [
         keyEvents: ["1982 Falklands War Victory", "1984 Sino-British Joint Declaration on Hong Kong", "1986 Big Bang Financial Deregulation"]
       },
       {
-        ordinal: 72,
-        ordinalLabel: "72nd Prime Minister",
+        ordinal: 50,
+        ordinalLabel: "50th Prime Minister",
         name: "John Major",
         personSlug: "john-major",
         startDate: "1990-11-28",
@@ -382,8 +382,8 @@ export const prominentOfficesSeed: ProminentOffice[] = [
         keyEvents: ["1991 Gulf War Deployment", "1992 Maastricht Treaty", "1993 Downing Street Declaration"]
       },
       {
-        ordinal: 73,
-        ordinalLabel: "73rd Prime Minister",
+        ordinal: 51,
+        ordinalLabel: "51st Prime Minister",
         name: "Tony Blair",
         personSlug: "tony-blair",
         startDate: "1997-05-02",
@@ -395,8 +395,8 @@ export const prominentOfficesSeed: ProminentOffice[] = [
         keyEvents: ["1998 Good Friday Agreement", "1999 Kosovo Intervention", "2003 Iraq War Deployment"]
       },
       {
-        ordinal: 74,
-        ordinalLabel: "74th Prime Minister",
+        ordinal: 52,
+        ordinalLabel: "52nd Prime Minister",
         name: "Gordon Brown",
         personSlug: "gordon-brown",
         startDate: "2007-06-27",
@@ -408,8 +408,8 @@ export const prominentOfficesSeed: ProminentOffice[] = [
         keyEvents: ["2008 Bank Recapitalization Package", "2009 G20 London Summit Leadership"]
       },
       {
-        ordinal: 75,
-        ordinalLabel: "75th Prime Minister",
+        ordinal: 53,
+        ordinalLabel: "53rd Prime Minister",
         name: "David Cameron",
         personSlug: "david-cameron",
         startDate: "2010-05-11",
@@ -421,8 +421,8 @@ export const prominentOfficesSeed: ProminentOffice[] = [
         keyEvents: ["2010 Conservative-Liberal Democrat Coalition", "2014 Scottish Referendum", "2016 EU Referendum Result"]
       },
       {
-        ordinal: 76,
-        ordinalLabel: "76th Prime Minister",
+        ordinal: 54,
+        ordinalLabel: "54th Prime Minister",
         name: "Theresa May",
         personSlug: "theresa-may",
         startDate: "2016-07-13",
@@ -434,8 +434,8 @@ export const prominentOfficesSeed: ProminentOffice[] = [
         keyEvents: ["2017 Article 50 Trigger", "2018 Salisbury Novichok Response & Expulsions"]
       },
       {
-        ordinal: 77,
-        ordinalLabel: "77th Prime Minister",
+        ordinal: 55,
+        ordinalLabel: "55th Prime Minister",
         name: "Boris Johnson",
         personSlug: "boris-johnson",
         startDate: "2019-07-24",
@@ -447,8 +447,8 @@ export const prominentOfficesSeed: ProminentOffice[] = [
         keyEvents: ["2019 UK General Election Landslide", "2020 Formal UK Exit from EU", "2022 Military Support Alliance for Ukraine"]
       },
       {
-        ordinal: 78,
-        ordinalLabel: "78th Prime Minister",
+        ordinal: 57,
+        ordinalLabel: "57th Prime Minister",
         name: "Rishi Sunak",
         personSlug: "rishi-sunak",
         startDate: "2022-10-25",
@@ -746,11 +746,11 @@ export const prominentOfficesSeed: ProminentOffice[] = [
         name: "Trygve Lie",
         personSlug: null,
         startDate: "1946-02-02",
-        endDate: "1952-11-10",
+        endDate: "1953-04-10",
         isCurrent: false,
         party: "Norway",
         era: "1940s–1950s",
-        summary: "First elected UN Secretary-General; established the Secretariat structure, supported the creation of Israel, and backed UN intervention in the Korean War before Soviet non-recognition led to his resignation.",
+        summary: "First elected UN Secretary-General; established the Secretariat structure, supported the creation of Israel, and backed UN intervention in the Korean War before Soviet non-recognition led him to announce his resignation in November 1952, serving until Dag Hammarskjöld assumed office in April 1953.",
         keyEvents: ["1946 First UN General Assembly Meeting", "1950 UN Security Council Resolution 83 on Korea"]
       },
       {
@@ -884,8 +884,8 @@ export const prominentOfficesSeed: ProminentOffice[] = [
         isCurrent: false,
         party: "Republican",
         era: "1970s",
-        summary: "National Security Advisor concurrently; pioneered 'shuttle diplomacy' across the Middle East following the 1973 Yom Kippur War, negotiated the Paris Peace Accords, and shared the 1973 Nobel Peace Prize.",
-        keyEvents: ["1973 Paris Peace Accords on Vietnam", "1974 Middle East Shuttle Diplomacy Agreements", "1975 Helsinki Accords"]
+        summary: "National Security Advisor from 1969 (having negotiated the January 1973 Paris Peace Accords prior to becoming Secretary of State) and concurrently Secretary of State from September 1973; pioneered 'shuttle diplomacy' across the Middle East following the October 1973 Yom Kippur War and shared the 1973 Nobel Peace Prize.",
+        keyEvents: ["1973 Yom Kippur War Ceasefire Diplomacy", "1974 Middle East Shuttle Diplomacy Agreements", "1975 Helsinki Accords"]
       },
       {
         ordinal: 57,
@@ -1165,8 +1165,8 @@ export const prominentOfficesSeed: ProminentOffice[] = [
         isCurrent: false,
         party: "UNR",
         era: "1950s–1960s",
-        summary: "Leader of Free France during World War II; founded the French Fifth Republic with an empowered presidency, ended the Algerian War, developed the French nuclear force de frappe, and withdrew France from NATO's integrated command.",
-        keyEvents: ["1958 Founding of the Fifth Republic", "1962 Évian Accords Ending Algerian War", "1966 Withdrawal from NATO Integrated Military Command"]
+        summary: "Leader of Free France during World War II who drafted the 1958 Fifth Republic constitution as Council President before taking office as President in January 1959; ended the Algerian War, developed the French nuclear force de frappe, and withdrew France from NATO's integrated command.",
+        keyEvents: ["1960 First French Nuclear Test (Gerboise Bleue)", "1962 Évian Accords Ending Algerian War", "1966 Withdrawal from NATO Integrated Military Command"]
       },
       {
         ordinal: 21,

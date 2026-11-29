@@ -444,6 +444,8 @@ export interface EventRecord {
   mainCity?: string;
   mainCountry?: string;
   participantNarrative?: string;
+  pointType?: "event" | "catalog-venue";
+  eventCount?: number;
 }
 
 export type TravelInferenceType =
@@ -848,6 +850,7 @@ export interface VenueNode {
   eventCount: number;
   eventIds?: string[];
   mergedPlaceIds?: string[];
+  mergedVenueIds?: string[];
   mergedPlaceSlugs?: string[];
 }
 
@@ -876,6 +879,7 @@ export interface AddressNode {
   latitude?: number | null;
   longitude?: number | null;
   venuesLocatedHere: string[];
+  addressIds?: string[];
   eventCount: number;
 }
 
@@ -938,7 +942,9 @@ export interface PlaceRecord {
   latitude?: number | null;
   longitude?: number | null;
   placeType: string;
+  sourceTable?: "places" | "venues";
   addressId?: string | null;
+  addressIds?: string[];
   streetAddress?: string | null;
   geographicLevel?: GeographicLevel;
   venueAreas?: VenueAreaNode[];
@@ -1000,6 +1006,14 @@ export interface EventFilters {
   year?: string;
   personSlug?: string;
   placeSlug?: string;
+  placeId?: string;
+  venueId?: string;
+  addressIds?: string[];
+  legacyAddressQuery?: {
+    streetAddress: string;
+    city?: string;
+    country?: string;
+  };
   verification?: string;
   category?: string;
 }

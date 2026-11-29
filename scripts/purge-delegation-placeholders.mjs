@@ -99,24 +99,59 @@ async function run() {
 
   console.log("Auditing attached evidence across quotes, claims, and event participations...");
   let attachedQuotesCount = 0;
-  let attachedClaimsCount = 0;
+  const distinctClaimIds = new Set();
   let attachedEventsCount = 0;
 
-  for (let i = 0; i < personIds.length; i += 50) {
-    const chunk = personIds.slice(i, i + 50);
+  async function collectClaimIds(buildQuery, label) {
+    let fromIdx = 0;
+    const batch = 1000;
+    while (true) {
+      const { data: rows, error } = await buildQuery().order("id", { ascending: true }).range(fromIdx, fromIdx + batch - 1);
+      if (error || !Array.isArray(rows)) {
+        console.error(`Failed to count attached claims (${label}):`, error?.message || "Invalid response");
+        process.exit(1);
+      }
+      for (const r of rows) {
+        if (r && r.id != null) {
+          distinctClaimIds.add(String(r.id));
+        }
+      }
+      if (rows.length < batch) break;
+      fromIdx += rows.length;
+    }
+  }
 
-    const [qRes, cRes, epRes] = await Promise.all([
-      supabase.from("quotes").select("id", { count: "exact", head: true }).in("speaker_id", chunk),
-      supabase.from("claims").select("id", { count: "exact", head: true }).in("subject_id", chunk),
-      supabase.from("event_people").select("id", { count: "exact", head: true }).in("person_id", chunk),
+  for (let i = 0; i < people.length; i += 50) {
+    const peopleChunk = people.slice(i, i + 50);
+    const chunkIds = peopleChunk.map((p) => p.id).filter(Boolean);
+    const chunkIdsAndSlugs = Array.from(
+      new Set(peopleChunk.flatMap((p) => [p.id, p.slug]).filter(Boolean))
+    );
+
+    const [qRes, epRes] = await Promise.all([
+      supabase.from("quotes").select("id", { count: "exact", head: true }).in("speaker_id", chunkIds),
+      supabase.from("event_people").select("id", { count: "exact", head: true }).in("person_id", chunkIds),
+      collectClaimIds(
+        () => supabase.from("claims").select("id").in("subject_id", chunkIds),
+        "subject_id"
+      ),
+      collectClaimIds(
+        () =>
+          supabase
+            .from("claims")
+            .select("id")
+            .eq("subject_entity_type", "person")
+            .in("subject_entity_id", chunkIdsAndSlugs),
+        "subject_entity_id"
+      ),
+      collectClaimIds(
+        () => supabase.from("claims").select("id").in("attribution_speaker_id", chunkIds),
+        "attribution_speaker_id"
+      ),
     ]);
 
     if (qRes.error || typeof qRes.count !== "number") {
       console.error("Failed to count attached quotes:", qRes.error?.message || "Non-numeric count");
-      process.exit(1);
-    }
-    if (cRes.error || typeof cRes.count !== "number") {
-      console.error("Failed to count attached claims:", cRes.error?.message || "Non-numeric count");
       process.exit(1);
     }
     if (epRes.error || typeof epRes.count !== "number") {
@@ -125,9 +160,10 @@ async function run() {
     }
 
     attachedQuotesCount += qRes.count;
-    attachedClaimsCount += cRes.count;
     attachedEventsCount += epRes.count;
   }
+
+  const attachedClaimsCount = distinctClaimIds.size;
 
   console.log(
     `Audited evidence to preserve intact: ${attachedQuotesCount} quotes, ${attachedClaimsCount} claims, ${attachedEventsCount} event participations.`

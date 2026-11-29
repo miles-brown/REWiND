@@ -101,8 +101,12 @@ test("Roles & Succession — Canonical Prominent Offices Register", async (t) =>
     assert.equal(currentUSPresident.ordinal, 47);
 
     const ukPmOffice = prominentOfficesSeed.find((o) => o.id === "prime-minister-of-the-united-kingdom");
+    const sunakTenure = ukPmOffice?.holders.find((h) => h.personSlug === "rishi-sunak");
+    assert.equal(sunakTenure?.ordinal, 57, "Rishi Sunak must use UK PM ordinal 57");
+    assert.equal(sunakTenure?.ordinalLabel, "57th Prime Minister");
     const starmerTenure = ukPmOffice?.holders.find((h) => h.personSlug === "keir-starmer");
     assert.ok(starmerTenure, "Sir Keir Starmer completed tenure must be preserved");
+    assert.equal(starmerTenure.ordinal, 58);
     assert.equal(starmerTenure.endDate, "2026-07-20");
     assert.equal(starmerTenure.isCurrent, false);
 
@@ -138,6 +142,8 @@ test("Roles & Succession — Canonical Prominent Offices Register", async (t) =>
     assert.equal(currentPope?.startDate, "2025-05-08");
 
     const unSecGenOffice = prominentOfficesSeed.find((o) => o.id === "secretary-general-of-the-united-nations");
+    const trygveLie = unSecGenOffice?.holders.find((h) => h.name === "Trygve Lie");
+    assert.equal(trygveLie?.endDate, "1953-04-10", "Trygve Lie endDate must reflect April 10, 1953 end of service");
     const unHoldersWithoutDossier = unSecGenOffice?.holders.filter((h) =>
       ["Trygve Lie", "U Thant", "Kurt Waldheim"].includes(h.name)
     );
@@ -145,6 +151,21 @@ test("Roles & Succession — Canonical Prominent Offices Register", async (t) =>
     for (const h of unHoldersWithoutDossier) {
       assert.equal(h.personSlug, null, `Holder ${h.name} without dossier seed must have personSlug: null`);
     }
+
+    const kissinger = prominentOfficesSeed
+      .find((o) => o.id === "united-states-secretary-of-state")
+      ?.holders.find((h) => h.personSlug === "henry-kissinger");
+    assert.ok(
+      !kissinger?.keyEvents?.some((ev) => ev.includes("Paris Peace Accords")),
+      "Kissinger Secretary of State keyEvents must exclude pre-tenure January 1973 Paris Peace Accords"
+    );
+    const deGaulle = prominentOfficesSeed
+      .find((o) => o.id === "president-of-france")
+      ?.holders.find((h) => h.personSlug === "charles-de-gaulle");
+    assert.ok(
+      !deGaulle?.keyEvents?.some((ev) => ev.startsWith("1958")),
+      "De Gaulle presidential keyEvents must exclude pre-tenure 1958 founding event"
+    );
 
     const currentUNSecGen = prominentOfficesSeed
       .find((o) => o.id === "secretary-general-of-the-united-nations")
@@ -313,15 +334,31 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     const sqls = generateAllEnrichmentSql();
     const peopleStatements = sqls.peopleSql;
     assert.ok(peopleStatements.length > 0, "Expected people SQL statements");
+    let aliasInsertCount = 0;
     for (const stmt of peopleStatements) {
+      if (stmt.includes("INSERT INTO public.person_aliases")) {
+        aliasInsertCount++;
+        assert.ok(stmt.includes("ON CONFLICT DO NOTHING"), "person_aliases insert must skip duplicate aliases");
+        continue;
+      }
       if (stmt.includes("DO UPDATE SET")) {
         const updateClause = stmt.split("DO UPDATE SET")[1];
         assert.ok(updateClause.includes("updated_at"), "Every people upsert statement must advance updated_at in its DO UPDATE SET clause");
       } else {
-        const match = stmt.match(/\bSET\b([\s\S]+?)\bWHERE\b/i);
+        const match = stmt.match(/\bSET\b([\s\S]+)\bWHERE\b/i);
         assert.ok(match && match[1].includes("updated_at"), "Every plain people update statement must advance updated_at in its SET list");
       }
     }
+    assert.ok(aliasInsertCount > 0, "Enrichment SQL must persist statesman seed aliases into public.person_aliases");
+    assert.ok(
+      peopleStatements.some((s) => s.includes("Cy Vance") && s.includes("public.person_aliases")),
+      "Cy Vance alias must be persisted to public.person_aliases"
+    );
+    const salvoUpsert = peopleStatements.find((s) => s.includes("'salvo-commentator'") && s.includes("DO UPDATE SET"));
+    assert.ok(salvoUpsert && salvoUpsert.includes("publication_status = CASE"), "Statesman upsert must synchronize draft/staging publication_status while preserving withdrawn");
+    assert.ok(salvoUpsert.includes("date_precision = CASE"), "Statesman upsert must update birth_date and date_precision together as a pair");
+    const pelosiUpdate = peopleStatements.find((s) => s.includes("'nancy-pelosi'") && s.includes("UPDATE public.people SET"));
+    assert.ok(pelosiUpdate && pelosiUpdate.includes("parliamentary-leader"), "Master people update must synchronize parliamentary-leader qualification");
   });
 
   await t.test("generateAllEnrichmentSql preserves existing room coordinates as pairs and home base IDs", () => {
@@ -397,25 +434,25 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     const peresDistinctFromSeed = filterDistinctAwards(peresMilestones, peresAwards);
     assert.equal(peresDistinctFromSeed.length, 0, "All 3 Peres awards (1994 Nobel, 2012 Medal of Freedom, 2014 Congressional Gold Medal) are covered by milestones");
 
-    const compositeDedup = filterDistinctAwards(
+    const crossYearAndSameYearDedup = filterDistinctAwards(
       [
         {
-          id: "mlst-peres-composite",
-          title: "Awarded US Congressional Gold Medal and Presidential Medal of Freedom",
+          id: "mlst-honor-2014",
+          title: "Presidential Medal of Freedom",
           category: "honor",
           year: 2014,
         },
       ],
       [
-        { id: "awd-peres-2", awardName: "Presidential Medal of Freedom", yearReceived: "2012" },
-        { id: "awd-peres-3", awardName: "Congressional Gold Medal", yearReceived: "2014" },
-        { id: "awd-peres-other-2014", awardName: "Israel Prize for Lifetime Achievement", yearReceived: "2014" },
+        { id: "awd-earlier-2012", awardName: "Presidential Medal of Freedom", yearReceived: "2012" },
+        { id: "awd-same-year-2014", awardName: "Presidential Medal of Freedom", yearReceived: "2014" },
+        { id: "awd-other-2014", awardName: "Israel Prize for Lifetime Achievement", yearReceived: "2014" },
       ]
     );
     assert.deepEqual(
-      compositeDedup.map((a) => a.id),
-      ["awd-peres-other-2014"],
-      "Composite 2014 honor milestone must deduplicate 2012 Presidential Medal of Freedom while keeping unrelated same-year awards"
+      crossYearAndSameYearDedup.map((a) => a.id),
+      ["awd-earlier-2012", "awd-other-2014"],
+      "Title and phrase milestone matching must suppress same-year duplicate honors while preserving awards received in different years"
     );
   });
 
@@ -676,8 +713,22 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     ];
     const allVenueMockRows = [...venueRowsPage1, ...venueRowsPage2];
 
+    const sortMockRows = (rows, orders) => {
+      if (!orders || orders.length === 0) return rows;
+      return [...rows].sort((a, b) => {
+        for (const [col, asc] of orders) {
+          const va = String(a[col] ?? "");
+          const vb = String(b[col] ?? "");
+          if (va !== vb) {
+            return asc ? (va < vb ? -1 : 1) : (va > vb ? -1 : 1);
+          }
+        }
+        return 0;
+      });
+    };
+
     const makeMockSelectChain = (rowsResolver) => {
-      const state = { orFilter: null, eqFilters: [], inFilter: null, from: 0, to: null };
+      const state = { orFilter: null, eqFilters: [], isFilters: [], inFilter: null, gtFilter: null, orders: [], limitVal: null, from: 0, to: null };
       const chain = {
         or(expr) {
           state.orFilter = expr;
@@ -687,11 +738,29 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
           state.eqFilters.push([col, val]);
           return chain;
         },
+        is(col, val) {
+          state.isFilters.push([col, val]);
+          return chain;
+        },
         in(col, vals) {
           state.inFilter = [col, vals];
           return chain;
         },
-        order() {
+        ilike() {
+          return chain;
+        },
+        gt(col, val) {
+          state.gtFilter = [col, val];
+          return chain;
+        },
+        limit(val) {
+          state.limitVal = val;
+          return chain;
+        },
+        order(col, opts) {
+          if (col) {
+            state.orders.push([col, opts?.ascending !== false]);
+          }
           return chain;
         },
         range(from, to) {
@@ -701,7 +770,19 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
         },
         async maybeSingle() {
           const rows = rowsResolver(state);
-          return { data: rows[0] || null, error: null };
+          if (rows.length === 0) {
+            return { data: null, error: null };
+          }
+          if (rows.length === 1) {
+            return { data: rows[0], error: null };
+          }
+          return {
+            data: null,
+            error: {
+              code: "PGRST116",
+              message: "JSON object requested, multiple (or no) rows returned",
+            },
+          };
         },
         then(resolve, reject) {
           try {
@@ -784,6 +865,140 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
       dossierRes.data.events.map((e) => e.id),
       ["evt-newer-sibling", "evt-older-primary"],
       "Dossier must merge events from paginated venues-table sibling at same address (excluding 99 Bishopsgate) and sort newest-first"
+    );
+
+    // 5. Verify maybeSingle() mock rejects non-unique lookups with PGRST116
+    const dupRes = await makeMockSelectChain(() => [{ id: "a" }, { id: "b" }]).maybeSingle();
+    assert.equal(dupRes.data, null);
+    assert.equal(dupRes.error?.code, "PGRST116");
+
+    // 6. Verify venue_id precedence over national place_id, keyset pagination, empty-scan preservation, address_id dossier fetch, and no stripped-prefix alias leak
+    const { statesmenAndDiplomatsSeed } = await vite.ssrLoadModule("/data/seeds/statesmen-and-diplomats-seed.ts");
+    const higgins = statesmenAndDiplomatsSeed.find((p) => p.slug === "rosalyn-higgins");
+    assert.equal(higgins?.fullBirthName, "Rosalyn Cohen", "Rosalyn Higgins fullBirthName must contain only birth name");
+    assert.ok(higgins?.aliases?.includes("Baroness Higgins"));
+    const saud = statesmenAndDiplomatsSeed.find((p) => p.slug === "saud-al-faisal");
+    assert.match(saud?.culturalImpactSummary || "", /four royal reigns/);
+
+    // Empty primary scan must NOT invoke fallbackGetEvents
+    let fallbackCalledOnEmpty = false;
+    const validEmptyClient = {
+      from(table) {
+        return {
+          select() {
+            if (table === "places") {
+              return makeMockSelectChain((st) =>
+                st.from > 0 ? [] : [{ id: "plc-uk", slug: "united-kingdom", venue: null, city: "Unknown", country: "United Kingdom", place_type: "country" }]
+              );
+            }
+            return makeMockSelectChain(() => []);
+          },
+        };
+      },
+    };
+    const emptyScanTree = await placesMod.getGeographicHierarchyStrict(validEmptyClient, {
+      fallbackGetEvents: async () => {
+        fallbackCalledOnEmpty = true;
+        return { data: [], totalPages: 1, error: "Should not run" };
+      },
+    });
+    assert.equal(fallbackCalledOnEmpty, false, "Successful empty primary scan must not call fallback");
+    assert.equal(emptyScanTree.error || null, null);
+
+    // Collision-safe venue ID dossier must not query stripped-prefix place slug owned by another city
+    const collisionClient = {
+      from(table) {
+        return {
+          select() {
+            if (table === "places") {
+              const pRows = [
+                { id: "plc-paris-assembly-hall", slug: "assembly-hall", venue: "Assembly Hall", city: "Paris", country: "France", place_type: "venue" },
+              ];
+              return makeMockSelectChain((st) => {
+                let rows = pRows;
+                if (st.orFilter) {
+                  const matchesSlug = st.orFilter.includes("slug.eq.assembly-hall") && !st.orFilter.includes("slug.eq.ven-assembly-hall");
+                  const matchesId = st.orFilter.includes("id.eq.plc-paris-assembly-hall");
+                  if (!matchesSlug && !matchesId) return [];
+                }
+                if (st.to !== null) rows = rows.slice(st.from, st.to + 1);
+                return rows;
+              });
+            }
+            if (table === "venues") {
+              const vRows = [
+                { id: "ven-assembly-hall", name: "Assembly Hall", address_id: "addr-lon-1", latitude: 51.5, longitude: -0.12 },
+              ];
+              return makeMockSelectChain((st) => {
+                let rows = vRows;
+                if (st.orFilter) {
+                  const m = st.orFilter.match(/id\.eq\.([^,]+)/g) || [];
+                  const ids = m.map((x) => x.replace("id.eq.", ""));
+                  rows = rows.filter((r) => ids.includes(r.id));
+                }
+                if (st.to !== null) rows = rows.slice(st.from, st.to + 1);
+                return rows;
+              });
+            }
+            if (table === "addresses") {
+              const aRows = [{ id: "addr-lon-1", city: "London", country_code: "GB", formatted_english: "1 Dean's Yard" }];
+              return makeMockSelectChain((st) => {
+                if (st.eqFilters.length > 0) return aRows.filter((a) => a.id === st.eqFilters[0][1]);
+                if (st.inFilter) return aRows.filter((a) => st.inFilter[1].includes(a.id));
+                return aRows;
+              });
+            }
+            if (table === "events") {
+              const eRows = [
+                { id: "evt-paris-unrelated", slug: "evt-paris-unrelated", title: "Paris Event", start_date: "2023-01-01", publication_status: "published", verification_status: "verified", place_id: "plc-paris-assembly-hall", venue_id: null, address_id: null, city: "Paris", country: "France" },
+                { id: "evt-london-venue", slug: "evt-london-venue", title: "London Venue Event", start_date: "2023-06-01", publication_status: "published", verification_status: "verified", place_id: "plc-paris-assembly-hall", venue_id: "ven-assembly-hall", address_id: "addr-lon-1", city: null, country: null },
+                { id: "evt-london-addr-only", slug: "evt-london-addr-only", title: "Address Only Event", start_date: "2024-02-01", publication_status: "published", verification_status: "verified", place_id: null, venue_id: null, address_id: "addr-lon-1", city: null, country: null, address: null, venue_name: null },
+              ];
+              return makeMockSelectChain((st) => {
+                let rows = eRows;
+                for (const [col, val] of st.eqFilters) {
+                  rows = rows.filter((r) => r[col] === val);
+                }
+                for (const [col, val] of st.isFilters) {
+                  rows = rows.filter((r) => (val === null ? r[col] == null : r[col] === val));
+                }
+                rows = sortMockRows(rows, st.orders);
+                if (st.gtFilter) {
+                  const [col, val] = st.gtFilter;
+                  rows = rows.filter((r) => String(r[col]) > String(val));
+                }
+                if (st.limitVal != null) {
+                  rows = rows.slice(0, st.limitVal);
+                } else if (st.to !== null) {
+                  rows = rows.slice(st.from, st.to + 1);
+                }
+                return rows;
+              });
+            }
+            return makeMockSelectChain(() => []);
+          },
+        };
+      },
+    };
+
+    const venDossier = await placesMod.getPlaceBySlug("ven-assembly-hall", collisionClient);
+    assert.equal(venDossier.error, null);
+    assert.deepEqual(
+      venDossier.data?.events.map((e) => e.id),
+      ["evt-london-venue"],
+      "ven-assembly-hall dossier must not include unrelated Paris assembly-hall events via stripped prefix"
+    );
+
+    const treeForAddr = await placesMod.getGeographicHierarchyStrict(collisionClient);
+    const londonCity = treeForAddr.allCities.find((c) => c.name === "London");
+    assert.equal(londonCity?.eventCount, 2, "Explicit venue_id geography must assign event to London rather than broader place_id");
+    const deansYardAddr = treeForAddr.allAddresses.find((a) => a.formattedAddress === "1 Dean's Yard");
+    assert.ok(deansYardAddr?.addressIds?.includes("addr-lon-1"), "Address node must retain source addressIds");
+    const addrDossier = await placesMod.getPlaceBySlug(deansYardAddr.slug, collisionClient);
+    assert.equal(addrDossier.error, null);
+    assert.ok(
+      addrDossier.data?.events.some((e) => e.id === "evt-london-addr-only"),
+      "Address dossier must retrieve address_id-linked events even when location text is null"
     );
   });
 });
