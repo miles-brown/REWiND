@@ -2994,6 +2994,7 @@ export function getCountryMatchVariants(countryOrCode?: string | null): string[]
   const canonical = resolveCanonicalCountryName(countryOrCode);
   if (!canonical || canonical === "Unknown") return [];
   const variants = new Set<string>([canonical]);
+  const canonicalLower = canonical.toLowerCase();
   const isoCode = COUNTRY_CODE_MAP[canonical];
   if (isoCode) {
     variants.add(isoCode);
@@ -3001,6 +3002,11 @@ export function getCountryMatchVariants(countryOrCode?: string | null): string[]
       if (code === isoCode && aliasName.trim()) {
         variants.add(aliasName.trim());
       }
+    }
+  }
+  for (const [code, mappedName] of Object.entries(CODE_TO_COUNTRY_MAP)) {
+    if (mappedName.toLowerCase() === canonicalLower && code.trim()) {
+      variants.add(code.trim());
     }
   }
   return Array.from(variants);
@@ -3065,6 +3071,56 @@ function isVenuePlaceRecord(p: {
     return false;
   }
   return true;
+}
+
+function normalizeAddressStreetForCity(
+  streetAddress: string,
+  cityName: string,
+  countryName: string
+): string {
+  const parts = streetAddress.split(",").map((s) => s.trim()).filter(Boolean);
+  if (parts.length === 0) return "";
+  const canonicalCountryNorm = resolveCanonicalCountryName(countryName).toLowerCase();
+  const canonicalCityNorm = normalizeGazetteerKey(canonicalizeHierarchyCityName(cityName));
+
+  while (parts.length > 1) {
+    const last = parts[parts.length - 1];
+    const lastLower = last.toLowerCase();
+    const lastCountry = resolveCanonicalCountryName(last).toLowerCase();
+    if (
+      canonicalCountryNorm !== "unknown" &&
+      (lastCountry === canonicalCountryNorm || lastLower === countryName.trim().toLowerCase())
+    ) {
+      parts.pop();
+      continue;
+    }
+    const lastCity = normalizeGazetteerKey(canonicalizeHierarchyCityName(last));
+    if (
+      canonicalCityNorm !== "unknown" &&
+      (lastCity === canonicalCityNorm || isSameHierarchyCity(last, cityName))
+    ) {
+      parts.pop();
+      continue;
+    }
+    if (
+      parts.length >= 2 &&
+      isSameHierarchyCity(`${parts[parts.length - 2]}, ${last}`, cityName)
+    ) {
+      parts.pop();
+      parts.pop();
+      continue;
+    }
+    if (/^(?:[a-z]{1,2}\d[a-z\d]?\s*\d[a-z]{2}|\d{5}(?:-\d{4})?)$/i.test(last)) {
+      parts.pop();
+      continue;
+    }
+    break;
+  }
+
+  return parts
+    .join(", ")
+    .replace(/^(.+[a-z.])\s+(?:[a-z]{1,2}\d[a-z\d]?\s*\d[a-z]{2}|\d{5}(?:-\d{4})?)$/i, "$1")
+    .trim();
 }
 
 function shortAddressHash(input: string): string {
@@ -3459,12 +3515,113 @@ export async function getGeographicHierarchyStrict(
   const venueDedupEventIdsMap = new Map<string, Set<string>>();
   const addressOnlyEventIdsMap = new Map<string, Set<string>>();
   const addressIdsByKey = new Map<string, Set<string>>();
+  const addressIdsByScopedStreet = new Map<string, Set<string>>();
+  const preferredStreetByAddrKey = new Map<string, string>();
   const resolvedAddressesByKey = new Map<
     string,
     { streetAddress: string; cityName: string; countryName: string; cityKey: string }
   >();
   const eventCountsByCity = new Map<string, number>();
   const eventCountsByCountry = new Map<string, number>();
+  const eventIdsByCity = new Map<string, Set<string>>();
+  const eventIdsByCountry = new Map<string, Set<string>>();
+
+  const registerAddressIdentity = (
+    cityKey: string,
+    street: string,
+    cityName: string,
+    countryName: string,
+    addressId?: string | null
+  ) => {
+    const trimmedStreet = street.trim();
+    if (!trimmedStreet) return;
+    const conciseStreet =
+      normalizeAddressStreetForCity(trimmedStreet, cityName, countryName) || trimmedStreet;
+    const scopedStreet = `${cityKey}::${normalizeGazetteerKey(conciseStreet)}`;
+    if (addressId) {
+      if (!addressIdsByScopedStreet.has(scopedStreet)) {
+        addressIdsByScopedStreet.set(scopedStreet, new Set());
+      }
+      addressIdsByScopedStreet.get(scopedStreet)!.add(addressId);
+      const idKey = `id::${addressId}`;
+      const existingPref = preferredStreetByAddrKey.get(idKey);
+      if (!existingPref || conciseStreet.length < existingPref.length) {
+        preferredStreetByAddrKey.set(idKey, conciseStreet);
+      }
+    }
+  };
+
+  const resolveAddressGroupKey = (
+    cityKey: string,
+    street: string,
+    cityName: string,
+    countryName: string,
+    addressId?: string | null
+  ): { addrKey: string; displayStreet: string } => {
+    const conciseStreet =
+      normalizeAddressStreetForCity(street, cityName, countryName) || street.trim();
+    const scopedStreet = `${cityKey}::${normalizeGazetteerKey(conciseStreet)}`;
+    let addrKey: string;
+    if (addressId) {
+      addrKey = `id::${addressId}`;
+    } else {
+      const matchingIds = addressIdsByScopedStreet.get(scopedStreet);
+      if (matchingIds && matchingIds.size === 1) {
+        const onlyId = Array.from(matchingIds)[0];
+        addrKey = `id::${onlyId}`;
+      } else {
+        addrKey = `street::${scopedStreet}`;
+      }
+    }
+    const existingPref = preferredStreetByAddrKey.get(addrKey);
+    if (!existingPref || conciseStreet.length < existingPref.length) {
+      preferredStreetByAddrKey.set(addrKey, conciseStreet);
+    }
+    return {
+      addrKey,
+      displayStreet: preferredStreetByAddrKey.get(addrKey) || conciseStreet,
+    };
+  };
+
+  // Pre-index all known addressId -> scoped street associations across addresses, rawPlaces, and events
+  addressesMapById.forEach((addrRec, addrId) => {
+    const street = (addrRec.streetAddress || "").trim();
+    if (!street) return;
+    const countryName = resolveCanonicalCountryName(addrRec.country);
+    const cityName = canonicalizeHierarchyCityName(addrRec.city);
+    const cityKey = buildHierarchyCityKey(countryName, cityName);
+    registerAddressIdentity(cityKey, street, cityName, countryName, addrId);
+  });
+
+  rawPlaces.forEach((p) => {
+    if (!p.addressId) return;
+    const isVenueRow = isVenuePlaceRecord(p);
+    const meta = isVenueRow ? resolveMatchedPlaceMetadata(p) : undefined;
+    if (meta?.isMobileVessel) return;
+    const street = (meta?.streetAddress || p.streetAddress || "").trim();
+    if (!street) return;
+    const resolvedRawCountry = p.country && p.country !== "Unknown" ? p.country : meta?.country || p.country;
+    const countryName = resolveCanonicalCountryName(resolvedRawCountry);
+    const rawCity = (p.city && p.city !== "Unknown" && p.city !== "Location not established" ? p.city : meta?.city || p.city || "Unknown").trim();
+    const cityName = canonicalizeHierarchyCityName(rawCity);
+    const cityKey = buildHierarchyCityKey(countryName, cityName);
+    registerAddressIdentity(cityKey, street, cityName, countryName, p.addressId);
+  });
+
+  allEvents.forEach((e) => {
+    if (!e.addressId) return;
+    const rawVenue = (e.venueName || "").trim();
+    const meta = rawVenue
+      ? resolveMatchedPlaceMetadata({ venue: rawVenue, city: e.city, country: e.country })
+      : undefined;
+    if (meta?.isMobileVessel) return;
+    const street = (e.address || "").trim();
+    if (!street) return;
+    const countryName = resolveCanonicalCountryName(e.country);
+    const cityName = canonicalizeHierarchyCityName((e.city || "Unknown").trim());
+    const cityKey = buildHierarchyCityKey(countryName, cityName);
+    registerAddressIdentity(cityKey, street, cityName, countryName, e.addressId);
+  });
 
   addressesMapById.forEach((addrRec, addrId) => {
     const street = (addrRec.streetAddress || "").trim();
@@ -3472,16 +3629,18 @@ export async function getGeographicHierarchyStrict(
     const countryName = resolveCanonicalCountryName(addrRec.country);
     const cityName = canonicalizeHierarchyCityName(addrRec.city);
     const cityKey = buildHierarchyCityKey(countryName, cityName);
-    const addrKey = `${cityKey}::${street}`.toLowerCase();
+    const { addrKey, displayStreet } = resolveAddressGroupKey(cityKey, street, cityName, countryName, addrId);
     if (!addressIdsByKey.has(addrKey)) addressIdsByKey.set(addrKey, new Set());
     addressIdsByKey.get(addrKey)!.add(addrId);
     if (!resolvedAddressesByKey.has(addrKey)) {
       resolvedAddressesByKey.set(addrKey, {
-        streetAddress: street,
+        streetAddress: displayStreet,
         cityName,
         countryName,
         cityKey,
       });
+    } else {
+      resolvedAddressesByKey.get(addrKey)!.streetAddress = displayStreet;
     }
   });
 
@@ -3525,7 +3684,13 @@ export async function getGeographicHierarchyStrict(
     }
     const eventAddress = ((e as { address?: string }).address || "").trim();
     if (eventAddress && !meta?.isMobileVessel) {
-      const directAddrKey = `${cityKey}::${eventAddress}`.toLowerCase();
+      const { addrKey: directAddrKey, displayStreet } = resolveAddressGroupKey(
+        cityKey,
+        eventAddress,
+        eventCityName,
+        eventCountryName,
+        e.addressId
+      );
       if (e.addressId) {
         if (!addressIdsByKey.has(directAddrKey)) addressIdsByKey.set(directAddrKey, new Set());
         addressIdsByKey.get(directAddrKey)!.add(e.addressId);
@@ -3536,11 +3701,13 @@ export async function getGeographicHierarchyStrict(
       }
       if (!resolvedAddressesByKey.has(directAddrKey)) {
         resolvedAddressesByKey.set(directAddrKey, {
-          streetAddress: eventAddress,
+          streetAddress: displayStreet,
           cityName: eventCityName,
           countryName: eventCountryName,
           cityKey,
         });
+      } else {
+        resolvedAddressesByKey.get(directAddrKey)!.streetAddress = displayStreet;
       }
     }
     const normEventAddress = eventAddress ? sanitizePlaceSlug(eventAddress) : "";
@@ -3566,10 +3733,18 @@ export async function getGeographicHierarchyStrict(
     }
     if (eventCityName) {
       eventCountsByCity.set(cityKey, (eventCountsByCity.get(cityKey) || 0) + 1);
+      if (eventId) {
+        if (!eventIdsByCity.has(cityKey)) eventIdsByCity.set(cityKey, new Set());
+        eventIdsByCity.get(cityKey)!.add(eventId);
+      }
     }
     const cntryNorm = eventCountryName.trim().toLowerCase();
     if (cntryNorm) {
       eventCountsByCountry.set(cntryNorm, (eventCountsByCountry.get(cntryNorm) || 0) + 1);
+      if (eventId) {
+        if (!eventIdsByCountry.has(cntryNorm)) eventIdsByCountry.set(cntryNorm, new Set());
+        eventIdsByCountry.get(cntryNorm)!.add(eventId);
+      }
     }
   });
 
@@ -3670,6 +3845,7 @@ export async function getGeographicHierarchyStrict(
 
     // Country Node
     if (!countriesMap.has(countrySlug)) {
+      const cntryEventIds = Array.from(eventIdsByCountry.get(countryName.toLowerCase()) || []);
       countriesMap.set(countrySlug, {
         id: `cntry-${countrySlug}`,
         slug: countrySlug,
@@ -3678,6 +3854,7 @@ export async function getGeographicHierarchyStrict(
         cityCount: 0,
         venueCount: 0,
         addressCount: 0,
+        eventIds: cntryEventIds,
         eventCount: eventCountsByCountry.get(countryName.toLowerCase()) || 0,
       });
     }
@@ -3698,6 +3875,7 @@ export async function getGeographicHierarchyStrict(
         longitude: p.longitude ?? meta?.longitude ?? null,
         venueCount: 0,
         addressCount: 0,
+        eventIds: Array.from(eventIdsByCity.get(cityCityKey) || []),
         eventCount: eventCountsByCity.get(cityCityKey) || 0,
       };
       citiesMap.set(cityCityKey, cityNode);
@@ -3794,7 +3972,13 @@ export async function getGeographicHierarchyStrict(
 
     // Address Node (if physical street address exists and not mobile vessel)
     if (streetAddress && !isMobileVessel) {
-      const addrKey = `${cityCityKey}::${streetAddress}`.toLowerCase();
+      const { addrKey, displayStreet } = resolveAddressGroupKey(
+        cityCityKey,
+        streetAddress,
+        cityName,
+        countryName,
+        p.addressId
+      );
 
       if (p.addressId) {
         if (!addressIdsByKey.has(addrKey)) addressIdsByKey.set(addrKey, new Set());
@@ -3804,7 +3988,7 @@ export async function getGeographicHierarchyStrict(
       const sourceAddressIds = Array.from(addressIdsByKey.get(addrKey) || []);
       const addrSlug =
         addressesMap.get(addrKey)?.slug ||
-        buildUniqueAddressSlug(citySlug, streetAddress, addrKey, sourceAddressIds, usedAddressSlugs);
+        buildUniqueAddressSlug(citySlug, displayStreet, addrKey, sourceAddressIds, usedAddressSlugs);
 
       if (!addressEventIdsMap.has(addrKey)) {
         addressEventIdsMap.set(addrKey, new Set());
@@ -3816,7 +4000,7 @@ export async function getGeographicHierarchyStrict(
           addrEventSet.add(id);
         } else if (
           (evtRow.addressId && sourceAddressIds.includes(evtRow.addressId)) ||
-          (evtRow.address && matchesStreetAddressIdentity(evtRow.address, streetAddress))
+          (evtRow.address && matchesStreetAddressIdentity(evtRow.address, displayStreet))
         ) {
           addrEventSet.add(id);
         }
@@ -3831,7 +4015,7 @@ export async function getGeographicHierarchyStrict(
           id: `addr-${addrSlug}`,
           slug: addrSlug,
           citySlug,
-          formattedAddress: streetAddress,
+          formattedAddress: displayStreet,
           district: meta?.district || null,
           city: cityName,
           country: countryName,
@@ -3850,6 +4034,9 @@ export async function getGeographicHierarchyStrict(
         cityAddressesMap.set(cityCityKey, aList);
       } else {
         const existing = addressesMap.get(addrKey)!;
+        if (displayStreet && displayStreet.length < existing.formattedAddress.length) {
+          existing.formattedAddress = displayStreet;
+        }
         if (isVenueRow && canonicalVenueName && !existing.venuesLocatedHere.includes(canonicalVenueName)) {
           existing.venuesLocatedHere.push(canonicalVenueName);
         }
@@ -3864,6 +4051,7 @@ export async function getGeographicHierarchyStrict(
 
   // Build Tier 4 address nodes from resolved address records even when no venue is documented at that street address
   resolvedAddressesByKey.forEach(({ streetAddress, cityName, countryName, cityKey }, addrKey) => {
+    const displayStreet = preferredStreetByAddrKey.get(addrKey) || streetAddress;
     const countryCode =
       COUNTRY_CODE_MAP[countryName] ||
       (countryName.trim().length === 2 ? countryName.trim().toUpperCase() : "UN");
@@ -3879,6 +4067,7 @@ export async function getGeographicHierarchyStrict(
         cityCount: 0,
         venueCount: 0,
         addressCount: 0,
+        eventIds: Array.from(eventIdsByCountry.get(countryName.toLowerCase()) || []),
         eventCount: eventCountsByCountry.get(countryName.toLowerCase()) || 0,
       });
     }
@@ -3894,6 +4083,7 @@ export async function getGeographicHierarchyStrict(
         longitude: null,
         venueCount: 0,
         addressCount: 0,
+        eventIds: Array.from(eventIdsByCity.get(cityKey) || []),
         eventCount: eventCountsByCity.get(cityKey) || 0,
       };
       citiesMap.set(cityKey, cityNode);
@@ -3915,7 +4105,7 @@ export async function getGeographicHierarchyStrict(
     if (!addressesMap.has(addrKey)) {
       const addrSlug = buildUniqueAddressSlug(
         citySlug,
-        streetAddress,
+        displayStreet,
         addrKey,
         sourceAddressIds,
         usedAddressSlugs
@@ -3924,7 +4114,7 @@ export async function getGeographicHierarchyStrict(
         id: `addr-${addrSlug}`,
         slug: addrSlug,
         citySlug,
-        formattedAddress: streetAddress,
+        formattedAddress: displayStreet,
         district: null,
         city: cityName,
         country: countryName,
@@ -3942,6 +4132,9 @@ export async function getGeographicHierarchyStrict(
       cityAddressesMap.set(cityKey, aList);
     } else {
       const existing = addressesMap.get(addrKey)!;
+      if (displayStreet && displayStreet.length < existing.formattedAddress.length) {
+        existing.formattedAddress = displayStreet;
+      }
       if (sourceAddressIds.length > 0) {
         existing.addressIds = sourceAddressIds;
       }
@@ -4243,6 +4436,12 @@ export async function getPlaceBySlug(
     if (!supabase) {
       // Fallback matching from gazetteer metadata and hierarchy
       const hierarchy = await getGeographicHierarchyStrict(null);
+      if (hierarchy.summary?.isIncomplete || hierarchy.error) {
+        return {
+          data: null,
+          error: hierarchy.error || hierarchy.summary?.error || "Geographic hierarchy scan is incomplete",
+        };
+      }
       const matchedCountry = hierarchy.allCountries.find((c) => c.slug === slug);
       if (matchedCountry) {
         const place: PlaceRecord = {
@@ -4478,6 +4677,7 @@ export async function getPlaceBySlug(
       country: string;
       city?: string;
       fallbackEventIds?: string[];
+      resolvedEventIdSet?: Set<string>;
     }> = [];
     let targetLegacyAddress: { streetAddress: string; city?: string; country?: string } | null = null;
 
@@ -4602,21 +4802,20 @@ export async function getPlaceBySlug(
     } else {
       // Check if slug matches a Country, City, Merged Venue, or Address from the hierarchy
       const hierarchy = await getGeographicHierarchyStrict(supabase);
+      if (hierarchy.summary?.isIncomplete || hierarchy.error) {
+        return {
+          data: null,
+          error: hierarchy.error || hierarchy.summary?.error || "Geographic hierarchy scan is incomplete",
+        };
+      }
       const matchedCountry = hierarchy.allCountries.find((c) => c.slug === slug);
       if (matchedCountry) {
-        const countryTree = hierarchy.countries.find((c) => c.slug === matchedCountry.slug);
-        const countryResolvedIds = Array.from(
-          new Set(
-            (countryTree?.cities || []).flatMap((ct) => [
-              ...(ct.venues || []).flatMap((vn) => vn.eventIds || []),
-              ...(ct.addresses || []).flatMap((ad) => ad.eventIds || []),
-            ])
-          )
-        );
+        const countryResolvedIds = Array.from(new Set(matchedCountry.eventIds || []));
         targetHierarchyLocations.push({
           key: `country:${matchedCountry.slug}`,
           country: matchedCountry.name,
           fallbackEventIds: countryResolvedIds,
+          resolvedEventIdSet: new Set(countryResolvedIds),
         });
         place = {
           id: matchedCountry.id,
@@ -4630,31 +4829,13 @@ export async function getPlaceBySlug(
       } else {
         const matchedCity = hierarchy.allCities.find((c) => c.slug === slug);
         if (matchedCity) {
-          const cityResolvedIds = Array.from(
-            new Set([
-              ...hierarchy.allVenues
-                .filter(
-                  (vn) =>
-                    isSameHierarchyCity(vn.city, matchedCity.name) &&
-                    resolveCanonicalCountryName(vn.country).toLowerCase() ===
-                      resolveCanonicalCountryName(matchedCity.country).toLowerCase()
-                )
-                .flatMap((vn) => vn.eventIds || []),
-              ...hierarchy.allAddresses
-                .filter(
-                  (ad) =>
-                    isSameHierarchyCity(ad.city, matchedCity.name) &&
-                    resolveCanonicalCountryName(ad.country).toLowerCase() ===
-                      resolveCanonicalCountryName(matchedCity.country).toLowerCase()
-                )
-                .flatMap((ad) => ad.eventIds || []),
-            ])
-          );
+          const cityResolvedIds = Array.from(new Set(matchedCity.eventIds || []));
           targetHierarchyLocations.push({
             key: `city:${matchedCity.slug}`,
             country: matchedCity.country,
             city: matchedCity.name,
             fallbackEventIds: cityResolvedIds,
+            resolvedEventIdSet: new Set(cityResolvedIds),
           });
           place = {
             id: matchedCity.id,
@@ -5087,7 +5268,8 @@ export async function getPlaceBySlug(
     for (const loc of targetHierarchyLocations) {
       await fetchEventsByFilter(
         loc.key,
-        loc.city ? { country: loc.country, city: loc.city } : { country: loc.country }
+        loc.city ? { country: loc.country, city: loc.city } : { country: loc.country },
+        loc.resolvedEventIdSet ? (evt) => loc.resolvedEventIdSet!.has(evt.id) : undefined
       );
       if (loc.fallbackEventIds && loc.fallbackEventIds.length > 0) {
         const missingLocIds = loc.fallbackEventIds.filter((id) => !eventIdsSeen.has(id));

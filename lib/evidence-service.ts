@@ -30,6 +30,48 @@ interface CandidateClaimInput {
   contestationNotes?: string;
 }
 
+const QUALIFYING_PRIMARY_SOURCE_TYPES = new Set([
+  "official-record",
+  "official-transcript",
+  "transcript",
+  "government-record",
+  "parliamentary-record",
+  "archive-video",
+  "broadcast-video",
+  "archive-audio",
+  "broadcast-audio",
+]);
+
+function hasVerifiedHttpLocator(value?: string | null): boolean {
+  if (!value || typeof value !== "string") return false;
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Verifies whether a source satisfies the REWiND taxonomy contract for "verified" status:
+ * Tier-A primary source with a qualifying primary sourceType and a verified HTTP(S) locator.
+ */
+export function isQualifyingPrimaryVerificationSource(source?: {
+  tier?: string | null;
+  sourceType?: string | null;
+  url?: string | null;
+  archiveUrl?: string | null;
+} | null): boolean {
+  if (!source) return false;
+  const tier = (source.tier || "").trim().toLowerCase();
+  const sourceType = (source.sourceType || "").trim().toLowerCase();
+  if (tier !== "tier-a") return false;
+  if (!QUALIFYING_PRIMARY_SOURCE_TYPES.has(sourceType)) return false;
+  return hasVerifiedHttpLocator(source.url) || hasVerifiedHttpLocator(source.archiveUrl);
+}
+
 function escapeIlikePattern(str: string): string {
   return str.replace(/[\\%_]/g, "\\$&");
 }
@@ -417,15 +459,25 @@ export function approveCandidate(candidateId: string, editorName = "Senior Histo
             }
           }
 
-          // 4. Derive verification status from source tier
+          // 4. Derive verification status strictly from qualifying Tier-A primary source and verified locator
           const [sourceRow] = await tx
-            .select({ tier: schema.sources.tier })
+            .select({
+              tier: schema.sources.tier,
+              sourceType: schema.sources.sourceType,
+              url: schema.sources.url,
+              archiveUrl: schema.sources.archiveUrl,
+            })
             .from(schema.sources)
             .where(eq(schema.sources.id, sourceId));
-          const sourceTier = sourceRow?.tier || (store.sources.find((s) => s.id === sourceId)?.tier);
-          const isVerifiedTier = sourceTier === "tier-a" || sourceTier === "tier-b";
+          const memFallbackSource = store.sources.find((s) => s.id === sourceId);
+          const resolvedSourceMeta = sourceRow || memFallbackSource;
+          const isVerifiedTier = isQualifyingPrimaryVerificationSource(resolvedSourceMeta);
           const derivedVerificationStatus = isVerifiedTier ? "verified" : "provisional";
-          const derivedConfidenceScore = isVerifiedTier ? 0.98 : 0.7;
+          const derivedConfidenceScore = isVerifiedTier
+            ? 0.98
+            : resolvedSourceMeta?.tier === "tier-a" || resolvedSourceMeta?.tier === "tier-b"
+              ? 0.85
+              : 0.7;
           finalVerificationStatus = derivedVerificationStatus;
           finalConfidenceScore = derivedConfidenceScore;
 
@@ -687,9 +739,13 @@ export function approveCandidate(candidateId: string, editorName = "Senior Histo
 
     if (!db) {
       const memSource = store.sources.find((s) => s.id === data?.sourceId || s.id === sourceId);
-      const isMemVerified = memSource?.tier === "tier-a" || memSource?.tier === "tier-b";
+      const isMemVerified = isQualifyingPrimaryVerificationSource(memSource);
       finalVerificationStatus = isMemVerified ? "verified" : "provisional";
-      finalConfidenceScore = isMemVerified ? 0.98 : 0.7;
+      finalConfidenceScore = isMemVerified
+        ? 0.98
+        : memSource?.tier === "tier-a" || memSource?.tier === "tier-b"
+          ? 0.85
+          : 0.7;
 
       let collisionIdx = 2;
       while (store.events.some((e) => e.id === eventSlug)) {

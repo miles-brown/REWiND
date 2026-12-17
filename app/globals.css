@@ -6772,17 +6772,17 @@ svg { flex: 0 0 auto; }
   margin: 0;
   font-size: 20px;
   font-weight: 700;
-  color: #0f172a;
+  color: var(--text-primary, #f8fafc);
 }
 
 .section-icon {
-  color: var(--mint-dark);
+  color: var(--mint, #9af2c9);
 }
 
 .section-subtitle {
   margin: 0;
   font-size: 13px;
-  color: #475569;
+  color: var(--text-secondary, #cbd5e1);
 }
 
 @media (max-width: 768px) {

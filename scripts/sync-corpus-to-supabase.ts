@@ -351,6 +351,11 @@ async function syncCorpus() {
     const existingBySlug = existingPersonBySlug.get(p.slug);
     const existingById = existingPersonById.get(p.id);
     const targetId = existingBySlug?.id || existingById?.id || p.id;
+    const existingPublicationStatus = existingBySlug?.publicationStatus || existingById?.publicationStatus;
+    const resolvedPublicationStatus =
+      existingPublicationStatus && existingPublicationStatus !== "published"
+        ? existingPublicationStatus
+        : (p.publicationStatus || existingPublicationStatus || "published");
 
     resolvedPersonIdMap.set(p.id, targetId);
     resolvedPersonIdMap.set(p.slug, targetId);
@@ -387,7 +392,7 @@ async function syncCorpus() {
       programmeId: p.programmeId || "prog-heads-of-state",
       isLiving: p.isLiving,
       monitoringPriority: p.monitoringPriority || "normal",
-      publicationStatus: p.publicationStatus || existingBySlug?.publicationStatus || existingById?.publicationStatus || "published",
+      publicationStatus: resolvedPublicationStatus,
       wikidataId: p.wikidataId || null,
       viafId: p.viafId || null,
       avatarUrl: p.avatarUrl || null,
@@ -801,7 +806,8 @@ async function syncCorpus() {
     const rawVenue = (evt.venueName || "").trim();
     const venue = rawVenue || city;
     const placeSlug = `${city.toLowerCase().replace(/\s+/g, "-")}-${venue.toLowerCase().replace(/[^\w]/g, "-").slice(0, 25)}`;
-    const placeId = `plc-${placeSlug}`;
+    const existingIdForSlug = existingPlacesMap.get(placeSlug);
+    const placeId = existingIdForSlug || `plc-${placeSlug}`;
 
     // Only resolve physical venue metadata when explicit venueName evidence exists; do not infer physical venues from city alone
     const venueMeta = rawVenue ? resolveVenueMetadata(rawVenue) : null;
@@ -892,8 +898,17 @@ async function syncCorpus() {
       delete updateSet.venueId;
       delete updateSet.addressId;
     } else if (venueMeta?.isMobileVessel) {
-      // Matched mobile vessel: intentionally clear addressId
-      updateSet.addressId = null;
+      // Matched mobile vessel on conflict: fill missing venue_id while preserving any curated address_id
+      updateSet.venueId = sql`COALESCE(public.events.venue_id, ${venueId})`;
+      delete updateSet.addressId;
+    } else {
+      // Non-mobile matched venue on conflict: fill missing venue_id/address_id without replacing curated links
+      updateSet.venueId = sql`COALESCE(public.events.venue_id, ${venueId})`;
+      if (addressId) {
+        updateSet.addressId = sql`CASE WHEN public.events.venue_id IS NULL OR public.events.venue_id = ${venueId} THEN COALESCE(public.events.address_id, ${addressId}) ELSE public.events.address_id END`;
+      } else {
+        delete updateSet.addressId;
+      }
     }
 
     // Execute in a transaction so deferred trigger trg_verify_published_event_sources passes upon commit

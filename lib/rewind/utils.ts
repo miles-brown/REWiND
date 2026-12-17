@@ -676,10 +676,38 @@ function stripTrailingPostalSuffix(segment: string): string {
     .trim();
 }
 
+const SUB_UNIT_DESIGNATOR_RE =
+  /^(?:suite|ste|apt|apartment|unit|floor|fl|room|rm|flat|building|bldg|wing|tower|block|lot|no\.?|#)\b/i;
+
+function splitStreetAndLocalitySegments(normalized: string): {
+  core: string;
+  trailingSegments: string[];
+} {
+  const parts = normalized.split(",").map((p) => p.trim()).filter(Boolean);
+  const firstSegment = parts[0] || normalized;
+  return {
+    core: stripTrailingPostalSuffix(firstSegment),
+    trailingSegments: parts.slice(1),
+  };
+}
+
+/**
+ * Extracts the core street segment (before comma-delimited locality/postal suffixes)
+ * for prefix-based database candidate queries while keeping street numbers intact.
+ */
+export function extractStreetAddressCore(address?: string | null): string {
+  if (!address) return "";
+  const trimmed = address.replace(/\s+/g, " ").trim();
+  if (!trimmed) return "";
+  const firstCommaIdx = trimmed.indexOf(",");
+  const head = firstCommaIdx === -1 ? trimmed : trimmed.slice(0, firstCommaIdx).trim();
+  return stripTrailingPostalSuffix(head) || trimmed;
+}
+
 /**
  * Compares two street address strings by normalized street identity rather than substring containment,
  * keeping distinct street numbers (e.g. "10" vs "110", "Bahnhofstrasse 1" vs "Bahnhofstrasse 10") separate
- * while supporting legacy comma- or postcode-suffixed address records.
+ * while symmetrically supporting bare streets against comma- or postcode-suffixed locality records.
  */
 export function matchesStreetAddressIdentity(
   candidateAddress?: string | null,
@@ -694,16 +722,34 @@ export function matchesStreetAddressIdentity(
   const coreTargetFull = stripTrailingPostalSuffix(normTargetFull);
   if (coreCandFull === coreTargetFull) return true;
 
-  // Support comma-delimited postal/locality suffixes on candidate (e.g. "10 Downing Street, SW1A 2AA")
+  // Support comma-delimited postal/locality suffixes symmetrically
   if (normCandFull.startsWith(`${normTargetFull},`) || coreCandFull.startsWith(`${coreTargetFull},`)) {
     return true;
   }
+  if (normTargetFull.startsWith(`${normCandFull},`) || coreTargetFull.startsWith(`${coreCandFull},`)) {
+    return true;
+  }
 
-  if (!normTargetFull.includes(",") && normCandFull.includes(",")) {
-    const candFirstSegment = stripTrailingPostalSuffix(normCandFull.split(",")[0].trim());
-    if (candFirstSegment && candFirstSegment === coreTargetFull) {
-      return true;
-    }
+  const candParts = splitStreetAndLocalitySegments(normCandFull);
+  const targetParts = splitStreetAndLocalitySegments(normTargetFull);
+
+  if (!candParts.core || !targetParts.core || candParts.core !== targetParts.core) {
+    return false;
+  }
+
+  const candHasSubUnit = candParts.trailingSegments.some((seg) => SUB_UNIT_DESIGNATOR_RE.test(seg));
+  const targetHasSubUnit = targetParts.trailingSegments.some((seg) => SUB_UNIT_DESIGNATOR_RE.test(seg));
+
+  // Only match across comma-delimited suffixes when neither introduces a distinct sub-unit
+  if (!candHasSubUnit && !targetHasSubUnit) {
+    return true;
+  }
+
+  // If both carry identical sub-unit suffixes, allow trailing locality differences
+  if (candHasSubUnit && targetHasSubUnit) {
+    const candSub = candParts.trailingSegments.find((seg) => SUB_UNIT_DESIGNATOR_RE.test(seg));
+    const targetSub = targetParts.trailingSegments.find((seg) => SUB_UNIT_DESIGNATOR_RE.test(seg));
+    return Boolean(candSub && targetSub && candSub === targetSub);
   }
 
   return false;

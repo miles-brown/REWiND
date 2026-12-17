@@ -805,7 +805,7 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
             </div>
 
             {/* Tree View Controls */}
-            {activeTab === "tree" && (
+            {mapLayout !== "map" && activeTab === "tree" && (
               <div className="tree-action-btns">
                 <button
                   type="button"

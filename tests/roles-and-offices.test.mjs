@@ -1145,18 +1145,37 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     const emptyVenueSeedRes = eventsMod.getFallbackEventsResult({ venueId: "" });
     assert.equal(emptyVenueSeedRes.data.length, 0, "Empty venueId must fail closed in seed path");
 
-    let dbQueried = false;
+    let queryExecutions = 0;
+    const makeSentinelChain = () => {
+      const chain = {
+        eq: () => chain,
+        is: () => chain,
+        in: () => chain,
+        or: () => chain,
+        like: () => chain,
+        ilike: () => chain,
+        order: () => chain,
+        range: async () => {
+          queryExecutions++;
+          return {
+            data: [{ id: "evt-sentinel-fail-open", title: "Sentinel", start_date: "2024-01-01", publication_status: "published" }],
+            count: 1,
+            error: null,
+          };
+        },
+      };
+      return chain;
+    };
     const guardClient = {
       from() {
-        dbQueried = true;
-        return { select: () => ({ eq: () => ({ order: () => ({ order: () => ({ range: async () => ({ data: [], count: 0, error: null }) }) }) }) }) };
+        return { select: () => makeSentinelChain() };
       },
     };
     const emptyPlaceDbRes = await eventsMod.getEvents({ placeId: "" }, guardClient);
     assert.equal(emptyPlaceDbRes.data.length, 0, "Empty placeId must fail closed in DB path");
     const emptyVenueDbRes = await eventsMod.getEvents({ venueId: "" }, guardClient);
     assert.equal(emptyVenueDbRes.data.length, 0, "Empty venueId must fail closed in DB path");
-    void dbQueried;
+    assert.equal(queryExecutions, 0, "Empty placeId/venueId must never execute a database range() query");
 
     // 2. Street address identity keeps 10 vs 110 and Bahnhofstrasse 1 vs 10 distinct while supporting postal suffixes
     assert.equal(utilsMod.matchesStreetAddressIdentity("110 Downing Street", "10 Downing Street"), false);
@@ -1460,5 +1479,430 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
       ["evt-zh-2"],
       "Zürich Community Hall 2 dossier must include only its Limmatquai 42 event"
     );
+  });
+
+  await t.test("PR 44 latest review fixes: street symmetry, explicit address mapping, country codes, exact-before-pagination, address merging, resolved geography, incomplete scan status, UI contrast, coincident pins, and data integrity", async () => {
+    const utilsMod = await vite.ssrLoadModule("/lib/rewind/utils.ts");
+    const eventsMod = await vite.ssrLoadModule("/lib/rewind/events.ts");
+    const placesMod = await vite.ssrLoadModule("/lib/rewind/places.ts");
+    const mapMod = await vite.ssrLoadModule("/components/rewind/MapGraphic.tsx");
+    const evidenceMod = await vite.ssrLoadModule("/lib/evidence-service.ts");
+    const { getRelationalStore } = await vite.ssrLoadModule("/lib/db/client.ts");
+
+    // 1. Bare street matches locality-suffixed target symmetrically while keeping street numbers & distinct names separate
+    assert.equal(
+      utilsMod.matchesStreetAddressIdentity("10 Downing Street", "10 Downing Street, London, United Kingdom"),
+      true
+    );
+    assert.equal(
+      utilsMod.matchesStreetAddressIdentity("10 Downing Street, London, United Kingdom", "10 Downing Street"),
+      true
+    );
+    assert.equal(
+      utilsMod.matchesStreetAddressIdentity("110 Downing Street", "10 Downing Street, London, United Kingdom"),
+      false
+    );
+    assert.equal(
+      utilsMod.matchesStreetAddressIdentity("10 High Street West", "10 High Street"),
+      false
+    );
+
+    // 2. mapDatabaseEvent resolves explicit address_id text separately from venue's linked address
+    const testPlacesMap = new Map([
+      ["ven-a", { venue: "Venue A", city: "London", country: "United Kingdom", streetAddress: "Address A Street" }],
+      ["addr-b", { venue: undefined, city: "London", country: "United Kingdom", streetAddress: "Address B Boulevard", isAddressFallback: true }],
+      ["addr-blank", { venue: undefined, city: "London", country: "United Kingdom", streetAddress: "   ", isAddressFallback: true }],
+    ]);
+    const mappedExplicitAddr = eventsMod.mapDatabaseEvent(
+      { id: "evt-explicit-b", title: "Event at B", start_date: "2024-01-01", venue_id: "ven-a", address_id: "addr-b", address: null },
+      testPlacesMap
+    );
+    assert.equal(mappedExplicitAddr.venueName, "Venue A");
+    assert.equal(mappedExplicitAddr.addressId, "addr-b");
+    assert.equal(mappedExplicitAddr.address, "Address B Boulevard");
+
+    const mappedBlankAddrFallback = eventsMod.mapDatabaseEvent(
+      { id: "evt-explicit-blank", title: "Event blank", start_date: "2024-01-01", venue_id: "ven-a", address_id: "addr-blank", address: "Legacy Row Street" },
+      testPlacesMap
+    );
+    assert.equal(mappedBlankAddrFallback.address, "Legacy Row Street");
+
+    // 3. getCountryMatchVariants includes UK and USA alongside GB and US
+    const ukVariants = placesMod.getCountryMatchVariants("United Kingdom");
+    assert.ok(ukVariants.includes("UK"), "United Kingdom variants must include UK");
+    assert.ok(ukVariants.includes("GB"), "United Kingdom variants must include GB");
+    const usVariants = placesMod.getCountryMatchVariants("United States");
+    assert.ok(usVariants.includes("USA"), "United States variants must include USA");
+    assert.ok(usVariants.includes("US"), "United States variants must include US");
+
+    // 4. Exact-before-pagination: 100 newer false-positive prefix matches must not hide the exact match on batch 2
+    const candidateSqlRows = [
+      ...Array.from({ length: 100 }, (_, idx) => ({
+        id: `evt-west-${idx}`,
+        slug: `evt-west-${idx}`,
+        title: `West Event ${idx}`,
+        start_date: "2025-02-01",
+        publication_status: "published",
+        verification_status: "verified",
+        address: "10 High Street West",
+        city: "London",
+        country: "UK",
+        address_id: null,
+      })),
+      {
+        id: "evt-exact-high-st",
+        slug: "evt-exact-high-st",
+        title: "Exact 10 High Street Event",
+        start_date: "2024-01-01",
+        publication_status: "published",
+        verification_status: "verified",
+        address: "10 High Street",
+        city: "London",
+        country: "UK",
+        address_id: null,
+      },
+    ];
+    const paginatedPrefixClient = {
+      from(table) {
+        if (table === "events") {
+          const state = { from: 0, to: 99 };
+          const chain = {
+            select: () => chain,
+            eq: () => chain,
+            is: () => chain,
+            in: () => chain,
+            or: () => chain,
+            ilike: () => chain,
+            order: () => chain,
+            range: async (from, to) => {
+              state.from = from;
+              state.to = to;
+              return {
+                data: candidateSqlRows.slice(state.from, state.to + 1),
+                count: candidateSqlRows.length,
+                error: null,
+              };
+            },
+          };
+          return chain;
+        }
+        const emptyChain = {
+          select: () => emptyChain,
+          in: () => emptyChain,
+          eq: () => emptyChain,
+          order: () => emptyChain,
+          range: () => emptyChain,
+          then: (resolve) => resolve({ data: [], error: null }),
+        };
+        return emptyChain;
+      },
+    };
+    const exactPage1 = await eventsMod.getEvents(
+      {
+        legacyAddressQuery: { streetAddress: "10 High Street", city: "London", country: "United Kingdom" },
+        page: 1,
+        limit: 100,
+      },
+      paginatedPrefixClient
+    );
+    assert.equal(exactPage1.error, null);
+    assert.equal(exactPage1.count, 1, "Exact match count must exclude 10 High Street West");
+    assert.equal(exactPage1.totalPages, 1);
+    assert.deepEqual(
+      exactPage1.data.map((e) => e.id),
+      ["evt-exact-high-st"],
+      "Exact match after 100 false-positive SQL candidates must still be returned on page 1"
+    );
+
+    // 5. Street-label and formatted-address sharing an addressId merge into a single AddressNode, while distinct numbers stay separate
+    let mergePlacesDone = false;
+    let mergeVenuesDone = false;
+    let mergeEventsDone = false;
+    const mergedAddrClient = {
+      from(table) {
+        if (table === "places") {
+          const chain = {
+            order: () => chain,
+            range: async () => {
+              if (mergePlacesDone) return { data: [], error: null };
+              mergePlacesDone = true;
+              return { data: [], error: null };
+            },
+          };
+          return { select: () => chain };
+        }
+        if (table === "venues") {
+          const chain = {
+            order: () => chain,
+            range: async () => {
+              if (mergeVenuesDone) return { data: [], error: null };
+              mergeVenuesDone = true;
+              return {
+                data: [
+                  { id: "ven-us-washington-d-c-the-white-house", name: "The White House", address_id: "addr-wh-1", latitude: 38.8977, longitude: -77.0365 },
+                  { id: "ven-uk-london-number-10", name: "10 Downing Street Residence", address_id: "addr-10-ds", latitude: 51.5034, longitude: -0.1276 },
+                  { id: "ven-uk-london-number-110", name: "110 Downing Office", address_id: "addr-110-ds", latitude: 51.504, longitude: -0.128 },
+                ],
+                error: null,
+              };
+            },
+          };
+          return { select: () => chain };
+        }
+        if (table === "addresses") {
+          return {
+            select: () => ({
+              in: async () => ({
+                data: [
+                  { id: "addr-wh-1", city: "Washington, D.C.", country_code: "US", formatted_english: "1600 Pennsylvania Avenue NW, Washington, D.C., United States" },
+                  { id: "addr-10-ds", city: "London", country_code: "GB", formatted_english: "10 Downing Street, London, United Kingdom" },
+                  { id: "addr-110-ds", city: "London", country_code: "GB", formatted_english: "110 Downing Street, London, United Kingdom" },
+                ],
+                error: null,
+              }),
+            }),
+          };
+        }
+        if (table === "events") {
+          const chain = {
+            eq: () => chain,
+            order: () => chain,
+            range: async () => {
+              if (mergeEventsDone) return { data: [], error: null };
+              mergeEventsDone = true;
+              return {
+                data: [
+                  {
+                    id: "evt-wh-by-id",
+                    slug: "evt-wh-by-id",
+                    venue_id: "ven-us-washington-d-c-the-white-house",
+                    address_id: "addr-wh-1",
+                    city: "Washington, D.C.",
+                    country: "United States",
+                  },
+                  {
+                    id: "evt-wh-bare-legacy",
+                    slug: "evt-wh-bare-legacy",
+                    venue_id: null,
+                    address_id: null,
+                    address: "1600 Pennsylvania Avenue NW",
+                    city: "Washington, D.C.",
+                    country: "United States",
+                  },
+                  {
+                    id: "evt-london-venue-paris-addr",
+                    slug: "evt-london-venue-paris-addr",
+                    venue_id: "ven-uk-london-number-10",
+                    address_id: "addr-paris-override",
+                    city: "London",
+                    country: "United Kingdom",
+                  },
+                ],
+                error: null,
+              };
+            },
+          };
+          return { select: () => chain };
+        }
+        throw new Error(`Unexpected table ${table}`);
+      },
+    };
+    // Provide addr-paris-override via a second addresses lookup wrapper
+    const geoMismatchClient = {
+      from(table) {
+        if (table === "addresses") {
+          return {
+            select: () => ({
+              in: async (_col, ids) => {
+                const all = [
+                  { id: "addr-wh-1", city: "Washington, D.C.", country_code: "US", formatted_english: "1600 Pennsylvania Avenue NW, Washington, D.C., United States" },
+                  { id: "addr-10-ds", city: "London", country_code: "GB", formatted_english: "10 Downing Street, London, United Kingdom" },
+                  { id: "addr-110-ds", city: "London", country_code: "GB", formatted_english: "110 Downing Street, London, United Kingdom" },
+                  { id: "addr-paris-override", city: "Paris", country_code: "FR", formatted_english: "55 Rue du Faubourg Saint-Honoré, Paris, France" },
+                ];
+                return { data: all.filter((a) => ids.includes(a.id)), error: null };
+              },
+            }),
+          };
+        }
+        return mergedAddrClient.from(table);
+      },
+    };
+    const mergedTree = await placesMod.getGeographicHierarchyStrict(geoMismatchClient);
+    const paNodes = mergedTree.allAddresses.filter((a) => a.addressIds?.includes("addr-wh-1"));
+    assert.equal(paNodes.length, 1, "Street-label and formatted-address sharing addr-wh-1 must merge into a single AddressNode");
+    assert.ok(paNodes[0].eventIds?.includes("evt-wh-by-id"));
+    assert.ok(
+      paNodes[0].eventIds?.includes("evt-wh-bare-legacy"),
+      "ID-less bare-street event in Washington, D.C. must merge into the addr-wh-1 AddressNode"
+    );
+    const ds10 = mergedTree.allAddresses.find((a) => a.addressIds?.includes("addr-10-ds"));
+    const ds110 = mergedTree.allAddresses.find((a) => a.addressIds?.includes("addr-110-ds"));
+    assert.ok(ds10 && ds110 && ds10.id !== ds110.id, "10 vs 110 Downing Street must remain separate AddressNodes");
+
+    // 6. Resolved event geography determines city/country membership (London venue + Paris address belongs to Paris/France, not London/UK)
+    const londonCityNode = mergedTree.allCities.find((c) => c.name === "London");
+    const ukCountryNode = mergedTree.allCountries.find((c) => c.name === "United Kingdom");
+    const parisCityNode = mergedTree.allCities.find((c) => c.name === "Paris");
+    const franceCountryNode = mergedTree.allCountries.find((c) => c.name === "France");
+    assert.ok(!londonCityNode?.eventIds?.includes("evt-london-venue-paris-addr"), "London city node must exclude Paris-addressed event");
+    assert.ok(!ukCountryNode?.eventIds?.includes("evt-london-venue-paris-addr"), "UK country node must exclude Paris-addressed event");
+    assert.ok(parisCityNode?.eventIds?.includes("evt-london-venue-paris-addr"), "Paris city node must include Paris-addressed event");
+    assert.ok(franceCountryNode?.eventIds?.includes("evt-london-venue-paris-addr"), "France country node must include Paris-addressed event");
+    const londonVenueNode = mergedTree.allVenues.find((v) => v.id === "ven-uk-london-number-10");
+    assert.ok(londonVenueNode?.eventIds?.includes("evt-london-venue-paris-addr"), "London venue node must still retain its explicitly linked event");
+
+    // 7. getPlaceBySlug propagates incomplete hierarchy status instead of returning partial dossier or false 404
+    const incompleteClient = {
+      from(table) {
+        const emptyMaybe = {
+          or: () => ({ maybeSingle: async () => ({ data: null, error: null }) }),
+          order: () => ({ range: async () => ({ data: [], error: null }) }),
+          eq: () => ({ order: () => ({ range: async () => ({ data: null, error: new Error("Primary scan failed") }) }) }),
+        };
+        if (table === "events") {
+          return {
+            select: () => ({
+              eq: () => ({
+                order: () => ({
+                  range: async () => ({ data: null, error: new Error("Primary scan failed") }),
+                }),
+              }),
+              in: () => ({ order: () => ({ range: async () => ({ data: [], error: null }) }) }),
+            }),
+          };
+        }
+        return { select: () => emptyMaybe };
+      },
+    };
+    // Simulate incomplete scan when fallback hits page error by injecting via getGeographicHierarchyStrict check:
+    // Primary scan fails AND fallback events table query fails -> hierarchy.error is set and propagated
+    const partialRes = await placesMod.getPlaceBySlug("united-kingdom", incompleteClient);
+    assert.equal(partialRes.data, null);
+    assert.ok(partialRes.error, "Incomplete hierarchy scan must propagate an explicit error rather than returning partial or not-found");
+
+    // 8. UI checks: PlacesExplorer hides tree actions in Full Map; globals.css uses light contrast on place dossier headings; MapGraphic separates coincident pins
+    const placesExplorerSrc = fs.readFileSync(path.join(process.cwd(), "components/rewind/PlacesExplorer.tsx"), "utf8");
+    assert.match(
+      placesExplorerSrc,
+      /mapLayout !== "map" && activeTab === "tree"/,
+      "PlacesExplorer must hide Expand/Collapse All tree controls in Full Map mode"
+    );
+    const globalsCss = fs.readFileSync(path.join(process.cwd(), "app/globals.css"), "utf8");
+    assert.match(globalsCss, /\.section-title-wrap h2\s*\{[^}]*color:\s*var\(--text-primary,\s*#f8fafc\)/);
+    assert.match(globalsCss, /\.section-subtitle\s*\{[^}]*color:\s*var\(--text-secondary,\s*#cbd5e1\)/);
+
+    const mapGraphicSrc = fs.readFileSync(path.join(process.cwd(), "components/rewind/MapGraphic.tsx"), "utf8");
+    assert.match(mapGraphicSrc, /key=\{c\.clusterKey\}/, "SVG map pins must key by full clusterKey rather than coordinates alone");
+    const [dx0, dy0] = mapMod.computeCoincidentPinOffset(0, 2, 22);
+    const [dx1, dy1] = mapMod.computeCoincidentPinOffset(1, 2, 22);
+    assert.notEqual(dx0, dx1, "Coincident map pins must receive distinct horizontal offsets so both remain reachable");
+    assert.equal(dy0, 0);
+    assert.equal(dy1, 0);
+
+    // 9. Data integrity checks: sync-corpus, generate-enrichment-sql, purge-delegation-placeholders, and evidence-service
+    const syncSrc = fs.readFileSync(path.join(process.cwd(), "scripts/sync-corpus-to-supabase.ts"), "utf8");
+    assert.match(
+      syncSrc,
+      /existingPublicationStatus && existingPublicationStatus !== "published"\s*\?\s*existingPublicationStatus/,
+      "Corpus sync must preserve existing non-published publicationStatus decisions"
+    );
+    assert.match(
+      syncSrc,
+      /const existingIdForSlug = existingPlacesMap\.get\(placeSlug\);\s*\n\s*const placeId = existingIdForSlug \|\| `plc-\$\{placeSlug\}`;/g,
+      "Corpus sync event pass must resolve placeId through existingPlacesMap"
+    );
+    assert.match(
+      syncSrc,
+      /COALESCE\(public\.events\.venue_id,\s*\$\{venueId\}\)/,
+      "Corpus sync must preserve existing curated venue_id links on conflict"
+    );
+
+    const enrichSql = generateAllEnrichmentSql();
+    const sampleEvtSql = enrichSql.eventsSql.find((s) => s.includes("venue_id = COALESCE(venue_id,"));
+    assert.ok(sampleEvtSql, "Enrichment SQL must preserve existing curated venue_id via COALESCE");
+    assert.ok(!enrichSql.eventsSql.some((s) => s.includes("address_id = NULL")), "Enrichment SQL must never clear existing curated address_id on conflict");
+    const sampleStatesmanSql = enrichSql.peopleSql.find((s) => s.includes("publication_status = CASE"));
+    assert.ok(
+      sampleStatesmanSql?.includes("public.people.publication_status <> 'published'"),
+      "Enrichment SQL must preserve non-published (draft/provisional/staging/withdrawn/archived) statuses"
+    );
+
+    const purgeSrc = fs.readFileSync(path.join(process.cwd(), "scripts/purge-delegation-placeholders.mjs"), "utf8");
+    assert.ok(purgeSrc.includes("isEligibleDelegationPlaceholder"), "Delegation archival script must re-check placeholder eligibility after conflicts");
+    assert.ok(purgeSrc.includes('.is("birth_date", null)'), "REST fallback update must bind to null birth_date");
+    assert.ok(purgeSrc.includes('.is("wikidata_id", null)'), "REST fallback update must bind to null wikidata_id");
+    const migrationSql = fs.readFileSync(
+      path.join(process.cwd(), "supabase/migrations/20260904120000_archive_delegation_placeholder_rpc.sql"),
+      "utf8"
+    );
+    assert.ok(migrationSql.includes("AND birth_date IS NULL") && migrationSql.includes("AND wikidata_id IS NULL"));
+
+    assert.equal(
+      evidenceMod.isQualifyingPrimaryVerificationSource({
+        tier: "tier-a",
+        sourceType: "official-transcript",
+        url: "https://example.gov/transcript/1",
+      }),
+      true
+    );
+    assert.equal(
+      evidenceMod.isQualifyingPrimaryVerificationSource({
+        tier: "tier-b",
+        sourceType: "contemporary-news-report",
+        url: "https://example.com/article",
+      }),
+      false,
+      "Tier-B secondary sources must not receive verified status"
+    );
+    assert.equal(
+      evidenceMod.isQualifyingPrimaryVerificationSource({
+        tier: "tier-a",
+        sourceType: "official-transcript",
+        url: null,
+        archiveUrl: null,
+      }),
+      false,
+      "Tier-A sources lacking a verified locator must not receive verified status"
+    );
+
+    const store = getRelationalStore();
+    const tierBCandId = `cand-tier-b-${Date.now()}`;
+    store.sources.push({
+      id: "src-tier-b-test",
+      title: "Newspaper Dispatch",
+      publisher: "Press Wire",
+      sourceType: "contemporary-news-report",
+      tier: "tier-b",
+      url: "https://example.com/wire",
+      classification: "secondary",
+      trustScore: 0.75,
+    });
+    store.candidateEvents.push({
+      id: tierBCandId,
+      fingerprint: `fp_tier_b_${Date.now()}`,
+      rawExtraction: JSON.stringify({
+        title: "Press Report Candidate",
+        summary: "Reported by secondary press",
+        startDate: "2024-03-10",
+        eventType: "statement",
+        sourceId: "src-tier-b-test",
+      }),
+      suggestedTitle: "Press Report Candidate",
+      suggestedDate: "2024-03-10",
+      suggestedPlace: "Geneva",
+      suggestedParticipants: JSON.stringify([]),
+      primarySourceTier: "tier-b",
+      assignedLane: "human-review",
+      duplicateMatchId: null,
+      duplicateSimilarity: 0,
+      status: "pending",
+      rejectionReason: null,
+      createdAt: new Date(),
+    });
+    const tierBApprove = await evidenceMod.approveCandidate(tierBCandId, "Senior Editor");
+    assert.equal(tierBApprove.success, true);
+    const approvedTierBEvt = store.events.find((e) => e.id === tierBApprove.eventId);
+    assert.equal(approvedTierBEvt?.verificationStatus, "provisional", "Tier-B approval must remain provisional until primary Tier-A source with verified locator is attached");
   });
 });

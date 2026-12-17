@@ -41,6 +41,21 @@ BEGIN
     AND (
       (p_expected_updated_at IS NULL AND updated_at IS NULL)
       OR updated_at = p_expected_updated_at
+    )
+    AND birth_date IS NULL
+    AND wikidata_id IS NULL
+    AND (
+      LOWER(TRIM(COALESCE(canonical_name, ''))) LIKE '%delegation'
+      OR LOWER(TRIM(COALESCE(canonical_name, ''))) LIKE '%delegation (%'
+      OR LOWER(TRIM(COALESCE(canonical_name, ''))) LIKE 'delegation of%'
+      OR LOWER(TRIM(COALESCE(slug, ''))) LIKE '%-delegation'
+    )
+    AND (
+      classification IN ('delegation', 'entity')
+      OR classification IS NULL
+      OR primary_role IS NULL
+      OR TRIM(primary_role) = ''
+      OR primary_role IN ('Delegation', 'Official Delegation', 'Event Participant')
     );
 
   GET DIAGNOSTICS v_updated = ROW_COUNT;

@@ -895,6 +895,7 @@ export interface CityNode {
   longitude?: number | null;
   venueCount: number;
   addressCount: number;
+  eventIds?: string[];
   eventCount: number;
 }
 
@@ -907,6 +908,7 @@ export interface CountryNode {
   cityCount: number;
   venueCount: number;
   addressCount: number;
+  eventIds?: string[];
   eventCount: number;
 }
 

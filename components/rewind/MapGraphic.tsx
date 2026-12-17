@@ -29,6 +29,26 @@ function project(lat: number, lon: number) {
   };
 }
 
+/**
+ * Computes deterministic pixel offsets [dx, dy] for coincident map pins sharing
+ * identical coordinates so each co-located venue remains independently clickable.
+ */
+export function computeCoincidentPinOffset(
+  index: number,
+  total: number,
+  spreadPx = 22
+): [number, number] {
+  if (total <= 1 || index < 0) return [0, 0];
+  if (total === 2) {
+    return index === 0 ? [-spreadPx, 0] : [spreadPx, 0];
+  }
+  const angle = (2 * Math.PI * index) / total - Math.PI / 2;
+  return [
+    Math.round(Math.cos(angle) * spreadPx),
+    Math.round(Math.sin(angle) * spreadPx),
+  ];
+}
+
 function isWebGLAvailable() {
   if (typeof window === "undefined") return false;
   try {
@@ -838,17 +858,17 @@ export function MapGraphic({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isExpanded]);
 
-  // Group overlapping points by proximity for SVG view
+  // Group overlapping points by proximity and venue identity for SVG view
   const clusters = useMemo(() => {
     const map = new Map<string, typeof coords>();
     coords.forEach((pt) => {
       const venueKey = pt.e.venueName ? pt.e.venueName.trim().toLowerCase() : "";
-      const key = `${pt.x.toFixed(2)}_${pt.y.toFixed(2)}_${venueKey}`;
+      const key = `${pt.x.toFixed(2)}_${pt.y.toFixed(2)}_${venueKey || pt.e.id}`;
       const existing = map.get(key) || [];
       existing.push(pt);
       map.set(key, existing);
     });
-    return Array.from(map.values()).map((group) => {
+    const rawClusters = Array.from(map.entries()).map(([clusterKey, group]) => {
       const topPt = group.find((p) => p.e.id === selected || p.e.slug === selected) || group[group.length - 1];
       const hasSelected = group.some((p) => p.e.id === selected || p.e.slug === selected);
       const isVisited = group.some((p) => chronologicalPoints.some((cp) => cp.id === p.e.id));
@@ -858,6 +878,7 @@ export function MapGraphic({
         ? group.reduce((acc, p) => acc + (p.e.eventCount ?? 0), 0)
         : undefined;
       return {
+        clusterKey,
         x: topPt.x,
         y: topPt.y,
         event: topPt.e,
@@ -867,6 +888,26 @@ export function MapGraphic({
         isVisited,
         isCatalogVenue,
         allVerified,
+      };
+    });
+
+    const coordBuckets = new Map<string, string[]>();
+    rawClusters.forEach((c) => {
+      const coordKey = `${c.x.toFixed(2)}_${c.y.toFixed(2)}`;
+      const list = coordBuckets.get(coordKey) || [];
+      list.push(c.clusterKey);
+      coordBuckets.set(coordKey, list);
+    });
+
+    return rawClusters.map((c) => {
+      const coordKey = `${c.x.toFixed(2)}_${c.y.toFixed(2)}`;
+      const bucket = coordBuckets.get(coordKey) || [c.clusterKey];
+      const idx = bucket.indexOf(c.clusterKey);
+      const [offsetPxX, offsetPxY] = computeCoincidentPinOffset(idx, bucket.length, 22);
+      return {
+        ...c,
+        offsetPxX,
+        offsetPxY,
       };
     });
   }, [coords, selected, chronologicalPoints]);
@@ -1135,10 +1176,20 @@ export function MapGraphic({
       const grouped = new Map<string, typeof points>();
       points.forEach((p) => {
         const venueKey = p.venueName ? p.venueName.trim().toLowerCase() : (p.city || "").toLowerCase();
-        const key = `${p.latitude?.toFixed(4)}_${p.longitude?.toFixed(4)}_${venueKey}`;
+        const key = `${p.latitude?.toFixed(4)}_${p.longitude?.toFixed(4)}_${venueKey || p.id}`;
         const list = grouped.get(key) || [];
         list.push(p);
         grouped.set(key, list);
+      });
+
+      const coordBuckets = new Map<string, string[]>();
+      grouped.forEach((eventList, groupKey) => {
+        const rep = eventList.find((e) => e.id === selected || e.slug === selected) || eventList[eventList.length - 1];
+        if (rep.latitude == null || rep.longitude == null) return;
+        const coordKey = `${rep.latitude.toFixed(4)}_${rep.longitude.toFixed(4)}`;
+        const bucket = coordBuckets.get(coordKey) || [];
+        bucket.push(groupKey);
+        coordBuckets.set(coordKey, bucket);
       });
 
       const visitedIdSet = new Set(chronologicalPoints.map((cp) => cp.id));
@@ -1150,6 +1201,9 @@ export function MapGraphic({
         if (rep.latitude == null || rep.longitude == null) return;
         const { longitude, latitude } = rep;
         seenGroupKeys.add(groupKey);
+        const coordKey = `${latitude.toFixed(4)}_${longitude.toFixed(4)}`;
+        const bucket = coordBuckets.get(coordKey) || [groupKey];
+        const pinOffset = computeCoincidentPinOffset(bucket.indexOf(groupKey), bucket.length, 18);
 
         const isSelected = eventList.some((e) => e.id === selected || e.slug === selected);
         const isVisited = eventList.some((e) => visitedIdSet.has(e.id));
@@ -1291,6 +1345,9 @@ export function MapGraphic({
         if (existingEntry) {
           existingEntry.onActivate = activateCurrent;
           existingEntry.marker.setLngLat([longitude, latitude]);
+          if (typeof existingEntry.marker.setOffset === "function") {
+            existingEntry.marker.setOffset(pinOffset);
+          }
         } else {
           const newEntry = {
             marker: null as unknown as MapLibreMarker,
@@ -1304,7 +1361,7 @@ export function MapGraphic({
               newEntry.onActivate();
             }
           });
-          newEntry.marker = new Marker({ element: el, anchor: "bottom" })
+          newEntry.marker = new Marker({ element: el, anchor: "bottom", offset: pinOffset })
             .setLngLat([longitude, latitude])
             .addTo(map);
           markerEntriesRef.current.set(groupKey, newEntry);
@@ -1970,10 +2027,13 @@ export function MapGraphic({
             });
             return (
               <button
-                key={`${c.x}-${c.y}`}
+                key={c.clusterKey}
                 type="button"
                 className={`forensic-svg-pin ${isSelected ? "selected active-focus" : isVisited ? "visited" : "future-location"} ${verificationClass}`}
-                style={{ left: `${c.x}%`, top: `${c.y}%` }}
+                style={{
+                  left: c.offsetPxX ? `calc(${c.x}% + ${c.offsetPxX}px)` : `${c.x}%`,
+                  top: c.offsetPxY ? `calc(${c.y}% + ${c.offsetPxY}px)` : `${c.y}%`,
+                }}
                 onClick={() => onSelect?.(c.event.id)}
                 aria-label={pinAriaLabel}
                 aria-pressed={isSelected}

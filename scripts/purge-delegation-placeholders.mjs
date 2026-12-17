@@ -21,6 +21,27 @@ const supabase = createClient(supabaseUrl, serviceKey, {
   auth: { persistSession: false },
 });
 
+function isEligibleDelegationPlaceholder(p) {
+  if (!p) return false;
+  const name = (p.canonical_name || "").trim().toLowerCase();
+  const slug = (p.slug || "").trim().toLowerCase();
+  const isSyntheticName =
+    name.endsWith("delegation") ||
+    name.includes("delegation (") ||
+    name.startsWith("delegation of") ||
+    slug.endsWith("-delegation");
+  const hasNonPersonRoleOrClass =
+    p.classification === "delegation" ||
+    p.classification === "entity" ||
+    !p.classification ||
+    p.primary_role === "Delegation" ||
+    p.primary_role === "Official Delegation" ||
+    p.primary_role === "Event Participant" ||
+    !(p.primary_role && p.primary_role.trim());
+  const lacksBiographicalIdentifiers = !p.birth_date && !p.wikidata_id;
+  return isSyntheticName && hasNonPersonRoleOrClass && lacksBiographicalIdentifiers;
+}
+
 async function run() {
   console.log("Querying placeholder people via Supabase REST API...");
   const rawPeople = [];
@@ -30,7 +51,7 @@ async function run() {
   while (true) {
     const { data, error: pErr } = await supabase
       .from("people")
-      .select("id, canonical_name, slug, classification, primary_role, summary, updated_at")
+      .select("id, canonical_name, slug, classification, primary_role, summary, updated_at, birth_date, wikidata_id")
       .ilike("canonical_name", "%Delegation%")
       .order("id")
       .range(from, from + pageSize - 1);
@@ -46,23 +67,8 @@ async function run() {
     from += pageSize;
   }
 
-  // Restrict to verified synthetic delegation placeholders
-  const people = rawPeople.filter((p) => {
-    const name = (p.canonical_name || "").trim().toLowerCase();
-    const slug = (p.slug || "").trim().toLowerCase();
-    const isSyntheticName =
-      name.endsWith("delegation") ||
-      name.includes("delegation (") ||
-      name.startsWith("delegation of") ||
-      slug.endsWith("-delegation");
-    const isNotRealPerson =
-      p.classification === "delegation" ||
-      p.classification === "entity" ||
-      p.primary_role === "Delegation" ||
-      !p.primary_role ||
-      isSyntheticName;
-    return isSyntheticName && isNotRealPerson;
-  });
+  // Restrict to verified synthetic delegation placeholders with non-person metadata
+  const people = rawPeople.filter(isEligibleDelegationPlaceholder);
 
   console.log(`Found ${people.length} verified placeholder records.`);
   if (people.length === 0) {
@@ -171,16 +177,26 @@ async function run() {
 
   console.log("Applying audited archival updates to placeholder people records (preserving all evidence)...");
   let totalUpdatedPeople = 0;
+  const archivedPersonIds = new Set();
+  const skippedCorrectedIds = new Set();
 
   for (let i = 0; i < people.length; i += 50) {
     const chunk = people.slice(i, i + 50);
     for (const p of chunk) {
+      let currentRecord = p;
       let currentSummary = p.summary;
       let currentPrimaryRole = p.primary_role;
       let currentUpdatedAt = p.updated_at;
       let updateSucceeded = false;
 
       for (let attempt = 0; attempt < 3; attempt++) {
+        if (!isEligibleDelegationPlaceholder(currentRecord)) {
+          console.info(`Skipping archival for person [${p.id}]: record was concurrently updated to a non-placeholder dossier.`);
+          skippedCorrectedIds.add(p.id);
+          updateSucceeded = true;
+          break;
+        }
+
         const existingSummary = (currentSummary || "").trim();
         const auditNote =
           "[Archival Provenance Audit]: Preserved in place per AGENTS.md Permanent Addition & Non-Deletion Rule. Reclassified as composite diplomatic delegation record; historical event participation, claims, and quotes retained.";
@@ -190,7 +206,7 @@ async function run() {
             ? `${existingSummary}\n\n${auditNote}`
             : auditNote;
 
-        // Atomically evaluate expected summary, role, and revision token via body-based RPC to avoid URL overflow
+        // Atomically evaluate expected summary, role, revision token, and placeholder eligibility via body-based RPC
         const { data: updateSuccess, error: rpcErr } = await supabase.rpc(
           "archive_delegation_placeholder",
           {
@@ -208,7 +224,7 @@ async function run() {
         );
 
         if (rpcErr) {
-          // If RPC is unavailable in remote environment, fall back to bounded REST update without URL-overflowing summary
+          // If RPC is unavailable in remote environment, fall back to bounded REST update bound to current eligibility
           if (rpcErr.code === "PGRST202" || rpcErr.message?.includes("function") || rpcErr.message?.includes("not found")) {
             let query = supabase
               .from("people")
@@ -220,7 +236,27 @@ async function run() {
                 summary: updatedSummary,
                 updated_at: new Date().toISOString(),
               })
-              .eq("id", p.id);
+              .eq("id", p.id)
+              .is("birth_date", null)
+              .is("wikidata_id", null);
+
+            if (currentRecord.canonical_name === null || currentRecord.canonical_name === undefined) {
+              query = query.is("canonical_name", null);
+            } else {
+              query = query.eq("canonical_name", currentRecord.canonical_name);
+            }
+
+            if (currentRecord.slug === null || currentRecord.slug === undefined) {
+              query = query.is("slug", null);
+            } else {
+              query = query.eq("slug", currentRecord.slug);
+            }
+
+            if (currentRecord.classification === null || currentRecord.classification === undefined) {
+              query = query.is("classification", null);
+            } else {
+              query = query.eq("classification", currentRecord.classification);
+            }
 
             if (currentPrimaryRole === null || currentPrimaryRole === undefined) {
               query = query.is("primary_role", null);
@@ -241,6 +277,7 @@ async function run() {
             }
             if (updatedRows && updatedRows.length > 0) {
               updateSucceeded = true;
+              archivedPersonIds.add(p.id);
               totalUpdatedPeople++;
               break;
             }
@@ -250,15 +287,16 @@ async function run() {
           }
         } else if (updateSuccess) {
           updateSucceeded = true;
+          archivedPersonIds.add(p.id);
           totalUpdatedPeople++;
           break;
         }
 
-        // Conflict: record state or primary_role changed concurrently. Re-read fresh record and retry.
-        console.warn(`Concurrent modification conflict on person [${p.id}], retrying update...`);
+        // Conflict: record state or eligibility changed concurrently. Re-read full record and re-check eligibility.
+        console.warn(`Concurrent modification conflict on person [${p.id}], re-evaluating eligibility...`);
         const { data: freshRecord, error: fErr } = await supabase
           .from("people")
-          .select("summary, primary_role, updated_at")
+          .select("id, canonical_name, slug, classification, primary_role, summary, updated_at, birth_date, wikidata_id")
           .eq("id", p.id)
           .maybeSingle();
 
@@ -266,9 +304,16 @@ async function run() {
           console.error(`Failed to re-read person [${p.id}] on conflict:`, fErr?.message || "Record not found");
           process.exit(1);
         }
+        currentRecord = freshRecord;
         currentSummary = freshRecord.summary;
         currentPrimaryRole = freshRecord.primary_role;
         currentUpdatedAt = freshRecord.updated_at;
+        if (!isEligibleDelegationPlaceholder(freshRecord)) {
+          console.info(`Skipping archival for person [${p.id}]: concurrent update converted it into a non-placeholder record.`);
+          skippedCorrectedIds.add(p.id);
+          updateSucceeded = true;
+          break;
+        }
       }
 
       if (!updateSucceeded) {
@@ -278,9 +323,9 @@ async function run() {
     }
   }
 
-  console.log(`Successfully updated and archived ${totalUpdatedPeople} delegation placeholder records.`);
+  console.log(`Successfully updated and archived ${totalUpdatedPeople} delegation placeholder records (skipped ${skippedCorrectedIds.size} concurrently corrected records).`);
 
-  // Verification: Ensure all placeholder records have publication_status = 'archived' and zero deletions occurred
+  // Verification: Ensure zero deletions occurred and all still-eligible placeholder records have publication_status = 'archived'
   for (let i = 0; i < personIds.length; i += 50) {
     const chunk = personIds.slice(i, i + 50);
     const { data: verified, error: vErr } = await supabase
@@ -300,14 +345,16 @@ async function run() {
       process.exit(1);
     }
 
-    const unarchived = (verified || []).filter((r) => r.publication_status !== "archived");
+    const unarchived = (verified || []).filter(
+      (r) => archivedPersonIds.has(r.id) && r.publication_status !== "archived"
+    );
     if (unarchived.length > 0) {
       console.error(`Verification rejected: ${unarchived.length} records were not correctly archived.`);
       process.exit(1);
     }
   }
 
-  console.log("Verification passed: 100% of delegation records safely archived with all evidence preserved.");
+  console.log("Verification passed: 100% of eligible delegation records safely archived with all evidence preserved.");
 }
 
 run().catch((err) => {

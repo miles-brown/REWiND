@@ -168,9 +168,13 @@ export function generateAllEnrichmentSql(): {
     }
 
     const desc = (evt as { description?: string }).description || evt.summary || null;
-    const venueUpdateSql = venueId ? `venue_id = ${escapeSql(venueId)}` : `venue_id = venue_id`;
+    const venueUpdateSql = venueId ? `venue_id = COALESCE(venue_id, ${escapeSql(venueId)})` : `venue_id = venue_id`;
     const addressUpdateSql = venueId
-      ? (meta?.isMobileVessel ? `address_id = NULL` : `address_id = COALESCE(${escapeSql(addressId)}, address_id)`)
+      ? (meta?.isMobileVessel
+        ? `address_id = address_id`
+        : addressId
+          ? `address_id = CASE WHEN venue_id IS NULL OR venue_id = ${escapeSql(venueId)} THEN COALESCE(address_id, ${escapeSql(addressId)}) ELSE address_id END`
+          : `address_id = address_id`)
       : `address_id = address_id`;
 
     eventsSql.push(
@@ -319,9 +323,9 @@ export function generateAllEnrichmentSql(): {
          cultural_impact_summary = COALESCE(EXCLUDED.cultural_impact_summary, public.people.cultural_impact_summary),
          is_living = EXCLUDED.is_living,
          publication_status = CASE
-           WHEN public.people.publication_status IN ('withdrawn', 'archived') THEN public.people.publication_status
-           WHEN EXCLUDED.publication_status IN ('draft', 'staging', 'withdrawn', 'archived') THEN EXCLUDED.publication_status
-           ELSE EXCLUDED.publication_status
+           WHEN public.people.publication_status IS NOT NULL AND public.people.publication_status <> 'published' THEN public.people.publication_status
+           WHEN EXCLUDED.publication_status IN ('draft', 'provisional', 'staging', 'withdrawn', 'archived') THEN EXCLUDED.publication_status
+           ELSE COALESCE(public.people.publication_status, EXCLUDED.publication_status)
          END,
          wikidata_id = COALESCE(public.people.wikidata_id, EXCLUDED.wikidata_id),
          viaf_id = COALESCE(public.people.viaf_id, EXCLUDED.viaf_id),
