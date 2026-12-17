@@ -604,7 +604,7 @@ export interface MapGraphicProps {
   disableJourneys?: boolean;
 }
 
-function buildMapPinAriaLabel(opts: {
+export function buildMapPinAriaLabel(opts: {
   rep: EventRecord;
   clusterCount: number;
   catalogRecordCount?: number;
@@ -618,7 +618,8 @@ function buildMapPinAriaLabel(opts: {
       resolvedCount != null
         ? ` (${resolvedCount} documented record${resolvedCount === 1 ? "" : "s"})`
         : "";
-    return `${isSelected ? "Selected venue: " : "Venue: "}${rep.eventName}, ${rep.city}, ${rep.country}${countLabel}`;
+    const addressPart = rep.address && rep.address.trim() ? `, ${rep.address.trim()}` : "";
+    return `${isSelected ? "Selected venue: " : "Venue: "}${rep.eventName}${addressPart}, ${rep.city}, ${rep.country}${countLabel}`;
   }
   const countLabel = ` (${clusterCount} documented record${clusterCount > 1 ? "s" : ""})`;
   return `${isSelected ? "Active stop: " : ""}${rep.eventName}, ${

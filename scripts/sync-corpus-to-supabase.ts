@@ -761,7 +761,7 @@ async function syncCorpus() {
         target: schema.venues.id,
         set: {
           name: sql`excluded.name`,
-          addressId: sql`COALESCE(public.venues.address_id, excluded.address_id)`,
+          addressId: sql`CASE WHEN excluded.is_mobile_vessel THEN NULL ELSE COALESCE(public.venues.address_id, excluded.address_id) END`,
           isMobileVessel: sql`excluded.is_mobile_vessel`,
           homeBasePlaceId: sql`COALESCE(excluded.home_base_place_id, public.venues.home_base_place_id)`,
           vesselType: sql`excluded.vessel_type`,
@@ -771,6 +771,17 @@ async function syncCorpus() {
       });
   }
   console.log(`   ✅ ${venuesToInsert.length} Canonical Venues synchronized.`);
+
+  const persistedVenues = await db
+    .select({
+      id: schema.venues.id,
+      addressId: schema.venues.addressId,
+      isMobileVessel: schema.venues.isMobileVessel,
+    })
+    .from(schema.venues);
+  const persistedVenueAddressMap = new Map<string, string | null>(
+    persistedVenues.map((v) => [v.id, v.isMobileVessel ? null : (v.addressId || null)])
+  );
 
   for (let i = 0; i < venueAreasToInsert.length; i += 50) {
     await db
@@ -825,10 +836,7 @@ async function syncCorpus() {
       if (isMobile || (isCityMatch && isCountryMatch)) {
         venueId = getCanonicalVenueId(venueMeta);
         if (!venueMeta.isMobileVessel) {
-          const vSlug = sanitizePlaceSlug(venueMeta.canonicalVenue);
-          const cSlug = sanitizePlaceSlug(venueMeta.city);
-          const coSlug = sanitizePlaceSlug(venueMeta.country);
-          addressId = `addr-${coSlug}-${cSlug}-${vSlug}`;
+          addressId = persistedVenueAddressMap.get(venueId) ?? null;
         }
       }
     }
@@ -902,13 +910,9 @@ async function syncCorpus() {
       updateSet.venueId = sql`COALESCE(public.events.venue_id, ${venueId})`;
       delete updateSet.addressId;
     } else {
-      // Non-mobile matched venue on conflict: fill missing venue_id/address_id without replacing curated links
+      // Non-mobile matched venue on conflict: fill missing venue_id/address_id from the matched venue's persisted address without replacing curated links
       updateSet.venueId = sql`COALESCE(public.events.venue_id, ${venueId})`;
-      if (addressId) {
-        updateSet.addressId = sql`CASE WHEN public.events.venue_id IS NULL OR public.events.venue_id = ${venueId} THEN COALESCE(public.events.address_id, ${addressId}) ELSE public.events.address_id END`;
-      } else {
-        delete updateSet.addressId;
-      }
+      updateSet.addressId = sql`CASE WHEN public.events.venue_id IS NULL OR public.events.venue_id = ${venueId} THEN COALESCE(public.events.address_id, (SELECT v.address_id FROM public.venues v WHERE v.id = ${venueId} AND COALESCE(v.is_mobile_vessel, FALSE) = FALSE)) ELSE public.events.address_id END`;
     }
 
     // Execute in a transaction so deferred trigger trg_verify_published_event_sources passes upon commit

@@ -447,6 +447,7 @@ export interface EventRecord {
   participantNarrative?: string;
   pointType?: "event" | "catalog-venue";
   eventCount?: number;
+  supplementalLocationUnavailable?: boolean;
 }
 
 export type TravelInferenceType =

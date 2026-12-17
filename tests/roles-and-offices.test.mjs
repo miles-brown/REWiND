@@ -1971,8 +1971,46 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
       true
     );
 
-    // 10c. streetPatternClauses whitespace-flexible SQL filter admits internal spaces & excludes 110 High Street
+    // 10c. streetPatternClauses whitespace-flexible SQL filter admits internal spaces (including comma-suffixed) & excludes 110 High Street
     let capturedOrExpr = "";
+    const wsCandidateRows = [
+      {
+        id: "evt-ws-1",
+        slug: "evt-ws-1",
+        title: "Whitespace Match",
+        start_date: "2024-01-01",
+        publication_status: "published",
+        verification_status: "verified",
+        address: "10  High Street",
+        city: "London",
+        country: "UK",
+        address_id: null,
+      },
+      {
+        id: "evt-ws-comma",
+        slug: "evt-ws-comma",
+        title: "Whitespace Comma Match",
+        start_date: "2024-01-01",
+        publication_status: "published",
+        verification_status: "verified",
+        address: "10  High Street, London",
+        city: "London",
+        country: "UK",
+        address_id: null,
+      },
+      {
+        id: "evt-110-excluded",
+        slug: "evt-110-excluded",
+        title: "Excluded 110",
+        start_date: "2024-01-01",
+        publication_status: "published",
+        verification_status: "verified",
+        address: "110 High Street",
+        city: "London",
+        country: "UK",
+        address_id: null,
+      },
+    ];
     const wsMockClient = {
       from(table) {
         if (table === "events") {
@@ -1987,36 +2025,28 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
               return chain;
             },
             order: () => chain,
-            range: async () => ({
-              data: [
-                {
-                  id: "evt-ws-1",
-                  slug: "evt-ws-1",
-                  title: "Whitespace Match",
-                  start_date: "2024-01-01",
-                  publication_status: "published",
-                  verification_status: "verified",
-                  address: "10  High Street",
-                  city: "London",
-                  country: "UK",
-                  address_id: null,
-                },
-                {
-                  id: "evt-110-excluded",
-                  slug: "evt-110-excluded",
-                  title: "Excluded 110",
-                  start_date: "2024-01-01",
-                  publication_status: "published",
-                  verification_status: "verified",
-                  address: "110 High Street",
-                  city: "London",
-                  country: "UK",
-                  address_id: null,
-                },
-              ],
-              count: 2,
-              error: null,
-            }),
+            range: async () => {
+              const clauses = Array.from(capturedOrExpr.matchAll(/address\.ilike\."([^"]+)"/g)).map((m) => m[1]);
+              const matched = clauses.length
+                ? wsCandidateRows.filter((row) =>
+                    clauses.some((pat) => {
+                      const regexStr =
+                        "^" +
+                        pat
+                          .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+                          .replace(/%/g, ".*")
+                          .replace(/_/g, ".") +
+                        "$";
+                      return new RegExp(regexStr, "i").test(row.address || "");
+                    })
+                  )
+                : wsCandidateRows;
+              return {
+                data: matched,
+                count: matched.length,
+                error: null,
+              };
+            },
           };
           return chain;
         }
@@ -2037,13 +2067,14 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     );
     assert.ok(capturedOrExpr.includes("10%High%Street"), "SQL pattern must use whitespace-flexible tokens");
     assert.ok(!capturedOrExpr.includes('"%10'), "SQL pattern must not add a leading wildcard");
-    assert.deepEqual(wsEvents.data.map((e) => e.id), ["evt-ws-1"]);
+    assert.deepEqual(wsEvents.data.map((e) => e.id), ["evt-ws-1", "evt-ws-comma"]);
 
     // 10d. mapDatabaseEvent & getEventBySlug resolve explicit address geography independently from venue identity
     const geoSepMap = new Map([
       ["ven-uk", { venue: "10 Downing Street", city: "London", country: "United Kingdom", streetAddress: "10 Downing Street", latitude: 51.5034, longitude: -0.1276 }],
       ["addr-fr", { venue: undefined, city: "Paris", country: "France", streetAddress: "55 Rue du Faubourg Saint-Honore", isAddressFallback: true, latitude: 48.8704, longitude: 2.3168 }],
-      ["addr-empty-geo", { venue: undefined, city: "Unknown", country: "France", streetAddress: "Rue Inconnue", isAddressFallback: true, latitude: null, longitude: null }],
+      ["addr-empty-geo", { venue: undefined, city: "Unknown", country: "Unknown", streetAddress: "10 Downing Street Annex", isAddressFallback: true, latitude: null, longitude: null }],
+      ["addr-fr-country-only", { venue: undefined, city: "Unknown", country: "France", streetAddress: "Rue Inconnue", isAddressFallback: true, latitude: null, longitude: null }],
     ]);
     const evtExplicitGeo = eventsMod.mapDatabaseEvent(
       { id: "evt-geo-sep", title: "Separated Geo", start_date: "2024-01-01", venue_id: "ven-uk", address_id: "addr-fr" },
@@ -2062,6 +2093,14 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     assert.equal(evtFallbackVenueGeo.venueName, "10 Downing Street");
     assert.equal(evtFallbackVenueGeo.city, "London");
     assert.equal(evtFallbackVenueGeo.latitude, 51.5034);
+
+    const evtCountryOnlyOverride = eventsMod.mapDatabaseEvent(
+      { id: "evt-geo-fr-only", title: "Country Only Override", start_date: "2024-01-01", venue_id: "ven-uk", address_id: "addr-fr-country-only" },
+      geoSepMap
+    );
+    assert.equal(evtCountryOnlyOverride.country, "France");
+    assert.equal(evtCountryOnlyOverride.city, "Unknown");
+    assert.notEqual(evtCountryOnlyOverride.latitude, 51.5034);
 
     // 10e. getEventBySlug hydrates retained address_id alongside venue_id
     const slugHydrateClient = {
@@ -2220,8 +2259,7 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     assert.ok(!addrNodeA.eventIds?.includes("evt-addr-b"), "Event explicitly linked to addr-other-same-text must not be admitted into addr-custom-wh");
 
     // 10g. City/country dossier hydrates resolvedEventIdSet directly without paginated geography scans
-    let cityGeoScanned = false;
-    let emptyCountryGeoScanned = false;
+    let geoQueryExecuted = false;
     let cityPlacesScanDone = false;
     let cityEventsScanDone = false;
     const parisEventRow = {
@@ -2277,7 +2315,7 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
           return { select: () => chain };
         }
         if (table === "events") {
-          const state = { hasInIds: false, hasGeoFilter: false, hasIdLookup: false, idVals: [] };
+          const state = { hasInIds: false, hasGeoFilter: false, idVals: [], rangeFrom: null, rangeTo: null };
           const chain = {
             select: () => chain,
             eq: (col) => {
@@ -2288,6 +2326,8 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
               if (col === "id") {
                 state.hasInIds = true;
                 state.idVals = vals;
+              } else if (col === "country" || col === "city") {
+                state.hasGeoFilter = true;
               }
               return chain;
             },
@@ -2300,8 +2340,12 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
               return chain;
             },
             order: () => chain,
-            range: async () => {
-              if (state.hasGeoFilter) cityGeoScanned = true;
+            range: async (from, to) => {
+              if (state.hasGeoFilter) geoQueryExecuted = true;
+              if (state.hasInIds) {
+                const matched = [parisEventRow].filter((r) => state.idVals.includes(r.id));
+                return { data: matched.slice(from, to + 1), error: null };
+              }
               if (cityEventsScanDone) return { data: [], error: null };
               cityEventsScanDone = true;
               return {
@@ -2310,7 +2354,7 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
               };
             },
             then: (resolve) => {
-              if (state.hasGeoFilter) emptyCountryGeoScanned = true;
+              if (state.hasGeoFilter) geoQueryExecuted = true;
               const rows = state.hasInIds
                 ? [parisEventRow].filter((r) => state.idVals.includes(r.id))
                 : [];
@@ -2331,16 +2375,18 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
         return emptyChain;
       },
     };
+    geoQueryExecuted = false;
     const parisDossier = await placesMod.getPlaceBySlug("france-paris", cityHydrateClient);
     assert.equal(parisDossier.error, null);
-    assert.equal(cityGeoScanned, false, "City dossier with resolvedEventIdSet must hydrate IDs directly without geography scan");
+    assert.equal(geoQueryExecuted, false, "City dossier with resolvedEventIdSet must hydrate IDs directly without geography scan");
     assert.deepEqual(parisDossier.data?.events.map((e) => e.id), ["evt-paris-only"]);
     cityPlacesScanDone = false;
     cityEventsScanDone = false;
+    geoQueryExecuted = false;
     const emptyIcelandDossier = await placesMod.getPlaceBySlug("iceland", cityHydrateClient);
     assert.equal(emptyIcelandDossier.error, null);
     assert.deepEqual(emptyIcelandDossier.data?.events, []);
-    assert.equal(emptyCountryGeoScanned, false, "Empty resolvedEventIdSet must return no events without scanning geography");
+    assert.equal(geoQueryExecuted, false, "Empty resolvedEventIdSet must return no events without scanning geography");
 
     // 10h. Purge script & SQL migration require conjunctive classification + primary_role and align empty/tab handling
     assert.ok(purgeSrc.includes("hasNonPersonClassification && hasPlaceholderPrimaryRole && lacksBiographicalIdentifiers"));
@@ -2348,11 +2394,18 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     assert.ok(!migrationSql.includes("OR primary_role IS NULL"));
     assert.match(migrationSql, /AND\s*\(\s*classification IS NULL[\s\S]*?AND\s*\(\s*primary_role IS NULL/);
 
-    // 10i. Corpus sync & enrichment SQL preserve curated venue address_id on conflict
-    assert.match(syncSrc, /COALESCE\(public\.venues\.address_id,\s*excluded\.address_id\)/);
+    // 10i. Corpus sync & enrichment SQL preserve curated venue address_id (clearing mobile vessels) and backfill event addresses from persisted venue
+    assert.match(syncSrc, /CASE WHEN excluded\.is_mobile_vessel THEN NULL ELSE COALESCE\(public\.venues\.address_id,\s*excluded\.address_id\) END/);
+    assert.match(syncSrc, /SELECT v\.address_id FROM public\.venues v WHERE v\.id =/);
     assert.ok(
-      enrichSql.venuesSql.some((s) => s.includes("address_id = COALESCE(public.venues.address_id, EXCLUDED.address_id)")),
-      "Enrichment SQL must preserve curated public.venues.address_id"
+      enrichSql.venuesSql.some((s) =>
+        s.includes("address_id = CASE WHEN EXCLUDED.is_mobile_vessel THEN NULL ELSE COALESCE(public.venues.address_id, EXCLUDED.address_id) END")
+      ),
+      "Enrichment SQL must clear mobile-vessel address_id and preserve curated fixed-venue address_id"
+    );
+    assert.ok(
+      enrichSql.eventsSql.some((s) => s.includes("SELECT v.address_id FROM public.venues v WHERE v.id =")),
+      "Enrichment SQL event backfill must pull missing address_id from public.venues"
     );
 
     // 10j. Evidence Review: Tier-A without verified fetch stays provisional; merging verified Tier-A promotes provisional but not disputed
@@ -2499,5 +2552,336 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     assert.equal(disputedMergeRes.success, true);
     const disputedEvtAfter = store.events.find((e) => e.id === disputedEvtId);
     assert.equal(disputedEvtAfter?.verificationStatus, "disputed", "Disputed status must not be overwritten on merge");
+
+    // 11. PR 44 round-2 review & architecture fixes
+    // 11a. MapGraphic buildMapPinAriaLabel distinguishes same-name catalog venues by address
+    assert.equal(
+      mapMod.buildMapPinAriaLabel({
+        rep: {
+          id: "ven-hall-1",
+          slug: "ven-hall-1",
+          eventName: "Community Hall",
+          city: "London",
+          country: "United Kingdom",
+          address: "10 High Street",
+          pointType: "catalog-venue",
+          eventCount: 2,
+          startDate: "",
+          datePrecision: "exact-day",
+          locationPrecision: "venue",
+          latitude: 51.5,
+          longitude: -0.1,
+          summary: "",
+          verificationStatus: "verified",
+          confidence: "confirmed",
+          confidenceScore: 1,
+          sourceIds: [],
+          sources: [],
+          participants: [],
+          categories: [],
+        },
+        clusterCount: 1,
+        catalogRecordCount: 2,
+        isSelected: false,
+        disableJourneys: true,
+      }),
+      "Venue: Community Hall, 10 High Street, London, United Kingdom (2 documented records)"
+    );
+
+    // 11b. utils.ts postal normalization before sub-unit comparison & locality exclusion ("Tower Hamlets" vs "Tower 2")
+    assert.equal(
+      utilsMod.matchesStreetAddressIdentity("10 High Street, Suite B SW1A 1AA", "10 High Street, Suite B, London"),
+      true
+    );
+    assert.equal(
+      utilsMod.matchesStreetAddressIdentity("10 High Street, Suite B SW1A 1AA", "10 High Street, Suite C, London"),
+      false
+    );
+    assert.equal(
+      utilsMod.matchesStreetAddressIdentity("10 Commercial Street, Tower Hamlets, London", "10 Commercial Street"),
+      true
+    );
+    assert.equal(
+      utilsMod.matchesStreetAddressIdentity("10 Commercial Street, Tower 2", "10 Commercial Street"),
+      false
+    );
+
+    // 11c. mapDatabaseEvent uses explicit address city/country independently even without coordinates (no conflicting venue coords)
+    const noCoordAddrMap = new Map([
+      ["ven-uk", { venue: "10 Downing Street", city: "London", country: "United Kingdom", streetAddress: "10 Downing Street", latitude: 51.5034, longitude: -0.1276 }],
+      ["addr-paris-nocoords", { venue: undefined, city: "Paris", country: "France", streetAddress: "55 Rue du Faubourg Saint-Honore", isAddressFallback: true, latitude: null, longitude: null }],
+    ]);
+    const evtExplicitNoCoords = eventsMod.mapDatabaseEvent(
+      { id: "evt-explicit-nocoord", title: "Paris No Coords", start_date: "2024-01-01", venue_id: "ven-uk", address_id: "addr-paris-nocoords" },
+      noCoordAddrMap
+    );
+    assert.equal(evtExplicitNoCoords.city, "Paris");
+    assert.equal(evtExplicitNoCoords.country, "France");
+    assert.notEqual(evtExplicitNoCoords.latitude, 51.5034, "Must not inherit London venue latitude when explicit address overrides geography to Paris");
+
+    // 11d. getEventBySlug retains event when place_id is usable and supplemental venue_id lookup fails
+    const partialLocClient = {
+      from(table) {
+        if (table === "events") {
+          const chain = {
+            select: () => chain,
+            eq: () => chain,
+            maybeSingle: async () => ({
+              data: {
+                id: "evt-partial-loc",
+                slug: "evt-partial-loc",
+                title: "Partial Location Event",
+                start_date: "2024-05-02",
+                publication_status: "published",
+                verification_status: "verified",
+                place_id: "plc-ok",
+                venue_id: "ven-broken",
+              },
+              error: null,
+            }),
+          };
+          return chain;
+        }
+        if (table === "places") {
+          const chain = {
+            select: () => chain,
+            eq: () => chain,
+            maybeSingle: async () => ({
+              data: { venue: "Whitehall", city: "London", country: "United Kingdom", latitude: 51.503, longitude: -0.126 },
+              error: null,
+            }),
+          };
+          return chain;
+        }
+        if (table === "venues") {
+          const chain = {
+            select: () => chain,
+            eq: () => chain,
+            maybeSingle: async () => ({ data: null, error: { message: "Supplemental venue read failed" } }),
+          };
+          return chain;
+        }
+        const emptyChain = {
+          select: () => emptyChain,
+          eq: () => emptyChain,
+          in: () => emptyChain,
+          or: () => emptyChain,
+          order: () => emptyChain,
+          range: () => emptyChain,
+          then: (resolve) => resolve({ data: [], error: null }),
+        };
+        return emptyChain;
+      },
+    };
+    const partialLocRes = await eventsMod.getEventBySlug("evt-partial-loc", partialLocClient);
+    assert.equal(partialLocRes.error, null);
+    assert.equal(partialLocRes.data?.id, "evt-partial-loc");
+    assert.equal(partialLocRes.data?.city, "London");
+    assert.equal(partialLocRes.data?.supplementalLocationUnavailable, true);
+
+    // 11e. getEventsByIds paginates across capped SQL responses until empty
+    const cappedRows = [
+      { id: "evt-cap-1", slug: "evt-cap-1", title: "Cap 1", start_date: "2024-01-03", publication_status: "published", verification_status: "verified" },
+      { id: "evt-cap-2", slug: "evt-cap-2", title: "Cap 2", start_date: "2024-01-02", publication_status: "published", verification_status: "verified" },
+      { id: "evt-cap-3", slug: "evt-cap-3", title: "Cap 3", start_date: "2024-01-01", publication_status: "published", verification_status: "verified" },
+    ];
+    const cappedRangeCalls = [];
+    const cappedIdsClient = {
+      from(table) {
+        if (table === "events") {
+          const chain = {
+            select: () => chain,
+            in: () => chain,
+            eq: () => chain,
+            order: () => chain,
+            range: async (from) => {
+              cappedRangeCalls.push(from);
+              return { data: cappedRows.slice(from, from + 2), error: null };
+            },
+          };
+          return chain;
+        }
+        const emptyChain = {
+          select: () => emptyChain,
+          in: () => emptyChain,
+          eq: () => emptyChain,
+          order: () => emptyChain,
+          range: () => emptyChain,
+          then: (resolve) => resolve({ data: [], error: null }),
+        };
+        return emptyChain;
+      },
+    };
+    const cappedEvents = await eventsMod.getEventsByIds(["evt-cap-1", "evt-cap-2", "evt-cap-3"], cappedIdsClient);
+    assert.deepEqual(cappedRangeCalls, [0, 2, 3]);
+    assert.deepEqual(cappedEvents.map((e) => e.id), ["evt-cap-1", "evt-cap-2", "evt-cap-3"]);
+
+    // 11f. Ingestion: manual rawText without fetchResult does NOT record sourceFetches; real fetchResult does & promotes provisional duplicate
+    const { processCandidateEvent } = await vite.ssrLoadModule("/lib/ingestion/pipeline.ts");
+    const manualSrcId = `src-manual-excerpt-${Date.now()}`;
+    await processCandidateEvent(
+      {
+        title: "Manual Excerpt Event",
+        summary: "Entered manually with excerpt text only",
+        startDate: "2024-07-10",
+        temporalPrecision: "exact-day",
+        eventType: "speech-plenary",
+        venue: "Palais des Nations",
+        city: "Geneva",
+        country: "Switzerland",
+        participants: [{ name: "Benjamin Netanyahu", role: "principal", presenceMode: "physical" }],
+        claims: [],
+        quotes: [],
+        hasSensitiveLegalMatters: false,
+        involvesLivingPersonPrivateMovement: false,
+        involvesMinors: false,
+      },
+      {
+        sourceId: manualSrcId,
+        sourceTitle: "Manual Excerpt",
+        publisher: "Archive",
+        sourceType: "official-transcript",
+        sourceTier: "tier-a",
+        url: "https://example.gov/manual-only",
+        rawText: "Manual excerpt text without HTTP fetch",
+      }
+    );
+    assert.equal(
+      store.sourceFetches.some((f) => f.sourceId === manualSrcId),
+      false,
+      "Manual rawText without fetchResult must not synthesize a sourceFetches record"
+    );
+
+    // Provisional target event automatically adopts verified fetch evidence on duplicate merge in memory-only mode
+    const provDupEvtId = `evt-prov-dup-${Date.now()}`;
+    store.places.push({
+      id: "plc-geneva-dup-test",
+      slug: "geneva-dup-test",
+      venue: "Palais des Nations",
+      city: "Geneva",
+      country: "Switzerland",
+      latitude: 46.226,
+      longitude: 6.1404,
+      placeType: "venue",
+    });
+    store.events.push({
+      id: provDupEvtId,
+      slug: provDupEvtId,
+      parentId: null,
+      eventType: "speech-plenary",
+      title: "Geneva Diplomatic Address",
+      summary: "Address on multilateral cooperation in Geneva",
+      description: null,
+      startDate: "2024-08-12",
+      endDate: null,
+      temporalPrecision: "exact-day",
+      placeId: "plc-geneva-dup-test",
+      verificationStatus: "provisional",
+      confidenceScore: 0.5,
+      publicationStatus: "published",
+      publicationLane: "provisional",
+      significanceScore: 80,
+      participants: [{ personId: "benjamin-netanyahu", name: "Benjamin Netanyahu", role: "principal", presenceMode: "physical" }],
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    const fetchedSrcId = `src-real-fetch-${Date.now()}`;
+    const dupMergeRes = await processCandidateEvent(
+      {
+        title: "Geneva Diplomatic Address",
+        summary: "Address on multilateral cooperation in Geneva",
+        startDate: "2024-08-12",
+        temporalPrecision: "exact-day",
+        eventType: "speech-plenary",
+        venue: "Palais des Nations",
+        city: "Geneva",
+        country: "Switzerland",
+        participants: [{ name: "Benjamin Netanyahu", role: "principal", presenceMode: "physical" }],
+        claims: [],
+        quotes: [],
+        hasSensitiveLegalMatters: false,
+        involvesLivingPersonPrivateMovement: false,
+        involvesMinors: false,
+      },
+      {
+        sourceId: fetchedSrcId,
+        sourceTitle: "Official UN Fetch",
+        publisher: "UN Digital Library",
+        sourceType: "official-transcript",
+        sourceTier: "tier-a",
+        url: "https://example.gov/geneva-address",
+        fetchResult: {
+          url: "https://example.gov/geneva-address",
+          httpStatus: 200,
+          rawContent: "Full verbatim UN transcript fetched via HTTP",
+        },
+      }
+    );
+    assert.equal(dupMergeRes.publishedEventId, provDupEvtId);
+    assert.equal(
+      store.sourceFetches.some((f) => f.sourceId === fetchedSrcId && f.httpStatus === 200),
+      true,
+      "Memory-only ingestion with real fetchResult must record sourceFetches"
+    );
+    assert.equal(
+      store.events.find((e) => e.id === provDupEvtId)?.verificationStatus,
+      "verified",
+      "Automatic duplicate merge with verified fetch evidence must promote provisional event to verified"
+    );
+
+    // 11g. Manual mergeCandidate must NOT promote provisional event when candidate describes a different event
+    const unrelatedProvEvtId = `evt-unrelated-prov-${Date.now()}`;
+    store.events.push({
+      id: unrelatedProvEvtId,
+      slug: unrelatedProvEvtId,
+      parentId: null,
+      eventType: "treaty-signing",
+      title: "Oslo Protocol Signing",
+      summary: "Bilateral treaty signing ceremony",
+      description: null,
+      startDate: "2024-09-01",
+      endDate: null,
+      temporalPrecision: "exact-day",
+      placeId: "plc-geneva-dup-test",
+      verificationStatus: "provisional",
+      confidenceScore: 0.5,
+      publicationStatus: "published",
+      publicationLane: "human-review",
+      significanceScore: 70,
+      participants: [{ personId: "benjamin-netanyahu", name: "Benjamin Netanyahu", role: "principal" }],
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    const mismatchedMergeCandId = `cand-mismatch-merge-${Date.now()}`;
+    store.candidateEvents.push({
+      id: mismatchedMergeCandId,
+      fingerprint: `fp_mismatch_${Date.now()}`,
+      rawExtraction: JSON.stringify({
+        title: "Unrelated Budget Hearing in Ottawa",
+        summary: "Parliamentary budget hearing",
+        startDate: "2024-10-15",
+        city: "Ottawa",
+        eventType: "parliamentary-debate",
+        sourceId: "src-tier-a-verified-fetch",
+      }),
+      suggestedTitle: "Unrelated Budget Hearing in Ottawa",
+      suggestedDate: "2024-10-15",
+      suggestedPlace: "Ottawa",
+      suggestedParticipants: JSON.stringify([]),
+      primarySourceTier: "tier-a",
+      assignedLane: "human-review",
+      duplicateMatchId: null,
+      duplicateSimilarity: 0,
+      status: "pending",
+      rejectionReason: null,
+      createdAt: new Date(),
+    });
+    const mismatchedMergeRes = await evidenceMod.mergeCandidate(mismatchedMergeCandId, unrelatedProvEvtId, "Senior Editor");
+    assert.equal(mismatchedMergeRes.success, true);
+    assert.equal(
+      store.events.find((e) => e.id === unrelatedProvEvtId)?.verificationStatus,
+      "provisional",
+      "Manual merge of mismatched candidate must not promote target event to verified"
+    );
   });
 });

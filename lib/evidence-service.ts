@@ -5,6 +5,12 @@ import { eq, desc, count, or, and, ilike, inArray, sql } from "drizzle-orm";
 import { recordAuditEvent, recordAuditEventInTransaction, recordAuditEventStoreOnly } from "@/lib/ingestion/audit";
 import { resolveEntity, createParticipantStubId, resolvePersonEntityInTransaction } from "@/lib/ingestion/resolve";
 import { deriveEventSlug } from "@/lib/ingestion/pipeline";
+import { tokenSimilarity } from "@/lib/ingestion/deduplicate";
+import {
+  isQualifyingPrimaryVerificationSource,
+  type SourceFetchVerificationRecord,
+} from "@/lib/ingestion/source-verification";
+export { isQualifyingPrimaryVerificationSource, type SourceFetchVerificationRecord };
 
 export interface EvidenceStats {
   publishedEventsCount: number;
@@ -30,86 +36,146 @@ interface CandidateClaimInput {
   contestationNotes?: string;
 }
 
-const QUALIFYING_PRIMARY_SOURCE_TYPES = new Set([
-  "official-record",
-  "official-transcript",
-  "transcript",
-  "government-record",
-  "parliamentary-record",
-  "archive-video",
-  "broadcast-video",
-  "archive-audio",
-  "broadcast-audio",
-]);
-
-function normalizeHttpLocator(value?: string | null): string | null {
-  if (!value || typeof value !== "string") return null;
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      return null;
-    }
-    return parsed.href;
-  } catch {
-    return null;
-  }
+function normalizeCandidateMatchCity(city?: string | null): string {
+  const cleaned = (city || "").toLowerCase().replace(/[^\w\s]/g, "").trim();
+  if (!cleaned || cleaned === "unknown" || cleaned === "unknown city") return "";
+  return cleaned;
 }
 
-export interface SourceFetchVerificationRecord {
-  sourceId?: string | null;
-  url?: string | null;
-  sha256?: string | null;
-  httpStatus?: number | null;
+function normalizeCandidateParticipantName(name?: string | null): string {
+  return (name || "").toLowerCase().replace(/[^\w\s]/g, "").trim();
+}
+
+function extractCandidateCity(data: Record<string, unknown>, suggestedPlace?: string | null): string {
+  if (typeof data?.city === "string" && data.city.trim()) return data.city.trim();
+  const raw = (suggestedPlace || "").trim();
+  if (!raw) return "";
+  const parts = raw.split(",").map((p) => p.trim()).filter(Boolean);
+  if (parts.length >= 3) return parts[1];
+  return parts[0] || "";
 }
 
 /**
- * Verifies whether a source satisfies the REWiND taxonomy contract for "verified" status:
- * Tier-A primary source with a qualifying primary sourceType, a valid HTTP(S) locator,
- * and recorded fetch verification evidence (2xx HTTP status + SHA-256 content hash) for that locator.
+ * Verifies that a manually merged candidate describes the target event before
+ * permitting verification-status promotion from "provisional" to "verified".
  */
-export function isQualifyingPrimaryVerificationSource(
-  source?: {
-    id?: string | null;
-    tier?: string | null;
-    sourceType?: string | null;
-    url?: string | null;
-    archiveUrl?: string | null;
-  } | null,
-  verifiedFetches?: SourceFetchVerificationRecord[] | null
-): boolean {
-  if (!source) return false;
-  const tier = (source.tier || "").trim().toLowerCase();
-  const sourceType = (source.sourceType || "").trim().toLowerCase();
-  if (tier !== "tier-a") return false;
-  if (!QUALIFYING_PRIMARY_SOURCE_TYPES.has(sourceType)) return false;
+export function candidateDescribesTargetEvent(params: {
+  candidate: {
+    suggestedTitle?: string | null;
+    suggestedDate?: string | null;
+    suggestedPlace?: string | null;
+    suggestedParticipants?: string | null;
+    duplicateMatchId?: string | null;
+    duplicateSimilarity?: number | null;
+  };
+  data: Record<string, unknown>;
+  targetEvent: {
+    id: string;
+    title?: string | null;
+    summary?: string | null;
+    startDate?: string | null;
+    eventType?: string | null;
+  };
+  targetCity?: string | null;
+  targetParticipants?: Array<{ personId?: string | null; names?: string[]; name?: string | null }>;
+}): boolean {
+  const { candidate, data, targetEvent, targetCity, targetParticipants } = params;
+  const candDateRaw =
+    (typeof data?.startDate === "string" && data.startDate.trim()) ||
+    (candidate.suggestedDate || "").trim();
+  const candDate = candDateRaw.slice(0, 10);
+  const targetDate = (targetEvent.startDate || "").trim().slice(0, 10);
+  if (!candDate || !targetDate || candDate !== targetDate) {
+    return false;
+  }
 
-  const allowedLocators = new Set(
-    [normalizeHttpLocator(source.url), normalizeHttpLocator(source.archiveUrl)].filter(
-      (loc): loc is string => Boolean(loc)
-    )
-  );
-  if (allowedLocators.size === 0) return false;
-  if (!Array.isArray(verifiedFetches) || verifiedFetches.length === 0) return false;
+  const candCityNorm = normalizeCandidateMatchCity(extractCandidateCity(data, candidate.suggestedPlace));
+  const targetCityNorm = normalizeCandidateMatchCity(targetCity);
+  if (candCityNorm && targetCityNorm) {
+    if (
+      candCityNorm !== targetCityNorm &&
+      !candCityNorm.includes(targetCityNorm) &&
+      !targetCityNorm.includes(candCityNorm)
+    ) {
+      return false;
+    }
+  }
 
-  const sourceId = source.id ? source.id.trim() : "";
-  return verifiedFetches.some((fetchRec) => {
-    if (!fetchRec) return false;
-    if (sourceId && fetchRec.sourceId && fetchRec.sourceId.trim() !== sourceId) {
+  let parsedSuggestedParticipants: Array<{ name?: string }> = [];
+  if (typeof candidate.suggestedParticipants === "string" && candidate.suggestedParticipants.trim()) {
+    try {
+      const parsed = JSON.parse(candidate.suggestedParticipants);
+      if (Array.isArray(parsed)) parsedSuggestedParticipants = parsed;
+    } catch {
+      parsedSuggestedParticipants = [];
+    }
+  }
+  const rawCandParticipants = Array.isArray(data?.participants)
+    ? (data.participants as Array<{ name?: string }>)
+    : parsedSuggestedParticipants;
+  const candIdentities = rawCandParticipants
+    .filter((p) => p && typeof p.name === "string" && p.name.trim())
+    .map((p) => {
+      const res = resolveEntity(p.name!);
+      const normName = normalizeCandidateParticipantName(p.name);
+      return {
+        personId: res.personId || null,
+        names: normName ? [normName] : [],
+      };
+    });
+  const targetIdentities = (targetParticipants || [])
+    .map((p) => {
+      const names = new Set<string>(
+        (p.names || [])
+          .map((n) => normalizeCandidateParticipantName(n))
+          .filter(Boolean)
+      );
+      if (p.name) {
+        const norm = normalizeCandidateParticipantName(p.name);
+        if (norm) names.add(norm);
+      }
+      return {
+        personId: p.personId || null,
+        names: Array.from(names),
+      };
+    })
+    .filter((p) => p.personId || p.names.length > 0);
+
+  if (candIdentities.length > 0 && targetIdentities.length > 0) {
+    const overlaps = candIdentities.some((candP) =>
+      targetIdentities.some((tgtP) => {
+        if (candP.personId && tgtP.personId) {
+          return candP.personId === tgtP.personId;
+        }
+        return candP.names.some((cn) => tgtP.names.includes(cn));
+      })
+    );
+    if (!overlaps) {
       return false;
     }
-    const status = fetchRec.httpStatus;
-    if (typeof status !== "number" || status < 200 || status >= 300) {
-      return false;
-    }
-    const hash = typeof fetchRec.sha256 === "string" ? fetchRec.sha256.trim() : "";
-    if (!hash) {
-      return false;
-    }
-    const fetchLocator = normalizeHttpLocator(fetchRec.url);
-    return Boolean(fetchLocator && allowedLocators.has(fetchLocator));
-  });
+  }
+
+  const candTitle =
+    (typeof data?.title === "string" && data.title.trim()) ||
+    (candidate.suggestedTitle || "").trim();
+  const candSummary = typeof data?.summary === "string" ? data.summary.trim() : "";
+  const targetTitle = (targetEvent.title || "").trim();
+  const targetSummary = (targetEvent.summary || "").trim();
+
+  const titleSim = candTitle && targetTitle ? tokenSimilarity(candTitle, targetTitle) : 0;
+  const summarySim = candSummary && targetSummary ? tokenSimilarity(candSummary, targetSummary) : 0;
+  const hasLexicalAgreement =
+    Math.max(titleSim, summarySim) >= 0.2 ||
+    Boolean(candTitle && targetTitle && candTitle.toLowerCase() === targetTitle.toLowerCase());
+
+  const candEventType = typeof data?.eventType === "string" ? data.eventType.trim() : "";
+  const targetEventType = (targetEvent.eventType || "").trim();
+  const hasVerifiedDedupMatch =
+    candidate.duplicateMatchId === targetEvent.id &&
+    (candidate.duplicateSimilarity ?? 0) >= 0.7 &&
+    (!candEventType || !targetEventType || candEventType === targetEventType);
+
+  return hasLexicalAgreement || hasVerifiedDedupMatch;
 }
 
 function escapeIlikePattern(str: string): string {
@@ -1072,7 +1138,8 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
     const dbResult: {
       persistedClaimIds: string[] | null;
       promotedVerification?: { verificationStatus: "verified"; confidenceScore: number } | null;
-    } = { persistedClaimIds: null, promotedVerification: null };
+      promotionSkippedReason?: string | null;
+    } = { persistedClaimIds: null, promotedVerification: null, promotionSkippedReason: null };
 
     if (db) {
       try {
@@ -1125,9 +1192,15 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
             });
           }
 
-          // Re-evaluate provisional target events when a qualifying verified Tier-A source is merged
+          // Re-evaluate provisional target events when a qualifying verified Tier-A source is merged and describes the target event
           const [lockedTarget] = await tx
             .select({
+              id: schema.events.id,
+              title: schema.events.title,
+              summary: schema.events.summary,
+              startDate: schema.events.startDate,
+              eventType: schema.events.eventType,
+              placeId: schema.events.placeId,
               verificationStatus: schema.events.verificationStatus,
               confidenceScore: schema.events.confidenceScore,
             })
@@ -1154,24 +1227,56 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
               .from(schema.sourceFetches)
               .where(eq(schema.sourceFetches.sourceId, sourceId));
             if (isQualifyingPrimaryVerificationSource(mergedSourceRow, mergedFetchRows)) {
-              const promotedConfidence = Math.max(lockedTarget.confidenceScore ?? 0, 0.98);
-              await tx
-                .update(schema.events)
-                .set({
+              let targetCity: string | null = null;
+              if (lockedTarget.placeId) {
+                const [targetPlace] = await tx
+                  .select({ city: schema.places.city })
+                  .from(schema.places)
+                  .where(eq(schema.places.id, lockedTarget.placeId));
+                targetCity = targetPlace?.city || null;
+              }
+              const targetParticipantRows = await tx
+                .select({
+                  personId: schema.eventPeople.personId,
+                  canonicalName: schema.people.canonicalName,
+                  displayName: schema.people.displayName,
+                })
+                .from(schema.eventPeople)
+                .leftJoin(schema.people, eq(schema.eventPeople.personId, schema.people.id))
+                .where(eq(schema.eventPeople.eventId, targetEventId));
+              const targetParticipants = targetParticipantRows.map((row) => ({
+                personId: row.personId,
+                names: [row.displayName, row.canonicalName].filter((n): n is string => Boolean(n)),
+              }));
+              const describesTarget = candidateDescribesTargetEvent({
+                candidate,
+                data,
+                targetEvent: lockedTarget,
+                targetCity,
+                targetParticipants,
+              });
+              if (describesTarget) {
+                const promotedConfidence = Math.max(lockedTarget.confidenceScore ?? 0, 0.98);
+                await tx
+                  .update(schema.events)
+                  .set({
+                    verificationStatus: "verified",
+                    confidenceScore: promotedConfidence,
+                    updatedAt: new Date(),
+                  })
+                  .where(
+                    and(
+                      eq(schema.events.id, targetEventId),
+                      eq(schema.events.verificationStatus, "provisional")
+                    )
+                  );
+                dbResult.promotedVerification = {
                   verificationStatus: "verified",
                   confidenceScore: promotedConfidence,
-                  updatedAt: new Date(),
-                })
-                .where(
-                  and(
-                    eq(schema.events.id, targetEventId),
-                    eq(schema.events.verificationStatus, "provisional")
-                  )
-                );
-              dbResult.promotedVerification = {
-                verificationStatus: "verified",
-                confidenceScore: promotedConfidence,
-              };
+                };
+              } else {
+                dbResult.promotionSkippedReason = "candidate-target-mismatch";
+              }
             }
           }
 
@@ -1409,6 +1514,7 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
               claimsAddedCount: dbResult.persistedClaimIds?.length ?? claimsToInsert.length,
               mergedParticipants,
               similarityScore: candidate.duplicateSimilarity,
+              ...(dbResult.promotionSkippedReason ? { promotionSkippedReason: dbResult.promotionSkippedReason } : {}),
             },
             targetEventId,
             candidateId
@@ -1443,6 +1549,7 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
       store.sources.push(existingSource);
     }
 
+    let promotionSkippedReason = dbResult.promotionSkippedReason || null;
     const memTargetEvent = store.events.find((e) => e.id === targetEventId);
     if (memTargetEvent) {
       if (dbResult.promotedVerification) {
@@ -1453,8 +1560,22 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
           (f) => f.sourceId === sourceId || f.sourceId === existingSource?.id
         );
         if (isQualifyingPrimaryVerificationSource(existingSource, memFetches)) {
-          memTargetEvent.verificationStatus = "verified";
-          memTargetEvent.confidenceScore = Math.max(memTargetEvent.confidenceScore ?? 0, 0.98);
+          const targetPlace = memTargetEvent.placeId
+            ? store.places.find((p) => p.id === memTargetEvent.placeId)
+            : undefined;
+          const describesTarget = candidateDescribesTargetEvent({
+            candidate,
+            data,
+            targetEvent: memTargetEvent,
+            targetCity: targetPlace?.city || null,
+            targetParticipants: memTargetEvent.participants || [],
+          });
+          if (describesTarget) {
+            memTargetEvent.verificationStatus = "verified";
+            memTargetEvent.confidenceScore = Math.max(memTargetEvent.confidenceScore ?? 0, 0.98);
+          } else {
+            promotionSkippedReason = "candidate-target-mismatch";
+          }
         }
       }
       if ("sourceIds" in memTargetEvent && Array.isArray((memTargetEvent as { sourceIds?: string[] }).sourceIds)) {
@@ -1518,6 +1639,7 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
         claimsAddedCount: actualAddedCount,
         mergedParticipants,
         similarityScore: candidate.duplicateSimilarity,
+        ...(promotionSkippedReason ? { promotionSkippedReason } : {}),
       },
       targetEventId,
       candidateId

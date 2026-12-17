@@ -670,14 +670,21 @@ export function getCanonicalCitySlug(country?: string | null, city?: string | nu
   return `${countrySlug}-${sanitizePlaceSlug(normalizedCity)}`;
 }
 
+const BARE_UNIT_DESIGNATOR_RE =
+  /^(?:suite|ste|apt|apartment|unit|floor|fl|room|rm|flat|building|bldg|wing|tower|block|lot|no\.?|#)$/i;
+
 function stripTrailingPostalSuffix(segment: string): string {
-  return segment
-    .replace(/^(.+[a-z.])\s+(?:[a-z]{1,2}\d[a-z\d]?\s*\d[a-z]{2}|\d{5}(?:-\d{4})?)$/i, "$1")
-    .trim();
+  const m = segment.match(/^(.+?)\s+(?:[a-z]{1,2}\d[a-z\d]?\s*\d[a-z]{2}|\d{5}(?:-\d{4})?)$/i);
+  if (!m) return segment.trim();
+  const prefix = m[1].trim();
+  if (!/[a-z]/i.test(prefix) || BARE_UNIT_DESIGNATOR_RE.test(prefix)) {
+    return segment.trim();
+  }
+  return prefix;
 }
 
 const SUB_UNIT_DESIGNATOR_RE =
-  /^(?:(?:suite|ste|apt|apartment|unit|floor|fl|room|rm|flat|building|bldg|wing|tower|block|lot|no)\b\.?|#(?:\s+(?=\S)|\b))/i;
+  /^(?:(?:suite|ste|apt|apartment|unit|floor|fl|room|rm|no)\b\.?|#(?:\s+(?=\S)|\b)|(?:building|bldg|wing|tower|block|flat|lot)\b\.?\s+(?:(?:#\s*)?\d+[a-z0-9-]*|[a-z](?:\d+[a-z0-9-]*)?|[ivx]{1,4}|north|south|east|west|central)(?:\s|$))/i;
 
 function splitStreetAndLocalitySegments(normalized: string): {
   core: string;
@@ -687,7 +694,7 @@ function splitStreetAndLocalitySegments(normalized: string): {
   const firstSegment = parts[0] || normalized;
   return {
     core: stripTrailingPostalSuffix(firstSegment),
-    trailingSegments: parts.slice(1),
+    trailingSegments: parts.slice(1).map((p) => stripTrailingPostalSuffix(p)).filter(Boolean),
   };
 }
 
@@ -722,8 +729,8 @@ export function matchesStreetAddressIdentity(
   const coreTargetFull = stripTrailingPostalSuffix(normTargetFull);
   if (coreCandFull === coreTargetFull) return true;
 
-  const candParts = splitStreetAndLocalitySegments(normCandFull);
-  const targetParts = splitStreetAndLocalitySegments(normTargetFull);
+  const candParts = splitStreetAndLocalitySegments(coreCandFull);
+  const targetParts = splitStreetAndLocalitySegments(coreTargetFull);
 
   if (!candParts.core || !targetParts.core || candParts.core !== targetParts.core) {
     return false;

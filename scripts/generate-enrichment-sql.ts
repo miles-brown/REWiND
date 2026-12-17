@@ -99,7 +99,7 @@ export function generateAllEnrichmentSql(): {
        VALUES (${escapeSql(venueId)}, ${escapeSql(meta.canonicalVenue)}, ${escapeSql(addressId)}, ${escapeSql(Boolean(meta.isMobileVessel))}, ${homeBaseSql}, ${escapeSql(meta.vesselType || null)}, ${venueLat}, ${venueLng})
        ON CONFLICT (id) DO UPDATE SET
          name = EXCLUDED.name,
-         address_id = COALESCE(public.venues.address_id, EXCLUDED.address_id),
+         address_id = CASE WHEN EXCLUDED.is_mobile_vessel THEN NULL ELSE COALESCE(public.venues.address_id, EXCLUDED.address_id) END,
          is_mobile_vessel = EXCLUDED.is_mobile_vessel,
          home_base_place_id = COALESCE(EXCLUDED.home_base_place_id, public.venues.home_base_place_id),
          vessel_type = EXCLUDED.vessel_type,
@@ -145,7 +145,6 @@ export function generateAllEnrichmentSql(): {
     const rawVenue = ((evt as { venueName?: string }).venueName || (evt as { venue?: string }).venue || "").trim();
     const meta = rawVenue ? resolveVenueMetadata(rawVenue) : null;
     let venueId: string | null = null;
-    let addressId: string | null = null;
 
     if (meta) {
       const isMobile = Boolean(meta.isMobileVessel);
@@ -158,23 +157,18 @@ export function generateAllEnrichmentSql(): {
 
       if (isMobile || (isCityMatch && isCountryMatch)) {
         venueId = getCanonicalVenueId(meta);
-        if (!meta.isMobileVessel) {
-          const venueSlug = sanitizePlaceSlug(meta.canonicalVenue);
-          const citySlug = sanitizePlaceSlug(meta.city);
-          const countrySlug = sanitizePlaceSlug(meta.country);
-          addressId = `addr-${countrySlug}-${citySlug}-${venueSlug}`;
-        }
       }
     }
 
     const desc = (evt as { description?: string }).description || evt.summary || null;
     const venueUpdateSql = venueId ? `venue_id = COALESCE(venue_id, ${escapeSql(venueId)})` : `venue_id = venue_id`;
+    const persistedVenueAddressSql = venueId
+      ? `(SELECT v.address_id FROM public.venues v WHERE v.id = ${escapeSql(venueId)} AND COALESCE(v.is_mobile_vessel, FALSE) = FALSE)`
+      : "";
     const addressUpdateSql = venueId
       ? (meta?.isMobileVessel
         ? `address_id = address_id`
-        : addressId
-          ? `address_id = CASE WHEN venue_id IS NULL OR venue_id = ${escapeSql(venueId)} THEN COALESCE(address_id, ${escapeSql(addressId)}) ELSE address_id END`
-          : `address_id = address_id`)
+        : `address_id = CASE WHEN venue_id IS NULL OR venue_id = ${escapeSql(venueId)} THEN COALESCE(address_id, ${persistedVenueAddressSql}) ELSE address_id END`)
       : `address_id = address_id`;
 
     eventsSql.push(

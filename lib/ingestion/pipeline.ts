@@ -28,10 +28,54 @@ import {
 } from "./deduplicate";
 import { evaluatePublicationPolicy } from "./policy-evaluator";
 import {
+  isQualifyingPrimaryVerificationSource,
+  normalizeHttpLocator,
+} from "./source-verification";
+import {
   recordAuditEvent,
   recordAuditEventInTransaction,
   recordAuditEventStoreOnly,
 } from "./audit";
+
+interface VerifiedFetchPayload {
+  sourceId: string;
+  url: string;
+  sha256: string;
+  httpStatus: number;
+  rawContent: string | null;
+  contentType: string;
+  fetchedAt: Date;
+}
+
+/**
+ * Builds a source_fetches row strictly from an explicit HTTP fetch result.
+ * Manual excerpts supplied via `rawText` / `manualExcerpt` without `fetchResult`
+ * never synthesize a 2xx fetch record.
+ */
+function buildVerifiedFetchRecord(source: RawEvidenceItem): VerifiedFetchPayload | null {
+  const fetchRes = source.fetchResult;
+  if (!fetchRes) return null;
+  const locator = normalizeHttpLocator(fetchRes.url);
+  if (!locator) return null;
+  const rawContent = fetchRes.rawContent ?? source.rawText ?? null;
+  const sha256 = fetchRes.sha256?.trim()
+    ? fetchRes.sha256.trim()
+    : rawContent
+      ? createHash("sha256").update(rawContent).digest("hex")
+      : "";
+  if (!sha256) return null;
+  const fetchedAtRaw = fetchRes.fetchedAt || source.fetchedAt;
+  const parsedDate = fetchedAtRaw ? new Date(fetchedAtRaw) : new Date();
+  return {
+    sourceId: source.sourceId,
+    url: locator,
+    sha256,
+    httpStatus: fetchRes.httpStatus,
+    rawContent,
+    contentType: fetchRes.contentType || "text/plain",
+    fetchedAt: Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate,
+  };
+}
 
 /**
  * Generates a collision-resistant deterministic slug for an event.
@@ -117,7 +161,7 @@ export function processCandidateEvent(
   let publishedEventId: string | undefined;
   let auditPromise: Promise<unknown> | undefined;
 
-  // 7. Ensure Source is Registered in Memory Store
+  // 7. Ensure Source (and real fetch provenance if fetched) is Registered in Memory Store
   if (!existingSource) {
     existingSource = {
       id: source.sourceId,
@@ -133,6 +177,28 @@ export function processCandidateEvent(
       trustScore: source.sourceTier === "tier-a" ? 1.0 : source.sourceTier === "tier-b" ? 0.9 : 0.8,
     };
     store.sources.push(existingSource);
+  }
+
+  const verifiedFetchRecord = buildVerifiedFetchRecord(source);
+  if (!db && verifiedFetchRecord) {
+    if (!Array.isArray(store.sourceFetches)) {
+      store.sourceFetches = [];
+    }
+    const alreadyFetched = store.sourceFetches.some(
+      (f) => f.sourceId === verifiedFetchRecord.sourceId && f.sha256 === verifiedFetchRecord.sha256
+    );
+    if (!alreadyFetched) {
+      store.sourceFetches.push({
+        id: store.sourceFetches.length + 1,
+        sourceId: verifiedFetchRecord.sourceId,
+        url: verifiedFetchRecord.url,
+        sha256: verifiedFetchRecord.sha256,
+        httpStatus: verifiedFetchRecord.httpStatus,
+        rawContent: verifiedFetchRecord.rawContent,
+        contentType: verifiedFetchRecord.contentType,
+        fetchedAt: verifiedFetchRecord.fetchedAt,
+      });
+    }
   }
 
   // 7. Action Based on Policy Lane (In-Memory Store only when db is absent)
@@ -179,9 +245,17 @@ export function processCandidateEvent(
           });
         });
 
-        // Merge participant identity into existing in-memory event if present
+        // Merge participant identity into existing in-memory event if present and adopt verified fetch evidence
         const targetEvent = store.events.find((e) => e.id === publishedEventId);
         if (targetEvent) {
+          if (targetEvent.verificationStatus === "provisional") {
+            const memFetches = (store.sourceFetches || []).filter((f) => f.sourceId === source.sourceId);
+            if (isQualifyingPrimaryVerificationSource(existingSource, memFetches)) {
+              targetEvent.verificationStatus = "verified";
+              targetEvent.confidenceScore = Math.max(targetEvent.confidenceScore ?? 0, 0.98);
+              targetEvent.updatedAt = new Date();
+            }
+          }
           if (!Array.isArray(targetEvent.participants)) {
             targetEvent.participants = [];
           }
@@ -540,28 +614,26 @@ export function processCandidateEvent(
       syncResult.lane = livePolicy.lane;
       syncResult.policy = livePolicy;
 
-      // 2. Hash and preserve fetched source payload in schema.sourceFetches only when fetch evidence exists (SOURCE_POLICY.md)
-      if (source.rawText) {
-        const rawText = source.rawText;
-        const sha256 = createHash("sha256").update(rawText).digest("hex");
+      // 2. Hash and preserve fetched source payload in schema.sourceFetches only when real HTTP fetch evidence exists (SOURCE_POLICY.md)
+      if (verifiedFetchRecord) {
         const [existingFetch] = await tx
           .select({ id: schema.sourceFetches.id })
           .from(schema.sourceFetches)
           .where(
             and(
-              eq(schema.sourceFetches.sourceId, source.sourceId),
-              eq(schema.sourceFetches.sha256, sha256)
+              eq(schema.sourceFetches.sourceId, verifiedFetchRecord.sourceId),
+              eq(schema.sourceFetches.sha256, verifiedFetchRecord.sha256)
             )
           );
         if (!existingFetch) {
           await tx.insert(schema.sourceFetches).values({
-            sourceId: source.sourceId,
-            url: source.url || `urn:source:${source.sourceId}`,
-            sha256,
-            httpStatus: 200,
-            rawContent: rawText,
-            contentType: "text/plain",
-            fetchedAt: source.fetchedAt ? new Date(source.fetchedAt) : new Date(),
+            sourceId: verifiedFetchRecord.sourceId,
+            url: verifiedFetchRecord.url,
+            sha256: verifiedFetchRecord.sha256,
+            httpStatus: verifiedFetchRecord.httpStatus,
+            rawContent: verifiedFetchRecord.rawContent,
+            contentType: verifiedFetchRecord.contentType,
+            fetchedAt: verifiedFetchRecord.fetchedAt,
           });
         }
       }
@@ -591,6 +663,57 @@ export function processCandidateEvent(
               sourceId: source.sourceId,
               isPrimary: false,
             });
+          }
+
+          // Re-evaluate provisional target events when automatic duplicate merge links qualifying verified fetch evidence
+          const [lockedTarget] = await tx
+            .select({
+              verificationStatus: schema.events.verificationStatus,
+              confidenceScore: schema.events.confidenceScore,
+            })
+            .from(schema.events)
+            .where(eq(schema.events.id, targetEventId));
+          if (lockedTarget?.verificationStatus === "provisional") {
+            const [mergedSourceRow] = await tx
+              .select({
+                id: schema.sources.id,
+                tier: schema.sources.tier,
+                sourceType: schema.sources.sourceType,
+                url: schema.sources.url,
+                archiveUrl: schema.sources.archiveUrl,
+              })
+              .from(schema.sources)
+              .where(eq(schema.sources.id, source.sourceId));
+            const mergedFetchRows = await tx
+              .select({
+                sourceId: schema.sourceFetches.sourceId,
+                url: schema.sourceFetches.url,
+                sha256: schema.sourceFetches.sha256,
+                httpStatus: schema.sourceFetches.httpStatus,
+              })
+              .from(schema.sourceFetches)
+              .where(eq(schema.sourceFetches.sourceId, source.sourceId));
+            if (isQualifyingPrimaryVerificationSource(mergedSourceRow, mergedFetchRows)) {
+              const promotedConfidence = Math.max(lockedTarget.confidenceScore ?? 0, 0.98);
+              await tx
+                .update(schema.events)
+                .set({
+                  verificationStatus: "verified",
+                  confidenceScore: promotedConfidence,
+                  updatedAt: new Date(),
+                })
+                .where(
+                  and(
+                    eq(schema.events.id, targetEventId),
+                    eq(schema.events.verificationStatus, "provisional")
+                  )
+                );
+              const memTarget = store.events.find((e) => e.id === targetEventId);
+              if (memTarget && memTarget.verificationStatus === "provisional") {
+                memTarget.verificationStatus = "verified";
+                memTarget.confidenceScore = promotedConfidence;
+              }
+            }
           }
 
           // Upsert participants into eventPeople

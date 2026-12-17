@@ -1,5 +1,16 @@
 import { z } from "zod";
 
+export const SourceFetchResultSchema = z.object({
+  url: z.string().url(),
+  httpStatus: z.number().int().min(100).max(599),
+  sha256: z.string().min(16).optional(),
+  contentType: z.string().optional(),
+  fetchedAt: z.string().optional(),
+  rawContent: z.string().optional(),
+});
+
+export type SourceFetchResult = z.infer<typeof SourceFetchResultSchema>;
+
 export const RawEvidenceItemSchema = z.object({
   sourceId: z.string(),
   sourceTitle: z.string(),
@@ -15,7 +26,9 @@ export const RawEvidenceItemSchema = z.object({
   sourceTier: z.enum(["tier-a", "tier-b", "tier-c", "tier-d"]),
   url: z.string().url().optional(),
   rawText: z.string().min(10).optional(),
+  manualExcerpt: z.string().min(10).optional(),
   fetchedAt: z.string().optional(),
+  fetchResult: SourceFetchResultSchema.optional(),
 });
 
 export type RawEvidenceItem = z.infer<typeof RawEvidenceItemSchema>;
