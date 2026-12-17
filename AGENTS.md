@@ -138,15 +138,21 @@ To prevent work duplication, PR closing cascades, and merge regressions, all AI 
 │   ├── rewind/               # Domain-specific historical atlas components
 │   └── ui/                   # Reusable accessible UI primitives (Radix / Tailwind)
 ├── data/                     # Historical dataset models & seed registers
-├── docs/                     # Comprehensive documentation suite
-│   ├── architecture/         # System architecture & component boundaries
-│   ├── guides/               # Getting started, keyboard shortcuts, contributing
+├── docs/                     # Comprehensive modular documentation suite
+│   ├── INDEX.md              # Top-level documentation & CLI entry point
+│   ├── governance/           # Document authority, cross-references & context rules
+│   ├── navigation/           # Canonical DOCUMENT_REGISTER.json, glossary & generated indexes
+│   ├── planning/             # Persistent work packages (DOC-01..DOC-08) & task register
+│   ├── architecture/         # System architecture, Event Model v2 & geospatial modes
+│   ├── guides/               # Getting started & keyboard shortcuts
+│   ├── policy/               # Inclusion, eligibility, source & autopublish policies
+│   ├── standards/            # Canonical temporal, location, evidence & bio standards
 │   ├── ACCESSIBILITY.md      # WCAG AA & ARIA contracts
 │   ├── CONTRIBUTING.md       # Contribution guidelines
 │   ├── DATA_SCHEMA.md        # TypeScript entity contracts
 │   └── METHODOLOGY.md        # Forensic evidence tiers & verification scoring
 ├── lib/                      # Pure helper utilities (citations, formatting)
-├── scripts/                  # Build, environment & verification shell scripts
+├── scripts/                  # Build, environment, docs CLI (scripts/docs/) & verification scripts
 └── tests/                    # Automated Node.js unit tests
 ```
 
@@ -184,5 +190,22 @@ All code interacting with the Supabase / PostgreSQL data layer, ingestion pipeli
    - Ingestion crawlers and vacuum scrapers continuously index primary/secondary sources across official transcripts, parliamentary records, unedited broadcast audio/video, gazettes, and press archives.
    - Every ingested event must be verified for participant completeness: no confirmed attendees or participants may be omitted.
    - Every participant attached to an event must distinguish their **official title/office** (`role`, e.g. *"President of the United States"*, *"London Borough of Lambeth Presiding Officer"*) from their **event capacity** (`association`, e.g. *"interviewee"*, *"host"*, *"moderator"*, *"participant"*, *"contestant"*, *"expert-contributor"*, *"attendee"*).
+
+---
+
+## 6. Modular Documentation Navigation & Context Loading
+
+Before reading large specification trees, locate only the governing section, tables, source modules, and verification tests required for the active task:
+
+- **Entry Point & Task Router**: [docs/INDEX.md](docs/INDEX.md) and [docs/navigation/TASK_ROUTER.md](docs/navigation/TASK_ROUTER.md)
+- **Canonical Document Registry**: [docs/navigation/DOCUMENT_REGISTER.json](docs/navigation/DOCUMENT_REGISTER.json)
+- **Authority & Context Rules**: [docs/governance/DOCUMENT_AUTHORITY.md](docs/governance/DOCUMENT_AUTHORITY.md) (`GOV-AUTH-001`) and [docs/governance/CONTEXT_MANAGEMENT.md](docs/governance/CONTEXT_MANAGEMENT.md) (`GOV-CTX-001`)
+- **Selective Retrieval & Validation CLI**:
+  - `npm run docs:find -- "<subject>"` — Search registered specs, tables, routes, and sections
+  - `npm run docs:read -- <DOC-ID>#<anchor>` — Read a single section (omit `#anchor` for outline)
+  - `npm run docs:table -- <table>` — Resolve schema, migrations, governing specs, and tests
+  - `npm run docs:code -- <path>` — Identify specifications and tests governing a file
+  - `npm run docs:tests -- <DOC-ID|REQ-ID>` — Locate verification suites for a spec or requirement
+  - `npm run docs:generate && npm run docs:validate` — Regenerate derived indexes and validate links, anchors, DAG acyclicity, and table coverage
 
 

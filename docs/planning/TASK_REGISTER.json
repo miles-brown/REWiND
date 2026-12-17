@@ -1,0 +1,192 @@
+{
+  "schema_version": "1.0.0",
+  "updated_at": "2026-12-17",
+  "initiative": "REWiND Modular Documentation Architecture",
+  "packages": [
+    {
+      "id": "DOC-01",
+      "title": "Governance and document authority",
+      "status": "verified",
+      "depends_on": [],
+      "package_doc": "docs/planning/packages/DOC-01.md",
+      "deliverables": [
+        "docs/governance/README.md",
+        "docs/governance/DOCUMENT_AUTHORITY.md",
+        "docs/governance/DOCUMENTATION_STANDARD.md",
+        "docs/governance/CROSS_REFERENCE_STANDARD.md",
+        "docs/governance/CONTEXT_MANAGEMENT.md"
+      ],
+      "verification": [
+        "npm run docs:validate",
+        "npm run test:docs"
+      ],
+      "next_step": "Complete; use GOV-AUTH-001, GOV-DOC-001, GOV-XREF-001, and GOV-CTX-001 when authoring DOC-03 through DOC-07."
+    },
+    {
+      "id": "DOC-02",
+      "title": "Navigation and task routing",
+      "status": "verified",
+      "depends_on": [
+        "DOC-01"
+      ],
+      "package_doc": "docs/planning/packages/DOC-02.md",
+      "deliverables": [
+        "docs/INDEX.md",
+        "docs/navigation/README.md",
+        "docs/navigation/DOCUMENT_REGISTER.json",
+        "docs/navigation/GLOSSARY.md",
+        "docs/navigation/TASK_ROUTER.md",
+        "docs/navigation/BACKLINKS_INDEX.md",
+        "docs/navigation/SOURCE_CODE_INDEX.md",
+        "docs/navigation/DATABASE_TABLE_INDEX.md",
+        "docs/navigation/API_ENDPOINT_INDEX.md",
+        "docs/navigation/TEST_COVERAGE_INDEX.md",
+        "docs/navigation/REQUIREMENTS_INDEX.md",
+        "docs/navigation/DEPENDENCY_MAP.md",
+        "scripts/docs/find.mjs",
+        "scripts/docs/read-section.mjs",
+        "scripts/docs/resolve-reference.mjs",
+        "scripts/docs/generate-indexes.mjs"
+      ],
+      "verification": [
+        "npm run docs:generate",
+        "npm run docs:validate",
+        "npm run test:docs"
+      ],
+      "next_step": "Complete; subsequent packages register new specs in DOCUMENT_REGISTER.json and run npm run docs:generate."
+    },
+    {
+      "id": "DOC-03",
+      "title": "Historical domain documentation",
+      "status": "planned",
+      "depends_on": [
+        "DOC-01",
+        "DOC-02"
+      ],
+      "package_doc": null,
+      "deliverables": [
+        "docs/domains/people/*",
+        "docs/domains/organisations/*",
+        "docs/domains/offices/*",
+        "docs/domains/events/*",
+        "docs/domains/chronology/*",
+        "docs/domains/geography/*",
+        "docs/domains/evidence/*",
+        "docs/domains/media/*",
+        "docs/domains/travel/*",
+        "docs/domains/search/*",
+        "docs/domains/ingestion/*"
+      ],
+      "verification": [
+        "Update tests/temporal-evidence-standards.test.mjs and tests/remote-attendance-and-places-fix.test.mjs alongside migrations",
+        "npm run docs:validate",
+        "npm run test:all"
+      ],
+      "next_step": "Progressively split and migrate docs/standards/* and docs/policy/* into docs/domains/* in isolated micro-PRs targeting main."
+    },
+    {
+      "id": "DOC-04",
+      "title": "Database documentation",
+      "status": "planned",
+      "depends_on": [
+        "DOC-01",
+        "DOC-02"
+      ],
+      "package_doc": null,
+      "deliverables": [
+        "docs/database/SCHEMA_OVERVIEW.md",
+        "docs/database/ROW_LEVEL_SECURITY.md",
+        "docs/database/MIGRATION_WORKFLOW.md",
+        "docs/database/tables/*.md"
+      ],
+      "verification": [
+        "npm run docs:validate",
+        "node --test tests/database-schema-and-seeds.test.mjs tests/supabase-data-layer.test.mjs"
+      ],
+      "next_step": "Create docs/database/ core guides and per-table reference sheets for all 39 tables in db/schema.ts and db/schema-v2.ts."
+    },
+    {
+      "id": "DOC-05",
+      "title": "Application and design documentation",
+      "status": "planned",
+      "depends_on": [
+        "DOC-01",
+        "DOC-02"
+      ],
+      "package_doc": null,
+      "deliverables": [
+        "docs/product/*",
+        "docs/design/*",
+        "docs/application/pages/*",
+        "docs/api/endpoints/*"
+      ],
+      "verification": [
+        "npm run docs:validate",
+        "node --test tests/ui-components.test.mjs tests/ui-maps-and-sources.test.mjs"
+      ],
+      "next_step": "Decompose docs/ACCESSIBILITY.md, docs/architecture/DESIGN_SYSTEM_AND_ALIGNMENT.md, and App Router pages into focused specs."
+    },
+    {
+      "id": "DOC-06",
+      "title": "Security and operations",
+      "status": "planned",
+      "depends_on": [
+        "DOC-01",
+        "DOC-02"
+      ],
+      "package_doc": null,
+      "deliverables": [
+        "docs/security/*",
+        "docs/operations/*",
+        "docs/testing/*"
+      ],
+      "verification": [
+        "npm run docs:validate",
+        "npm run test:security"
+      ],
+      "next_step": "Document security threat model, Vercel/Supabase deployment workflows, and test strategy."
+    },
+    {
+      "id": "DOC-07",
+      "title": "Agent and context optimisation",
+      "status": "planned",
+      "depends_on": [
+        "DOC-03",
+        "DOC-04",
+        "DOC-05",
+        "DOC-06"
+      ],
+      "package_doc": null,
+      "deliverables": [
+        "Compact root AGENTS.md (~1,800 tokens)",
+        "Scoped directory AGENTS.md files (app/, components/, lib/ingestion/, db/, supabase/, data/, tests/, docs/)"
+      ],
+      "verification": [
+        "node scripts/verify-git-workflow.mjs",
+        "node --test tests/git-workflow-rules.test.mjs tests/temporal-evidence-standards.test.mjs",
+        "npm run docs:sizes"
+      ],
+      "next_step": "Once DOC-03 through DOC-06 land, slim root AGENTS.md without breaking workflow assertions and add scoped AGENTS.md files."
+    },
+    {
+      "id": "DOC-08",
+      "title": "Documentation verification",
+      "status": "in_progress",
+      "depends_on": [
+        "DOC-01",
+        "DOC-02"
+      ],
+      "package_doc": null,
+      "deliverables": [
+        "scripts/docs/validate-docs.mjs (shipped)",
+        "tests/docs-navigation-system.test.mjs (shipped)",
+        "CI undocumented migration & full domain coverage gates (planned post DOC-04)"
+      ],
+      "verification": [
+        "npm run docs:validate",
+        "npm run test:docs"
+      ],
+      "next_step": "Foundational validation gates active; add migration-to-table-doc enforcement once DOC-04 table specs are created."
+    }
+  ]
+}
