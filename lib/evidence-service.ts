@@ -42,34 +42,74 @@ const QUALIFYING_PRIMARY_SOURCE_TYPES = new Set([
   "broadcast-audio",
 ]);
 
-function hasVerifiedHttpLocator(value?: string | null): boolean {
-  if (!value || typeof value !== "string") return false;
+function normalizeHttpLocator(value?: string | null): string | null {
+  if (!value || typeof value !== "string") return null;
   const trimmed = value.trim();
-  if (!trimmed) return false;
+  if (!trimmed) return null;
   try {
     const parsed = new URL(trimmed);
-    return parsed.protocol === "http:" || parsed.protocol === "https:";
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null;
+    }
+    return parsed.href;
   } catch {
-    return false;
+    return null;
   }
+}
+
+export interface SourceFetchVerificationRecord {
+  sourceId?: string | null;
+  url?: string | null;
+  sha256?: string | null;
+  httpStatus?: number | null;
 }
 
 /**
  * Verifies whether a source satisfies the REWiND taxonomy contract for "verified" status:
- * Tier-A primary source with a qualifying primary sourceType and a verified HTTP(S) locator.
+ * Tier-A primary source with a qualifying primary sourceType, a valid HTTP(S) locator,
+ * and recorded fetch verification evidence (2xx HTTP status + SHA-256 content hash) for that locator.
  */
-export function isQualifyingPrimaryVerificationSource(source?: {
-  tier?: string | null;
-  sourceType?: string | null;
-  url?: string | null;
-  archiveUrl?: string | null;
-} | null): boolean {
+export function isQualifyingPrimaryVerificationSource(
+  source?: {
+    id?: string | null;
+    tier?: string | null;
+    sourceType?: string | null;
+    url?: string | null;
+    archiveUrl?: string | null;
+  } | null,
+  verifiedFetches?: SourceFetchVerificationRecord[] | null
+): boolean {
   if (!source) return false;
   const tier = (source.tier || "").trim().toLowerCase();
   const sourceType = (source.sourceType || "").trim().toLowerCase();
   if (tier !== "tier-a") return false;
   if (!QUALIFYING_PRIMARY_SOURCE_TYPES.has(sourceType)) return false;
-  return hasVerifiedHttpLocator(source.url) || hasVerifiedHttpLocator(source.archiveUrl);
+
+  const allowedLocators = new Set(
+    [normalizeHttpLocator(source.url), normalizeHttpLocator(source.archiveUrl)].filter(
+      (loc): loc is string => Boolean(loc)
+    )
+  );
+  if (allowedLocators.size === 0) return false;
+  if (!Array.isArray(verifiedFetches) || verifiedFetches.length === 0) return false;
+
+  const sourceId = source.id ? source.id.trim() : "";
+  return verifiedFetches.some((fetchRec) => {
+    if (!fetchRec) return false;
+    if (sourceId && fetchRec.sourceId && fetchRec.sourceId.trim() !== sourceId) {
+      return false;
+    }
+    const status = fetchRec.httpStatus;
+    if (typeof status !== "number" || status < 200 || status >= 300) {
+      return false;
+    }
+    const hash = typeof fetchRec.sha256 === "string" ? fetchRec.sha256.trim() : "";
+    if (!hash) {
+      return false;
+    }
+    const fetchLocator = normalizeHttpLocator(fetchRec.url);
+    return Boolean(fetchLocator && allowedLocators.has(fetchLocator));
+  });
 }
 
 function escapeIlikePattern(str: string): string {
@@ -459,9 +499,10 @@ export function approveCandidate(candidateId: string, editorName = "Senior Histo
             }
           }
 
-          // 4. Derive verification status strictly from qualifying Tier-A primary source and verified locator
+          // 4. Derive verification status strictly from qualifying Tier-A primary source and verified locator fetch evidence
           const [sourceRow] = await tx
             .select({
+              id: schema.sources.id,
               tier: schema.sources.tier,
               sourceType: schema.sources.sourceType,
               url: schema.sources.url,
@@ -469,9 +510,18 @@ export function approveCandidate(candidateId: string, editorName = "Senior Histo
             })
             .from(schema.sources)
             .where(eq(schema.sources.id, sourceId));
+          const sourceFetchRows = await tx
+            .select({
+              sourceId: schema.sourceFetches.sourceId,
+              url: schema.sourceFetches.url,
+              sha256: schema.sourceFetches.sha256,
+              httpStatus: schema.sourceFetches.httpStatus,
+            })
+            .from(schema.sourceFetches)
+            .where(eq(schema.sourceFetches.sourceId, sourceId));
           const memFallbackSource = store.sources.find((s) => s.id === sourceId);
           const resolvedSourceMeta = sourceRow || memFallbackSource;
-          const isVerifiedTier = isQualifyingPrimaryVerificationSource(resolvedSourceMeta);
+          const isVerifiedTier = isQualifyingPrimaryVerificationSource(resolvedSourceMeta, sourceFetchRows);
           const derivedVerificationStatus = isVerifiedTier ? "verified" : "provisional";
           const derivedConfidenceScore = isVerifiedTier
             ? 0.98
@@ -739,7 +789,8 @@ export function approveCandidate(candidateId: string, editorName = "Senior Histo
 
     if (!db) {
       const memSource = store.sources.find((s) => s.id === data?.sourceId || s.id === sourceId);
-      const isMemVerified = isQualifyingPrimaryVerificationSource(memSource);
+      const memFetches = (store.sourceFetches || []).filter((f) => f.sourceId === sourceId || f.sourceId === memSource?.id);
+      const isMemVerified = isQualifyingPrimaryVerificationSource(memSource, memFetches);
       finalVerificationStatus = isMemVerified ? "verified" : "provisional";
       finalConfidenceScore = isMemVerified
         ? 0.98
@@ -1018,7 +1069,10 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
 
     const resolvedParticipantMap = new Map<string, string>();
 
-    const dbResult: { persistedClaimIds: string[] | null } = { persistedClaimIds: null };
+    const dbResult: {
+      persistedClaimIds: string[] | null;
+      promotedVerification?: { verificationStatus: "verified"; confidenceScore: number } | null;
+    } = { persistedClaimIds: null, promotedVerification: null };
 
     if (db) {
       try {
@@ -1069,6 +1123,56 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
               sourceId,
               isPrimary: false,
             });
+          }
+
+          // Re-evaluate provisional target events when a qualifying verified Tier-A source is merged
+          const [lockedTarget] = await tx
+            .select({
+              verificationStatus: schema.events.verificationStatus,
+              confidenceScore: schema.events.confidenceScore,
+            })
+            .from(schema.events)
+            .where(eq(schema.events.id, targetEventId));
+          if (lockedTarget?.verificationStatus === "provisional") {
+            const [mergedSourceRow] = await tx
+              .select({
+                id: schema.sources.id,
+                tier: schema.sources.tier,
+                sourceType: schema.sources.sourceType,
+                url: schema.sources.url,
+                archiveUrl: schema.sources.archiveUrl,
+              })
+              .from(schema.sources)
+              .where(eq(schema.sources.id, sourceId));
+            const mergedFetchRows = await tx
+              .select({
+                sourceId: schema.sourceFetches.sourceId,
+                url: schema.sourceFetches.url,
+                sha256: schema.sourceFetches.sha256,
+                httpStatus: schema.sourceFetches.httpStatus,
+              })
+              .from(schema.sourceFetches)
+              .where(eq(schema.sourceFetches.sourceId, sourceId));
+            if (isQualifyingPrimaryVerificationSource(mergedSourceRow, mergedFetchRows)) {
+              const promotedConfidence = Math.max(lockedTarget.confidenceScore ?? 0, 0.98);
+              await tx
+                .update(schema.events)
+                .set({
+                  verificationStatus: "verified",
+                  confidenceScore: promotedConfidence,
+                  updatedAt: new Date(),
+                })
+                .where(
+                  and(
+                    eq(schema.events.id, targetEventId),
+                    eq(schema.events.verificationStatus, "provisional")
+                  )
+                );
+              dbResult.promotedVerification = {
+                verificationStatus: "verified",
+                confidenceScore: promotedConfidence,
+              };
+            }
           }
 
           // 3. Upsert participants from merged candidate into schema.eventPeople
@@ -1322,8 +1426,37 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
     }
     candidate.status = "merged";
 
+    let existingSource = store.sources.find((s) => s.id === sourceId);
+    if (!existingSource && sourceId !== "src-editorial-corroboration") {
+      existingSource = {
+        id: sourceId,
+        title: data.sourceTitle || `Corroborating Source: ${candidate.suggestedTitle}`,
+        publisher: data.publisher || "Archival Source",
+        sourceType: data.sourceType || "official-transcript",
+        tier: candidate.primarySourceTier === "tier-a" ? "tier-a" : "tier-b",
+        url: data.url || null,
+        archiveUrl: null,
+        author: null,
+        publicationDate: candidate.suggestedDate,
+        trustScore: 0.95,
+      };
+      store.sources.push(existingSource);
+    }
+
     const memTargetEvent = store.events.find((e) => e.id === targetEventId);
     if (memTargetEvent) {
+      if (dbResult.promotedVerification) {
+        memTargetEvent.verificationStatus = dbResult.promotedVerification.verificationStatus;
+        memTargetEvent.confidenceScore = dbResult.promotedVerification.confidenceScore;
+      } else if (!db && memTargetEvent.verificationStatus === "provisional") {
+        const memFetches = (store.sourceFetches || []).filter(
+          (f) => f.sourceId === sourceId || f.sourceId === existingSource?.id
+        );
+        if (isQualifyingPrimaryVerificationSource(existingSource, memFetches)) {
+          memTargetEvent.verificationStatus = "verified";
+          memTargetEvent.confidenceScore = Math.max(memTargetEvent.confidenceScore ?? 0, 0.98);
+        }
+      }
       if ("sourceIds" in memTargetEvent && Array.isArray((memTargetEvent as { sourceIds?: string[] }).sourceIds)) {
         const sIds = (memTargetEvent as { sourceIds: string[] }).sourceIds;
         if (!sIds.includes(sourceId)) {
@@ -1358,23 +1491,6 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
           }
         });
       }
-    }
-
-    let existingSource = store.sources.find((s) => s.id === sourceId);
-    if (!existingSource && sourceId !== "src-editorial-corroboration") {
-      existingSource = {
-        id: sourceId,
-        title: data.sourceTitle || `Corroborating Source: ${candidate.suggestedTitle}`,
-        publisher: data.publisher || "Archival Source",
-        sourceType: data.sourceType || "official-transcript",
-        tier: candidate.primarySourceTier === "tier-a" ? "tier-a" : "tier-b",
-        url: data.url || null,
-        archiveUrl: null,
-        author: null,
-        publicationDate: candidate.suggestedDate,
-        trustScore: 0.95,
-      };
-      store.sources.push(existingSource);
     }
 
     const persistedIds = dbResult.persistedClaimIds;

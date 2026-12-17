@@ -863,7 +863,10 @@ export function MapGraphic({
     const map = new Map<string, typeof coords>();
     coords.forEach((pt) => {
       const venueKey = pt.e.venueName ? pt.e.venueName.trim().toLowerCase() : "";
-      const key = `${pt.x.toFixed(2)}_${pt.y.toFixed(2)}_${venueKey || pt.e.id}`;
+      const key =
+        pt.e.pointType === "catalog-venue"
+          ? `${pt.x.toFixed(2)}_${pt.y.toFixed(2)}_catalog_${pt.e.id}`
+          : `${pt.x.toFixed(2)}_${pt.y.toFixed(2)}_${venueKey || pt.e.id}`;
       const existing = map.get(key) || [];
       existing.push(pt);
       map.set(key, existing);
@@ -1176,7 +1179,10 @@ export function MapGraphic({
       const grouped = new Map<string, typeof points>();
       points.forEach((p) => {
         const venueKey = p.venueName ? p.venueName.trim().toLowerCase() : (p.city || "").toLowerCase();
-        const key = `${p.latitude?.toFixed(4)}_${p.longitude?.toFixed(4)}_${venueKey || p.id}`;
+        const key =
+          p.pointType === "catalog-venue"
+            ? `${p.latitude?.toFixed(4)}_${p.longitude?.toFixed(4)}_catalog_${p.id}`
+            : `${p.latitude?.toFixed(4)}_${p.longitude?.toFixed(4)}_${venueKey || p.id}`;
         const list = grouped.get(key) || [];
         list.push(p);
         grouped.set(key, list);

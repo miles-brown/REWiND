@@ -99,7 +99,7 @@ export function generateAllEnrichmentSql(): {
        VALUES (${escapeSql(venueId)}, ${escapeSql(meta.canonicalVenue)}, ${escapeSql(addressId)}, ${escapeSql(Boolean(meta.isMobileVessel))}, ${homeBaseSql}, ${escapeSql(meta.vesselType || null)}, ${venueLat}, ${venueLng})
        ON CONFLICT (id) DO UPDATE SET
          name = EXCLUDED.name,
-         address_id = EXCLUDED.address_id,
+         address_id = COALESCE(public.venues.address_id, EXCLUDED.address_id),
          is_mobile_vessel = EXCLUDED.is_mobile_vessel,
          home_base_place_id = COALESCE(EXCLUDED.home_base_place_id, public.venues.home_base_place_id),
          vessel_type = EXCLUDED.vessel_type,

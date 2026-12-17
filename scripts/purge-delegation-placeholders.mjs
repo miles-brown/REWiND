@@ -30,16 +30,22 @@ function isEligibleDelegationPlaceholder(p) {
     name.includes("delegation (") ||
     name.startsWith("delegation of") ||
     slug.endsWith("-delegation");
-  const hasNonPersonRoleOrClass =
+  const hasNonPersonClassification =
+    p.classification === null ||
+    p.classification === undefined ||
     p.classification === "delegation" ||
-    p.classification === "entity" ||
-    !p.classification ||
+    p.classification === "entity";
+  const hasPlaceholderPrimaryRole =
+    p.primary_role === null ||
+    p.primary_role === undefined ||
+    p.primary_role.replace(/^ +| +$/g, "") === "" ||
     p.primary_role === "Delegation" ||
     p.primary_role === "Official Delegation" ||
-    p.primary_role === "Event Participant" ||
-    !(p.primary_role && p.primary_role.trim());
-  const lacksBiographicalIdentifiers = !p.birth_date && !p.wikidata_id;
-  return isSyntheticName && hasNonPersonRoleOrClass && lacksBiographicalIdentifiers;
+    p.primary_role === "Event Participant";
+  const lacksBiographicalIdentifiers =
+    (p.birth_date === null || p.birth_date === undefined) &&
+    (p.wikidata_id === null || p.wikidata_id === undefined);
+  return isSyntheticName && hasNonPersonClassification && hasPlaceholderPrimaryRole && lacksBiographicalIdentifiers;
 }
 
 async function run() {
@@ -330,7 +336,7 @@ async function run() {
     const chunk = personIds.slice(i, i + 50);
     const { data: verified, error: vErr } = await supabase
       .from("people")
-      .select("id, publication_status, classification")
+      .select("id, canonical_name, slug, publication_status, classification, primary_role, birth_date, wikidata_id")
       .in("id", chunk);
 
     if (vErr) {
@@ -346,7 +352,7 @@ async function run() {
     }
 
     const unarchived = (verified || []).filter(
-      (r) => archivedPersonIds.has(r.id) && r.publication_status !== "archived"
+      (r) => archivedPersonIds.has(r.id) && (r.publication_status !== "archived" || !isEligibleDelegationPlaceholder(r))
     );
     if (unarchived.length > 0) {
       console.error(`Verification rejected: ${unarchived.length} records were not correctly archived.`);

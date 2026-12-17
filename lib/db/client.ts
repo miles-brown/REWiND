@@ -74,7 +74,7 @@ export function getPostgresSslConfig(isLocal: boolean): boolean | { ca?: string;
  */
 export function getDb() {
   if (liveDb) return liveDb;
-  const connStr = process.env.DATABASE_URL || process.env.POSTGRES_URL || connectionString;
+  const connStr = process.env.DATABASE_URL || process.env.POSTGRES_URL;
   const isConnected = Boolean(
     connStr && (connStr.startsWith("postgres://") || connStr.startsWith("postgresql://"))
   );
@@ -110,6 +110,7 @@ export interface MemoryRelationalStore {
   places: (typeof schema.places.$inferSelect)[];
   events: RelationalEventRecord[];
   sources: (typeof schema.sources.$inferSelect)[];
+  sourceFetches: (typeof schema.sourceFetches.$inferSelect)[];
   claims: (typeof schema.claims.$inferSelect)[];
   candidateEvents: (typeof schema.candidateEvents.$inferSelect)[];
   auditLog: (typeof schema.auditLog.$inferSelect)[];
@@ -211,6 +212,7 @@ function initializeSeedStore(): MemoryRelationalStore {
       places: [],
       events: [],
       sources: [],
+      sourceFetches: [],
       claims: [],
       candidateEvents: [],
       auditLog: [],
@@ -555,6 +557,7 @@ function initializeSeedStore(): MemoryRelationalStore {
     places: seedPlaces,
     events: seedEvents,
     sources: seedSources,
+    sourceFetches: [],
     claims: seedClaims,
     candidateEvents: [],
     auditLog: [],

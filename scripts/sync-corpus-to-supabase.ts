@@ -761,7 +761,7 @@ async function syncCorpus() {
         target: schema.venues.id,
         set: {
           name: sql`excluded.name`,
-          addressId: sql`excluded.address_id`,
+          addressId: sql`COALESCE(public.venues.address_id, excluded.address_id)`,
           isMobileVessel: sql`excluded.is_mobile_vessel`,
           homeBasePlaceId: sql`COALESCE(excluded.home_base_place_id, public.venues.home_base_place_id)`,
           vesselType: sql`excluded.vessel_type`,

@@ -1481,7 +1481,24 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     );
   });
 
-  await t.test("PR 44 latest review fixes: street symmetry, explicit address mapping, country codes, exact-before-pagination, address merging, resolved geography, incomplete scan status, UI contrast, coincident pins, and data integrity", async () => {
+  await t.test("PR 44 latest review fixes: street symmetry, explicit address mapping, country codes, exact-before-pagination, address merging, resolved geography, incomplete scan status, UI contrast, coincident pins, and data integrity", async (st) => {
+    const origDatabaseUrl = process.env.DATABASE_URL;
+    const origPostgresUrl = process.env.POSTGRES_URL;
+    delete process.env.DATABASE_URL;
+    delete process.env.POSTGRES_URL;
+    st.after(() => {
+      if (origDatabaseUrl !== undefined) {
+        process.env.DATABASE_URL = origDatabaseUrl;
+      } else {
+        delete process.env.DATABASE_URL;
+      }
+      if (origPostgresUrl !== undefined) {
+        process.env.POSTGRES_URL = origPostgresUrl;
+      } else {
+        delete process.env.POSTGRES_URL;
+      }
+    });
+
     const utilsMod = await vite.ssrLoadModule("/lib/rewind/utils.ts");
     const eventsMod = await vite.ssrLoadModule("/lib/rewind/events.ts");
     const placesMod = await vite.ssrLoadModule("/lib/rewind/places.ts");
@@ -1535,9 +1552,9 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     assert.ok(usVariants.includes("USA"), "United States variants must include USA");
     assert.ok(usVariants.includes("US"), "United States variants must include US");
 
-    // 4. Exact-before-pagination: 100 newer false-positive prefix matches must not hide the exact match on batch 2
+    // 4. Exact-before-pagination: 500 newer false-positive prefix matches must trigger batch 2 and still surface the exact match on page 1
     const candidateSqlRows = [
-      ...Array.from({ length: 100 }, (_, idx) => ({
+      ...Array.from({ length: 500 }, (_, idx) => ({
         id: `evt-west-${idx}`,
         slug: `evt-west-${idx}`,
         title: `West Event ${idx}`,
@@ -1562,6 +1579,7 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
         address_id: null,
       },
     ];
+    const rangeRequests = [];
     const paginatedPrefixClient = {
       from(table) {
         if (table === "events") {
@@ -1577,6 +1595,7 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
             range: async (from, to) => {
               state.from = from;
               state.to = to;
+              rangeRequests.push([from, to]);
               return {
                 data: candidateSqlRows.slice(state.from, state.to + 1),
                 count: candidateSqlRows.length,
@@ -1606,12 +1625,13 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
       paginatedPrefixClient
     );
     assert.equal(exactPage1.error, null);
+    assert.ok(rangeRequests.length >= 2, `Expected at least 2 SQL range requests across 501 candidates, got ${rangeRequests.length}`);
     assert.equal(exactPage1.count, 1, "Exact match count must exclude 10 High Street West");
     assert.equal(exactPage1.totalPages, 1);
     assert.deepEqual(
       exactPage1.data.map((e) => e.id),
       ["evt-exact-high-st"],
-      "Exact match after 100 false-positive SQL candidates must still be returned on page 1"
+      "Exact match after 500 false-positive SQL candidates must still be returned on page 1"
     );
 
     // 5. Street-label and formatted-address sharing an addressId merge into a single AddressNode, while distinct numbers stay separate
@@ -1839,19 +1859,43 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     assert.ok(migrationSql.includes("AND birth_date IS NULL") && migrationSql.includes("AND wikidata_id IS NULL"));
 
     assert.equal(
-      evidenceMod.isQualifyingPrimaryVerificationSource({
-        tier: "tier-a",
-        sourceType: "official-transcript",
-        url: "https://example.gov/transcript/1",
-      }),
+      evidenceMod.isQualifyingPrimaryVerificationSource(
+        {
+          id: "src-tier-a-verified",
+          tier: "tier-a",
+          sourceType: "official-transcript",
+          url: "https://example.gov/transcript/1",
+        },
+        [
+          {
+            sourceId: "src-tier-a-verified",
+            url: "https://example.gov/transcript/1",
+            sha256: "abc123def456",
+            httpStatus: 200,
+          },
+        ]
+      ),
       true
     );
     assert.equal(
       evidenceMod.isQualifyingPrimaryVerificationSource({
-        tier: "tier-b",
-        sourceType: "contemporary-news-report",
-        url: "https://example.com/article",
+        id: "src-tier-a-unverified",
+        tier: "tier-a",
+        sourceType: "official-transcript",
+        url: "https://example.gov/transcript/1",
       }),
+      false,
+      "Tier-A sources with an unverified locator (no sourceFetches verification record) must not receive verified status"
+    );
+    assert.equal(
+      evidenceMod.isQualifyingPrimaryVerificationSource(
+        {
+          tier: "tier-b",
+          sourceType: "contemporary-news-report",
+          url: "https://example.com/article",
+        },
+        [{ url: "https://example.com/article", sha256: "abc", httpStatus: 200 }]
+      ),
       false,
       "Tier-B secondary sources must not receive verified status"
     );
@@ -1904,5 +1948,556 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     assert.equal(tierBApprove.success, true);
     const approvedTierBEvt = store.events.find((e) => e.id === tierBApprove.eventId);
     assert.equal(approvedTierBEvt?.verificationStatus, "provisional", "Tier-B approval must remain provisional until primary Tier-A source with verified locator is attached");
+
+    // 10. Follow-up review & architecture regressions
+    // 10a. MapGraphic catalog-venue pins group by EventRecord.id in both SVG & WebGL renderers
+    assert.match(mapGraphicSrc, /pt\.e\.pointType === "catalog-venue"[\s\S]*?_catalog_\$\{pt\.e\.id\}/);
+    assert.match(mapGraphicSrc, /p\.pointType === "catalog-venue"[\s\S]*?_catalog_\$\{p\.id\}/);
+
+    // 10b. Street address sub-unit normalization & strict matching
+    assert.equal(utilsMod.matchesStreetAddressIdentity("10 High Street", "10 High Street, Suite 2"), false);
+    assert.equal(utilsMod.matchesStreetAddressIdentity("10 High Street, Suite 2", "10 High Street"), false);
+    assert.equal(utilsMod.matchesStreetAddressIdentity("10 High Street, # 4B", "10 High Street"), false);
+    assert.equal(utilsMod.matchesStreetAddressIdentity("10 High Street, # 4B", "10 High Street, # 4B, London"), true);
+    assert.equal(
+      utilsMod.matchesStreetAddressIdentity("10 High Street, Floor 2, Room 201", "10 High Street, Floor 2, Room 202"),
+      false
+    );
+    assert.equal(
+      utilsMod.matchesStreetAddressIdentity(
+        "10 High Street, Floor 2, Room 201",
+        "10 High Street, Floor 2, Room 201, London"
+      ),
+      true
+    );
+
+    // 10c. streetPatternClauses whitespace-flexible SQL filter admits internal spaces & excludes 110 High Street
+    let capturedOrExpr = "";
+    const wsMockClient = {
+      from(table) {
+        if (table === "events") {
+          const chain = {
+            select: () => chain,
+            eq: () => chain,
+            is: () => chain,
+            in: () => chain,
+            ilike: () => chain,
+            or: (expr) => {
+              if (expr.includes("address.ilike")) capturedOrExpr = expr;
+              return chain;
+            },
+            order: () => chain,
+            range: async () => ({
+              data: [
+                {
+                  id: "evt-ws-1",
+                  slug: "evt-ws-1",
+                  title: "Whitespace Match",
+                  start_date: "2024-01-01",
+                  publication_status: "published",
+                  verification_status: "verified",
+                  address: "10  High Street",
+                  city: "London",
+                  country: "UK",
+                  address_id: null,
+                },
+                {
+                  id: "evt-110-excluded",
+                  slug: "evt-110-excluded",
+                  title: "Excluded 110",
+                  start_date: "2024-01-01",
+                  publication_status: "published",
+                  verification_status: "verified",
+                  address: "110 High Street",
+                  city: "London",
+                  country: "UK",
+                  address_id: null,
+                },
+              ],
+              count: 2,
+              error: null,
+            }),
+          };
+          return chain;
+        }
+        const emptyChain = {
+          select: () => emptyChain,
+          in: () => emptyChain,
+          eq: () => emptyChain,
+          order: () => emptyChain,
+          range: () => emptyChain,
+          then: (resolve) => resolve({ data: [], error: null }),
+        };
+        return emptyChain;
+      },
+    };
+    const wsEvents = await eventsMod.getEvents(
+      { legacyAddressQuery: { streetAddress: "10 High Street", city: "London", country: "United Kingdom" } },
+      wsMockClient
+    );
+    assert.ok(capturedOrExpr.includes("10%High%Street"), "SQL pattern must use whitespace-flexible tokens");
+    assert.ok(!capturedOrExpr.includes('"%10'), "SQL pattern must not add a leading wildcard");
+    assert.deepEqual(wsEvents.data.map((e) => e.id), ["evt-ws-1"]);
+
+    // 10d. mapDatabaseEvent & getEventBySlug resolve explicit address geography independently from venue identity
+    const geoSepMap = new Map([
+      ["ven-uk", { venue: "10 Downing Street", city: "London", country: "United Kingdom", streetAddress: "10 Downing Street", latitude: 51.5034, longitude: -0.1276 }],
+      ["addr-fr", { venue: undefined, city: "Paris", country: "France", streetAddress: "55 Rue du Faubourg Saint-Honore", isAddressFallback: true, latitude: 48.8704, longitude: 2.3168 }],
+      ["addr-empty-geo", { venue: undefined, city: "Unknown", country: "France", streetAddress: "Rue Inconnue", isAddressFallback: true, latitude: null, longitude: null }],
+    ]);
+    const evtExplicitGeo = eventsMod.mapDatabaseEvent(
+      { id: "evt-geo-sep", title: "Separated Geo", start_date: "2024-01-01", venue_id: "ven-uk", address_id: "addr-fr" },
+      geoSepMap
+    );
+    assert.equal(evtExplicitGeo.venueName, "10 Downing Street");
+    assert.equal(evtExplicitGeo.city, "Paris");
+    assert.equal(evtExplicitGeo.country, "France");
+    assert.equal(evtExplicitGeo.latitude, 48.8704);
+    assert.equal(evtExplicitGeo.longitude, 2.3168);
+
+    const evtFallbackVenueGeo = eventsMod.mapDatabaseEvent(
+      { id: "evt-geo-ven", title: "Venue Geo Fallback", start_date: "2024-01-01", venue_id: "ven-uk", address_id: "addr-empty-geo" },
+      geoSepMap
+    );
+    assert.equal(evtFallbackVenueGeo.venueName, "10 Downing Street");
+    assert.equal(evtFallbackVenueGeo.city, "London");
+    assert.equal(evtFallbackVenueGeo.latitude, 51.5034);
+
+    // 10e. getEventBySlug hydrates retained address_id alongside venue_id
+    const slugHydrateClient = {
+      from(table) {
+        if (table === "events") {
+          const chain = {
+            select: () => chain,
+            eq: () => chain,
+            maybeSingle: async () => ({
+              data: {
+                id: "evt-slug-geo",
+                slug: "evt-slug-geo",
+                title: "Slug Retained Address",
+                start_date: "2024-05-01",
+                publication_status: "published",
+                verification_status: "verified",
+                venue_id: "ven-uk",
+                address_id: "addr-fr",
+              },
+              error: null,
+            }),
+          };
+          return chain;
+        }
+        if (table === "venues") {
+          const chain = {
+            select: () => chain,
+            eq: () => chain,
+            maybeSingle: async () => ({
+              data: { name: "10 Downing Street", address_id: "addr-uk", latitude: 51.5034, longitude: -0.1276 },
+              error: null,
+            }),
+          };
+          return chain;
+        }
+        if (table === "addresses") {
+          return {
+            select: () => ({
+              eq: (_col, val) => ({
+                maybeSingle: async () => ({
+                  data:
+                    val === "addr-fr"
+                      ? { id: "addr-fr", city: "Paris", country_code: "FR", latitude: 48.8704, longitude: 2.3168, formatted_english: "55 Rue du Faubourg Saint-Honore" }
+                      : { id: "addr-uk", city: "London", country_code: "GB", latitude: 51.5034, longitude: -0.1276, formatted_english: "10 Downing Street" },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+        const emptyChain = {
+          select: () => emptyChain,
+          eq: () => emptyChain,
+          in: () => emptyChain,
+          or: () => emptyChain,
+          order: () => emptyChain,
+          range: () => emptyChain,
+          then: (resolve) => resolve({ data: [], error: null }),
+        };
+        return emptyChain;
+      },
+    };
+    const slugEventRes = await eventsMod.getEventBySlug("evt-slug-geo", slugHydrateClient);
+    assert.equal(slugEventRes.error, null);
+    assert.equal(slugEventRes.data?.venueName, "10 Downing Street");
+    assert.equal(slugEventRes.data?.city, "Paris");
+    assert.equal(slugEventRes.data?.country, "France");
+    assert.equal(slugEventRes.data?.address, "55 Rue du Faubourg Saint-Honore");
+    assert.equal(slugEventRes.data?.latitude, 48.8704);
+
+    // 10f. places.ts: recorded address street wins over gazetteer; explicit addressId isolates from other address nodes; Annex preserved
+    let recPlacesDone = false;
+    let recVenuesDone = false;
+    let recEventsDone = false;
+    const recordedAddrClient = {
+      from(table) {
+        if (table === "places") {
+          const chain = {
+            order: () => chain,
+            range: async () => {
+              if (recPlacesDone) return { data: [], error: null };
+              recPlacesDone = true;
+              return { data: [], error: null };
+            },
+          };
+          return { select: () => chain };
+        }
+        if (table === "venues") {
+          const chain = {
+            order: () => chain,
+            range: async () => {
+              if (recVenuesDone) return { data: [], error: null };
+              recVenuesDone = true;
+              return {
+                data: [
+                  { id: "ven-us-washington-d-c-the-white-house", name: "The White House", address_id: "addr-custom-wh", latitude: 38.8977, longitude: -77.0365 },
+                ],
+                error: null,
+              };
+            },
+          };
+          return { select: () => chain };
+        }
+        if (table === "addresses") {
+          return {
+            select: () => ({
+              in: async (_col, ids) => {
+                const all = [
+                  { id: "addr-custom-wh", city: "Washington, D.C.", country_code: "US", formatted_english: "1700 Custom Annex, Washington, D.C., United States" },
+                  { id: "addr-other-same-text", city: "Washington, D.C.", country_code: "US", formatted_english: "1700 Custom Annex, Washington, D.C., United States" },
+                ];
+                return { data: all.filter((a) => ids.includes(a.id)), error: null };
+              },
+            }),
+          };
+        }
+        if (table === "events") {
+          const chain = {
+            eq: () => chain,
+            order: () => chain,
+            range: async () => {
+              if (recEventsDone) return { data: [], error: null };
+              recEventsDone = true;
+              return {
+                data: [
+                  {
+                    id: "evt-addr-a",
+                    slug: "evt-addr-a",
+                    venue_id: "ven-us-washington-d-c-the-white-house",
+                    address_id: "addr-custom-wh",
+                    city: "Washington, D.C.",
+                    country: "United States",
+                  },
+                  {
+                    id: "evt-addr-b",
+                    slug: "evt-addr-b",
+                    venue_id: "ven-us-washington-d-c-the-white-house",
+                    address_id: "addr-other-same-text",
+                    city: "Washington, D.C.",
+                    country: "United States",
+                  },
+                ],
+                error: null,
+              };
+            },
+          };
+          return { select: () => chain };
+        }
+        throw new Error(`Unexpected table ${table}`);
+      },
+    };
+    const recordedTree = await placesMod.getGeographicHierarchyStrict(recordedAddrClient);
+    const addrNodeA = recordedTree.allAddresses.find((a) => a.addressIds?.includes("addr-custom-wh"));
+    assert.ok(addrNodeA, "Recorded addressId must remain indexed under its recorded street");
+    assert.equal(addrNodeA.formattedAddress, "1700 Custom Annex");
+    assert.ok(!addrNodeA.eventIds?.includes("evt-addr-b"), "Event explicitly linked to addr-other-same-text must not be admitted into addr-custom-wh");
+
+    // 10g. City/country dossier hydrates resolvedEventIdSet directly without paginated geography scans
+    let cityGeoScanned = false;
+    let emptyCountryGeoScanned = false;
+    let cityPlacesScanDone = false;
+    let cityEventsScanDone = false;
+    const parisEventRow = {
+      id: "evt-paris-only",
+      slug: "evt-paris-only",
+      title: "Paris Event",
+      start_date: "2024-06-01",
+      publication_status: "published",
+      verification_status: "verified",
+      city: "Paris",
+      country: "France",
+    };
+    const cityHydrateClient = {
+      from(table) {
+        if (table === "places") {
+          const chain = {
+            or: () => ({ maybeSingle: async () => ({ data: null, error: null }) }),
+            order: () => chain,
+            range: async () => {
+              if (cityPlacesScanDone) return { data: [], error: null };
+              cityPlacesScanDone = true;
+              return {
+                data: [
+                  {
+                    id: "plc-paris-city",
+                    slug: "paris-city-row",
+                    venue: "Paris",
+                    city: "Paris",
+                    country: "France",
+                    place_type: "city",
+                  },
+                  {
+                    id: "plc-iceland-country",
+                    slug: "iceland-country-row",
+                    venue: "Iceland",
+                    city: "Unknown",
+                    country: "Iceland",
+                    place_type: "country",
+                  },
+                ],
+                error: null,
+              };
+            },
+          };
+          return { select: () => chain };
+        }
+        if (table === "venues") {
+          const chain = {
+            or: () => ({ maybeSingle: async () => ({ data: null, error: null }) }),
+            order: () => chain,
+            range: async () => ({ data: [], error: null }),
+          };
+          return { select: () => chain };
+        }
+        if (table === "events") {
+          const state = { hasInIds: false, hasGeoFilter: false, hasIdLookup: false, idVals: [] };
+          const chain = {
+            select: () => chain,
+            eq: (col) => {
+              if (col === "country" || col === "city") state.hasGeoFilter = true;
+              return chain;
+            },
+            in: (col, vals) => {
+              if (col === "id") {
+                state.hasInIds = true;
+                state.idVals = vals;
+              }
+              return chain;
+            },
+            ilike: () => {
+              state.hasGeoFilter = true;
+              return chain;
+            },
+            or: () => {
+              state.hasGeoFilter = true;
+              return chain;
+            },
+            order: () => chain,
+            range: async () => {
+              if (state.hasGeoFilter) cityGeoScanned = true;
+              if (cityEventsScanDone) return { data: [], error: null };
+              cityEventsScanDone = true;
+              return {
+                data: [parisEventRow],
+                error: null,
+              };
+            },
+            then: (resolve) => {
+              if (state.hasGeoFilter) emptyCountryGeoScanned = true;
+              const rows = state.hasInIds
+                ? [parisEventRow].filter((r) => state.idVals.includes(r.id))
+                : [];
+              resolve({ data: rows, error: null });
+            },
+          };
+          return chain;
+        }
+        const emptyChain = {
+          select: () => emptyChain,
+          in: () => emptyChain,
+          eq: () => emptyChain,
+          or: () => emptyChain,
+          order: () => emptyChain,
+          range: () => emptyChain,
+          then: (resolve) => resolve({ data: [], error: null }),
+        };
+        return emptyChain;
+      },
+    };
+    const parisDossier = await placesMod.getPlaceBySlug("france-paris", cityHydrateClient);
+    assert.equal(parisDossier.error, null);
+    assert.equal(cityGeoScanned, false, "City dossier with resolvedEventIdSet must hydrate IDs directly without geography scan");
+    assert.deepEqual(parisDossier.data?.events.map((e) => e.id), ["evt-paris-only"]);
+    cityPlacesScanDone = false;
+    cityEventsScanDone = false;
+    const emptyIcelandDossier = await placesMod.getPlaceBySlug("iceland", cityHydrateClient);
+    assert.equal(emptyIcelandDossier.error, null);
+    assert.deepEqual(emptyIcelandDossier.data?.events, []);
+    assert.equal(emptyCountryGeoScanned, false, "Empty resolvedEventIdSet must return no events without scanning geography");
+
+    // 10h. Purge script & SQL migration require conjunctive classification + primary_role and align empty/tab handling
+    assert.ok(purgeSrc.includes("hasNonPersonClassification && hasPlaceholderPrimaryRole && lacksBiographicalIdentifiers"));
+    assert.ok(purgeSrc.includes('replace(/^ +| +$/g, "") === ""'));
+    assert.ok(!migrationSql.includes("OR primary_role IS NULL"));
+    assert.match(migrationSql, /AND\s*\(\s*classification IS NULL[\s\S]*?AND\s*\(\s*primary_role IS NULL/);
+
+    // 10i. Corpus sync & enrichment SQL preserve curated venue address_id on conflict
+    assert.match(syncSrc, /COALESCE\(public\.venues\.address_id,\s*excluded\.address_id\)/);
+    assert.ok(
+      enrichSql.venuesSql.some((s) => s.includes("address_id = COALESCE(public.venues.address_id, EXCLUDED.address_id)")),
+      "Enrichment SQL must preserve curated public.venues.address_id"
+    );
+
+    // 10j. Evidence Review: Tier-A without verified fetch stays provisional; merging verified Tier-A promotes provisional but not disputed
+    const unverifiedTierACandId = `cand-tier-a-unverified-${Date.now()}`;
+    store.sources.push({
+      id: "src-tier-a-unfetched",
+      title: "Unfetched Transcript",
+      publisher: "State Archive",
+      sourceType: "official-transcript",
+      tier: "tier-a",
+      url: "https://example.gov/unfetched-transcript",
+      classification: "primary",
+      trustScore: 1.0,
+    });
+    store.candidateEvents.push({
+      id: unverifiedTierACandId,
+      fingerprint: `fp_unfetched_${Date.now()}`,
+      rawExtraction: JSON.stringify({
+        title: "Unfetched Tier-A Candidate",
+        summary: "Locator not yet verified via sourceFetches",
+        startDate: "2024-04-01",
+        eventType: "speech-plenary",
+        sourceId: "src-tier-a-unfetched",
+      }),
+      suggestedTitle: "Unfetched Tier-A Candidate",
+      suggestedDate: "2024-04-01",
+      suggestedPlace: "London",
+      suggestedParticipants: JSON.stringify([]),
+      primarySourceTier: "tier-a",
+      assignedLane: "human-review",
+      duplicateMatchId: null,
+      duplicateSimilarity: 0,
+      status: "pending",
+      rejectionReason: null,
+      createdAt: new Date(),
+    });
+    const unfetchedApprove = await evidenceMod.approveCandidate(unverifiedTierACandId, "Senior Editor");
+    assert.equal(unfetchedApprove.success, true);
+    const unfetchedEvt = store.events.find((e) => e.id === unfetchedApprove.eventId);
+    assert.equal(
+      unfetchedEvt?.verificationStatus,
+      "provisional",
+      "Tier-A candidate without verified sourceFetches record must stay provisional"
+    );
+
+    // Now merge a qualifying Tier-A source WITH verified sourceFetches into that provisional event
+    store.sources.push({
+      id: "src-tier-a-verified-fetch",
+      title: "Fetched Official Transcript",
+      publisher: "Parliamentary Hansard",
+      sourceType: "official-transcript",
+      tier: "tier-a",
+      url: "https://example.gov/verified-transcript",
+      classification: "primary",
+      trustScore: 1.0,
+    });
+    store.sourceFetches.push({
+      id: 9901,
+      sourceId: "src-tier-a-verified-fetch",
+      url: "https://example.gov/verified-transcript",
+      sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      httpStatus: 200,
+      rawContent: "Verified official transcript",
+      contentType: "text/plain",
+      fetchedAt: new Date(),
+    });
+    const promoteMergeCandId = `cand-promote-merge-${Date.now()}`;
+    store.candidateEvents.push({
+      id: promoteMergeCandId,
+      fingerprint: `fp_promote_${Date.now()}`,
+      rawExtraction: JSON.stringify({
+        title: "Corroborating Verified Transcript",
+        summary: "Adds verified Tier-A primary source",
+        startDate: "2024-04-01",
+        eventType: "speech-plenary",
+        sourceId: "src-tier-a-verified-fetch",
+      }),
+      suggestedTitle: "Corroborating Verified Transcript",
+      suggestedDate: "2024-04-01",
+      suggestedPlace: "London",
+      suggestedParticipants: JSON.stringify([]),
+      primarySourceTier: "tier-a",
+      assignedLane: "human-review",
+      duplicateMatchId: unfetchedEvt.id,
+      duplicateSimilarity: 0.92,
+      status: "pending",
+      rejectionReason: null,
+      createdAt: new Date(),
+    });
+    const promoteMergeRes = await evidenceMod.mergeCandidate(promoteMergeCandId, unfetchedEvt.id, "Senior Editor");
+    assert.equal(promoteMergeRes.success, true);
+    assert.equal(
+      unfetchedEvt?.verificationStatus,
+      "verified",
+      "Merging a verified Tier-A primary source into a provisional event must promote it to verified"
+    );
+
+    // Ensure disputed events remain disputed even when merging a verified Tier-A source
+    const disputedEvtId = `evt-disputed-${Date.now()}`;
+    store.events.push({
+      id: disputedEvtId,
+      slug: disputedEvtId,
+      parentId: null,
+      eventType: "statement",
+      title: "Disputed Event",
+      summary: "Contested date",
+      description: null,
+      startDate: "2024-04-02",
+      endDate: null,
+      temporalPrecision: "exact-day",
+      placeId: "plc-london",
+      verificationStatus: "disputed",
+      confidenceScore: 0.4,
+      publicationStatus: "published",
+      publicationLane: "human-review",
+      significanceScore: 50,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    const disputedMergeCandId = `cand-disputed-merge-${Date.now()}`;
+    store.candidateEvents.push({
+      id: disputedMergeCandId,
+      fingerprint: `fp_disputed_${Date.now()}`,
+      rawExtraction: JSON.stringify({
+        title: "Disputed Event Source",
+        summary: "Corroborating source on disputed event",
+        startDate: "2024-04-02",
+        eventType: "statement",
+        sourceId: "src-tier-a-verified-fetch",
+      }),
+      suggestedTitle: "Disputed Event Source",
+      suggestedDate: "2024-04-02",
+      suggestedPlace: "London",
+      suggestedParticipants: JSON.stringify([]),
+      primarySourceTier: "tier-a",
+      assignedLane: "human-review",
+      duplicateMatchId: disputedEvtId,
+      duplicateSimilarity: 0.9,
+      status: "pending",
+      rejectionReason: null,
+      createdAt: new Date(),
+    });
+    const disputedMergeRes = await evidenceMod.mergeCandidate(disputedMergeCandId, disputedEvtId, "Senior Editor");
+    assert.equal(disputedMergeRes.success, true);
+    const disputedEvtAfter = store.events.find((e) => e.id === disputedEvtId);
+    assert.equal(disputedEvtAfter?.verificationStatus, "disputed", "Disputed status must not be overwritten on merge");
   });
 });

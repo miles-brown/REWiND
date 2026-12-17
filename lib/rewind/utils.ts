@@ -677,7 +677,7 @@ function stripTrailingPostalSuffix(segment: string): string {
 }
 
 const SUB_UNIT_DESIGNATOR_RE =
-  /^(?:suite|ste|apt|apartment|unit|floor|fl|room|rm|flat|building|bldg|wing|tower|block|lot|no\.?|#)\b/i;
+  /^(?:(?:suite|ste|apt|apartment|unit|floor|fl|room|rm|flat|building|bldg|wing|tower|block|lot|no)\b\.?|#(?:\s+(?=\S)|\b))/i;
 
 function splitStreetAndLocalitySegments(normalized: string): {
   core: string;
@@ -722,14 +722,6 @@ export function matchesStreetAddressIdentity(
   const coreTargetFull = stripTrailingPostalSuffix(normTargetFull);
   if (coreCandFull === coreTargetFull) return true;
 
-  // Support comma-delimited postal/locality suffixes symmetrically
-  if (normCandFull.startsWith(`${normTargetFull},`) || coreCandFull.startsWith(`${coreTargetFull},`)) {
-    return true;
-  }
-  if (normTargetFull.startsWith(`${normCandFull},`) || coreTargetFull.startsWith(`${coreCandFull},`)) {
-    return true;
-  }
-
   const candParts = splitStreetAndLocalitySegments(normCandFull);
   const targetParts = splitStreetAndLocalitySegments(normTargetFull);
 
@@ -737,20 +729,12 @@ export function matchesStreetAddressIdentity(
     return false;
   }
 
-  const candHasSubUnit = candParts.trailingSegments.some((seg) => SUB_UNIT_DESIGNATOR_RE.test(seg));
-  const targetHasSubUnit = targetParts.trailingSegments.some((seg) => SUB_UNIT_DESIGNATOR_RE.test(seg));
+  const candSubUnits = candParts.trailingSegments.filter((seg) => SUB_UNIT_DESIGNATOR_RE.test(seg));
+  const targetSubUnits = targetParts.trailingSegments.filter((seg) => SUB_UNIT_DESIGNATOR_RE.test(seg));
 
-  // Only match across comma-delimited suffixes when neither introduces a distinct sub-unit
-  if (!candHasSubUnit && !targetHasSubUnit) {
-    return true;
+  if (candSubUnits.length !== targetSubUnits.length) {
+    return false;
   }
 
-  // If both carry identical sub-unit suffixes, allow trailing locality differences
-  if (candHasSubUnit && targetHasSubUnit) {
-    const candSub = candParts.trailingSegments.find((seg) => SUB_UNIT_DESIGNATOR_RE.test(seg));
-    const targetSub = targetParts.trailingSegments.find((seg) => SUB_UNIT_DESIGNATOR_RE.test(seg));
-    return Boolean(candSub && targetSub && candSub === targetSub);
-  }
-
-  return false;
+  return candSubUnits.every((seg, idx) => seg === targetSubUnits[idx]);
 }

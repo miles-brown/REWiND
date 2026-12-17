@@ -51,9 +51,11 @@ BEGIN
       OR LOWER(TRIM(COALESCE(slug, ''))) LIKE '%-delegation'
     )
     AND (
-      classification IN ('delegation', 'entity')
-      OR classification IS NULL
-      OR primary_role IS NULL
+      classification IS NULL
+      OR classification IN ('delegation', 'entity')
+    )
+    AND (
+      primary_role IS NULL
       OR TRIM(primary_role) = ''
       OR primary_role IN ('Delegation', 'Official Delegation', 'Event Participant')
     );
