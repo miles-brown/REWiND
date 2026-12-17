@@ -10,7 +10,7 @@ The repository includes pre-configured workspace files under `.vscode/` and the 
 
 - `.vscode/settings.json` — Pins TypeScript to the workspace `node_modules/typescript/lib` (TypeScript 5.9.x), enables ESLint v9 flat config (`eslint.config.mjs`), configures Tailwind CSS v4 IntelliSense against `app/globals.css`, binds the CodeRabbit YAML schema to `.coderabbit.yaml`, and excludes `.next/`, `.vinext/`, `.wrangler/`, and `dist/` from file watchers.
 - `.vscode/extensions.json` — Lists workspace `recommendations` and `unwantedRecommendations` for non-project runtimes (PHP, Java, Python, Go, Ruby, C/C++, Docker) and the obsolete `ms-vscode.vscode-typescript-next` extension.
-- `.markdownlint.json` & `.markdownlintignore` — Tunes `davidanson.vscode-markdownlint` for GitHub-Flavored Markdown documentation across [AGENTS.md](../../AGENTS.md) and `docs/`.
+- `.markdownlint.json` & `.markdownlint-cli2.jsonc` — Tunes `davidanson.vscode-markdownlint` for GitHub-Flavored Markdown documentation across [AGENTS.md](../../AGENTS.md) and `docs/`, while ignoring build/skill folders.
 - `.editorconfig` — Enforces UTF-8, LF line endings, and 2-space indentation.
 
 ### Essential vs. Unwanted Extensions

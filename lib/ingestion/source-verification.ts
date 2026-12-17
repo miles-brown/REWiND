@@ -47,11 +47,63 @@ export interface SourceFetchVerificationRecord {
   rawContent?: string | null;
 }
 
+export type LocatorRedirectMappings =
+  | ReadonlyMap<string, string | readonly string[] | ReadonlySet<string>>
+  | Record<string, string | readonly string[]>;
+
+/**
+ * Validated registry of moved primary-source locators (`requestedUrl -> allowed final destinations`).
+ * Redirects only substantiate a registered source locator when an explicit validated mapping ties
+ * the requested URL to the final URL (host similarity alone never qualifies).
+ */
+export const VALIDATED_LOCATOR_REDIRECT_MAPPINGS = new Map<string, Set<string>>();
+
+function addMappedDestinations(
+  target: Set<string>,
+  value: string | readonly string[] | ReadonlySet<string> | undefined
+) {
+  if (!value) return;
+  if (typeof value === "string") {
+    const norm = normalizeHttpLocator(value);
+    if (norm) target.add(norm);
+    return;
+  }
+  for (const item of value) {
+    const norm = normalizeHttpLocator(item);
+    if (norm) target.add(norm);
+  }
+}
+
+export function isValidatedLocatorRedirect(
+  requestedUrl: string,
+  finalUrl: string,
+  extraMappings?: LocatorRedirectMappings
+): boolean {
+  const normReq = normalizeHttpLocator(requestedUrl);
+  const normFinal = normalizeHttpLocator(finalUrl);
+  if (!normReq || !normFinal) return false;
+
+  const allowedDestinations = new Set<string>(VALIDATED_LOCATOR_REDIRECT_MAPPINGS.get(normReq) || []);
+  if (extraMappings) {
+    if (extraMappings instanceof Map || typeof (extraMappings as ReadonlyMap<string, unknown>).get === "function") {
+      const map = extraMappings as ReadonlyMap<string, string | readonly string[] | ReadonlySet<string>>;
+      addMappedDestinations(allowedDestinations, map.get(normReq));
+      addMappedDestinations(allowedDestinations, map.get(requestedUrl));
+    } else {
+      const rec = extraMappings as Record<string, string | readonly string[]>;
+      addMappedDestinations(allowedDestinations, rec[normReq]);
+      addMappedDestinations(allowedDestinations, rec[requestedUrl]);
+    }
+  }
+
+  return allowedDestinations.has(normFinal);
+}
+
 /**
  * Verifies whether a source satisfies the REWiND taxonomy contract for "verified" status:
  * Tier-A primary source with a qualifying primary sourceType, a valid HTTP(S) locator,
  * and recorded verified-http-fetch evidence (2xx HTTP status + valid 64-hex SHA-256 digest
- * matching rawContent when present) for that locator.
+ * matching rawContent when present) at the registered locator or a validated redirect destination.
  */
 export function isQualifyingPrimaryVerificationSource(
   source?: {
@@ -61,7 +113,8 @@ export function isQualifyingPrimaryVerificationSource(
     url?: string | null;
     archiveUrl?: string | null;
   } | null,
-  verifiedFetches?: SourceFetchVerificationRecord[] | null
+  verifiedFetches?: SourceFetchVerificationRecord[] | null,
+  validatedRedirectMappings?: LocatorRedirectMappings
 ): boolean {
   if (!source) return false;
   const tier = (source.tier || "").trim().toLowerCase();
@@ -108,7 +161,10 @@ export function isQualifyingPrimaryVerificationSource(
       return true;
     }
     const requestedLocator = normalizeHttpLocator(fetchRec.requestedUrl);
-    return Boolean(requestedLocator && allowedLocators.has(requestedLocator));
+    if (requestedLocator && allowedLocators.has(requestedLocator) && requestedLocator !== fetchLocator) {
+      return isValidatedLocatorRedirect(requestedLocator, fetchLocator, validatedRedirectMappings);
+    }
+    return false;
   });
 }
 

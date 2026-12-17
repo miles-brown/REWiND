@@ -8,6 +8,8 @@ import { deriveEventSlug } from "@/lib/ingestion/pipeline";
 import {
   candidateDescribesTargetEvent,
   isQualifyingPrimaryVerificationSource,
+  normalizeHttpLocator,
+  QUALIFYING_PRIMARY_SOURCE_TYPES,
   type SourceFetchVerificationRecord,
 } from "@/lib/ingestion/source-verification";
 export {
@@ -15,6 +17,21 @@ export {
   isQualifyingPrimaryVerificationSource,
   type SourceFetchVerificationRecord,
 };
+
+function deriveProvisionalVerificationReason(source?: {
+  tier?: string | null;
+  sourceType?: string | null;
+  url?: string | null;
+  archiveUrl?: string | null;
+} | null): "missing-verified-fetch" | "non-qualifying-source" {
+  if (!source) return "non-qualifying-source";
+  const tier = (source.tier || "").trim().toLowerCase();
+  const sourceType = (source.sourceType || "").trim().toLowerCase();
+  const hasHttpLocator = Boolean(normalizeHttpLocator(source.url) || normalizeHttpLocator(source.archiveUrl));
+  return tier === "tier-a" && QUALIFYING_PRIMARY_SOURCE_TYPES.has(sourceType) && hasHttpLocator
+    ? "missing-verified-fetch"
+    : "non-qualifying-source";
+}
 
 export interface EvidenceStats {
   publishedEventsCount: number;
@@ -167,13 +184,15 @@ export function approveCandidate(candidateId: string, editorName = "Senior Histo
     : null;
   const syncSourceId = syncData?.sourceId;
 
-  const syncFallback: {
-    success: boolean;
-    eventId?: string;
-    verificationStatus?: "verified" | "provisional";
-    confidenceScore?: number;
-    error?: string;
-  } = !syncCandidate
+  const syncFallback:
+    | { success: false; error: string }
+    | {
+        success: true;
+        eventId: string;
+        verificationStatus: "verified" | "provisional";
+        verificationReason?: "missing-verified-fetch" | "non-qualifying-source";
+        confidenceScore: number;
+      } = !syncCandidate
     ? { success: false, error: "Candidate not found" }
     : syncCandidate.status !== "pending"
     ? { success: false, error: `Candidate is already ${syncCandidate.status} and cannot be approved again` }
@@ -182,7 +201,12 @@ export function approveCandidate(candidateId: string, editorName = "Senior Histo
         success: false,
         error: "Forensic Rigor Contract: Candidate approval requires a valid verifiable primary or secondary sourceId referencing an archival record (AGENTS.md contract)",
       }
-    : { success: true, eventId: `evt-${syncCandidate.suggestedDate.slice(0, 10)}-cand-sync`, verificationStatus: "provisional" };
+    : {
+        success: true,
+        eventId: `evt-${syncCandidate.suggestedDate.slice(0, 10)}-cand-sync`,
+        verificationStatus: "provisional",
+        confidenceScore: 0.7,
+      };
 
   const executionPromise = (async () => {
     const candidate = await resolveCandidateRecord(candidateId, store, db);
@@ -283,6 +307,7 @@ export function approveCandidate(candidateId: string, editorName = "Senior Histo
     const persistedClaimIds = new Set<string>();
     const resolvedParticipantMap = new Map<string, string>();
     let finalVerificationStatus: "verified" | "provisional" = "provisional";
+    let finalVerificationReason: "missing-verified-fetch" | "non-qualifying-source" | undefined;
     let finalConfidenceScore = 0.7;
 
     if (db) {
@@ -466,6 +491,7 @@ export function approveCandidate(candidateId: string, editorName = "Senior Histo
               ? 0.85
               : 0.7;
           finalVerificationStatus = derivedVerificationStatus;
+          finalVerificationReason = isVerifiedTier ? undefined : deriveProvisionalVerificationReason(resolvedSourceMeta);
           finalConfidenceScore = derivedConfidenceScore;
 
           // 4b. Insert published event
@@ -497,6 +523,7 @@ export function approveCandidate(candidateId: string, editorName = "Senior Histo
             eventId: eventSlug,
             sourceId,
             isPrimary: true,
+            verificationEligible: true,
           });
 
           // 6. Persist approved candidate participants (Codex & Gemini: resolve person canonically and promote to published)
@@ -729,6 +756,7 @@ export function approveCandidate(candidateId: string, editorName = "Senior Histo
       const memFetches = (store.sourceFetches || []).filter((f) => f.sourceId === sourceId || f.sourceId === memSource?.id);
       const isMemVerified = isQualifyingPrimaryVerificationSource(memSource, memFetches);
       finalVerificationStatus = isMemVerified ? "verified" : "provisional";
+      finalVerificationReason = isMemVerified ? undefined : deriveProvisionalVerificationReason(memSource);
       finalConfidenceScore = isMemVerified
         ? 0.98
         : memSource?.tier === "tier-a" || memSource?.tier === "tier-b"
@@ -809,6 +837,7 @@ export function approveCandidate(candidateId: string, editorName = "Senior Histo
       significanceScore: 80,
       embedding: null,
       sourceIds: [sourceId],
+      verificationEligibleSourceIds: [sourceId],
       participants: (Array.isArray(data.participants) ? data.participants : []).map((p: { name: string; role?: string; presenceMode?: string }) => {
         const canonicalId =
           resolvedParticipantMap.get(p.name?.toLowerCase().trim()) ||
@@ -882,13 +911,17 @@ export function approveCandidate(candidateId: string, editorName = "Senior Histo
       candidateId
     );
 
-    syncFallback.eventId = eventSlug;
-    syncFallback.verificationStatus = finalVerificationStatus;
-    syncFallback.confidenceScore = finalConfidenceScore;
+    if (syncFallback.success) {
+      syncFallback.eventId = eventSlug;
+      syncFallback.verificationStatus = finalVerificationStatus;
+      syncFallback.verificationReason = finalVerificationReason;
+      syncFallback.confidenceScore = finalConfidenceScore;
+    }
     return {
       success: true,
       eventId: eventSlug,
       verificationStatus: finalVerificationStatus,
+      ...(finalVerificationReason ? { verificationReason: finalVerificationReason } : {}),
       confidenceScore: finalConfidenceScore,
     };
   })();
@@ -1030,9 +1063,16 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
     const dbResult: {
       persistedClaimIds: string[] | null;
       describesTarget: boolean;
+      targetVerificationStatus: string | null;
       promotedVerification?: { verificationStatus: "verified"; confidenceScore: number } | null;
       promotionSkippedReason?: string | null;
-    } = { persistedClaimIds: null, describesTarget: false, promotedVerification: null, promotionSkippedReason: null };
+    } = {
+      persistedClaimIds: null,
+      describesTarget: false,
+      targetVerificationStatus: null,
+      promotedVerification: null,
+      promotionSkippedReason: null,
+    };
 
     if (db) {
       try {
@@ -1067,25 +1107,7 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
             }
           }
 
-          // 2. Link Source to Event if not already linked
-          const [existingLink] = await tx
-            .select({ eventId: schema.eventSources.eventId })
-            .from(schema.eventSources)
-            .where(
-              and(
-                eq(schema.eventSources.eventId, targetEventId),
-                eq(schema.eventSources.sourceId, sourceId)
-              )
-            );
-          if (!existingLink) {
-            await tx.insert(schema.eventSources).values({
-              eventId: targetEventId,
-              sourceId,
-              isPrimary: false,
-            });
-          }
-
-          // Evaluate candidate-target identity alignment against independently established target participants before inserting merge participants
+          // Evaluate candidate-target identity alignment against independently established target participants BEFORE linking eligibility or inserting merge participants
           const [lockedTarget] = await tx
             .select({
               id: schema.events.id,
@@ -1168,6 +1190,39 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
             });
           }
           dbResult.describesTarget = describesTargetForDbMerge;
+          dbResult.targetVerificationStatus = lockedTarget?.verificationStatus || null;
+
+          // 2. Link Source to Event (keep mismatched evidence linked for review, but ineligible for verification)
+          const [existingLink] = await tx
+            .select({
+              eventId: schema.eventSources.eventId,
+              verificationEligible: schema.eventSources.verificationEligible,
+            })
+            .from(schema.eventSources)
+            .where(
+              and(
+                eq(schema.eventSources.eventId, targetEventId),
+                eq(schema.eventSources.sourceId, sourceId)
+              )
+            );
+          if (!existingLink) {
+            await tx.insert(schema.eventSources).values({
+              eventId: targetEventId,
+              sourceId,
+              isPrimary: false,
+              verificationEligible: describesTargetForDbMerge,
+            });
+          } else if (describesTargetForDbMerge && !existingLink.verificationEligible) {
+            await tx
+              .update(schema.eventSources)
+              .set({ verificationEligible: true })
+              .where(
+                and(
+                  eq(schema.eventSources.eventId, targetEventId),
+                  eq(schema.eventSources.sourceId, sourceId)
+                )
+              );
+          }
 
           // Re-evaluate provisional target events when a qualifying verified Tier-A source is merged and describes the target event
           if (lockedTarget?.verificationStatus === "provisional") {
@@ -1278,6 +1333,8 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
                   .update(schema.eventPeople)
                   .set({
                     notes: null,
+                    roleLabel: p.role || "participant",
+                    attendanceMode: p.presenceMode || "physical",
                     presenceConfidence: resolvedPresenceConfidence,
                     roleConfidence: resolvedRoleConfidence,
                   })
@@ -1553,11 +1610,20 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
           }
         }
       }
+      const describesTargetForMerge = db ? dbResult.describesTarget : describesTargetForMemMerge;
       if (!Array.isArray(memTargetEvent.sourceIds)) {
         memTargetEvent.sourceIds = [];
       }
       if (!memTargetEvent.sourceIds.includes(sourceId)) {
         memTargetEvent.sourceIds.push(sourceId);
+      }
+      if (describesTargetForMerge) {
+        if (!Array.isArray(memTargetEvent.verificationEligibleSourceIds)) {
+          memTargetEvent.verificationEligibleSourceIds = [];
+        }
+        if (!memTargetEvent.verificationEligibleSourceIds.includes(sourceId)) {
+          memTargetEvent.verificationEligibleSourceIds.push(sourceId);
+        }
       }
       if ("people" in memTargetEvent && Array.isArray((memTargetEvent as { people?: string[] }).people)) {
         const peopleList = (memTargetEvent as { people: string[] }).people;
@@ -1570,7 +1636,6 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
       if (!Array.isArray(memTargetEvent.participants)) {
         memTargetEvent.participants = [];
       }
-      const describesTargetForMerge = db ? dbResult.describesTarget : describesTargetForMemMerge;
       if (Array.isArray(data.participants)) {
         data.participants.forEach((p: { name: string; role?: string; presenceMode?: string }) => {
           const resolved = resolveEntity(p.name);
@@ -1590,6 +1655,8 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
               ...(describesTargetForMerge ? {} : { fromMismatchedMerge: true }),
             });
           } else if (describesTargetForMerge && existingMemPart.fromMismatchedMerge) {
+            existingMemPart.role = p.role;
+            existingMemPart.presenceMode = p.presenceMode || "physical";
             delete existingMemPart.fromMismatchedMerge;
           }
         });
@@ -1627,12 +1694,14 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
       candidateId
     );
 
-    const resultingStatus =
-      memTargetEvent?.verificationStatus || dbResult.promotedVerification?.verificationStatus || targetEvent.verificationStatus;
+    const resultingStatus = db
+      ? (dbResult.promotedVerification?.verificationStatus || dbResult.targetVerificationStatus || targetEvent.verificationStatus)
+      : (memTargetEvent?.verificationStatus || targetEvent.verificationStatus);
+    const promotedToVerified = db ? Boolean(dbResult.promotedVerification) : promotedInMem;
     if (syncFallback.success) {
       syncFallback.claimsAddedCount = actualAddedCount;
       syncFallback.verificationStatus = resultingStatus;
-      syncFallback.promotedToVerified = promotedInMem;
+      syncFallback.promotedToVerified = promotedToVerified;
       if (promotionSkippedReason) {
         syncFallback.promotionSkippedReason = promotionSkippedReason;
       }
@@ -1642,7 +1711,7 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
       targetEventId,
       claimsAddedCount: actualAddedCount,
       verificationStatus: resultingStatus,
-      promotedToVerified: promotedInMem,
+      promotedToVerified,
       ...(promotionSkippedReason ? { promotionSkippedReason } : {}),
     };
   })();
@@ -1956,7 +2025,12 @@ export async function verifyEvent(
           })
           .from(schema.eventSources)
           .innerJoin(schema.sources, eq(schema.eventSources.sourceId, schema.sources.id))
-          .where(eq(schema.eventSources.eventId, eventId));
+          .where(
+            and(
+              eq(schema.eventSources.eventId, eventId),
+              eq(schema.eventSources.verificationEligible, true)
+            )
+          );
 
         if (linkedSources.length === 0) {
           txResult = {
@@ -2096,25 +2170,9 @@ export async function verifyEvent(
     };
   }
 
-  const candidateSourceIds = new Set<string>(memEvt.sourceIds || []);
-  for (const clm of store.claims) {
-    if (clm.eventId === eventId && clm.sourceId) {
-      candidateSourceIds.add(clm.sourceId);
-    }
-  }
-  for (const entry of store.auditLog) {
-    if (entry.eventId !== eventId || !entry.details) continue;
-    try {
-      const parsed = JSON.parse(entry.details);
-      if (parsed && typeof parsed.sourceId === "string" && parsed.sourceId.trim()) {
-        candidateSourceIds.add(parsed.sourceId.trim());
-      }
-    } catch {
-      // ignore malformed audit JSON
-    }
-  }
+  const eligibleSourceIds = Array.from(new Set(memEvt.verificationEligibleSourceIds || []));
 
-  const qualifyingSource = Array.from(candidateSourceIds)
+  const qualifyingSource = eligibleSourceIds
     .map((sid) => store.sources.find((s) => s.id === sid))
     .find((src) => {
       if (!src) return false;

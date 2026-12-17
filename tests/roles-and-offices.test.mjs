@@ -3415,7 +3415,10 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
         country: "Switzerland",
         eventType: "treaty-signing",
         sourceId: "src-tier-a-verified-fetch",
-        participants: [{ name: "Benjamin Netanyahu", role: "principal" }, { name: "Ariel Sharon", role: "witness" }],
+        participants: [
+          { name: "Benjamin Netanyahu", role: "principal" },
+          { name: "Ariel Sharon", role: "witness", presenceMode: "remote-live" },
+        ],
       }),
       suggestedTitle: "Oslo Protocol Signing",
       suggestedDate: "2024-09-01",
@@ -3431,12 +3434,19 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     });
     const refreshMatchRes = await evidenceMod.mergeCandidate(matchingRefreshCandId, unrelatedProvEvtId, "Senior Editor");
     assert.equal(refreshMatchRes.success, true);
-    const sharonAfterMatch = refreshTargetEvt?.participants?.find((p) => p.personId === "ariel-sharon");
+    const refreshedTargetEvt = store.events.find((e) => e.id === unrelatedProvEvtId);
+    assert.ok(refreshedTargetEvt, "Target event must still exist in store after refresh merge");
+    const sharonAfterMatch = refreshedTargetEvt.participants?.find((p) => p.personId === "ariel-sharon");
+    assert.ok(sharonAfterMatch, "Ariel Sharon must remain present on target event after matching merge");
+    assert.equal(sharonAfterMatch.role, "witness", "Matching merge must update stale mismatched role");
+    assert.equal(sharonAfterMatch.presenceMode, "remote-live", "Matching merge must update stale mismatched attendanceMode");
     assert.equal(
-      Boolean(sharonAfterMatch?.fromMismatchedMerge),
+      Boolean(sharonAfterMatch.fromMismatchedMerge),
       false,
       "Independently matching candidate merge must clear stale fromMismatchedMerge marker on existing participant"
     );
+    const netanyahuAfterMatch = refreshedTargetEvt.participants?.find((p) => p.personId === "benjamin-netanyahu");
+    assert.equal(netanyahuAfterMatch?.role, "principal", "Independently established participant role must stay unchanged");
 
     // 13b. processCandidateEvent promotes provisional -> verified with distinct verified-promoted audit & classifies non-promoting mismatch
     assert.ok(
@@ -3445,8 +3455,71 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
       ),
       "Automatic provisional -> verified promotion must record a distinct verified-promoted audit entry"
     );
+    const nonPromotingMismatchSrcId = `src-tier-c-mismatch-${Date.now()}`;
+    const autoMismatchTargetId = `evt-auto-mismatch-${Date.now()}`;
+    store.events.push({
+      id: autoMismatchTargetId,
+      slug: autoMismatchTargetId,
+      parentId: null,
+      eventType: "speech-plenary",
+      title: "Geneva Address Mismatch Target",
+      summary: "Address on multilateral cooperation in Geneva",
+      description: null,
+      startDate: "2024-08-25",
+      endDate: null,
+      temporalPrecision: "exact-day",
+      placeId: "plc-geneva-dup-test",
+      verificationStatus: "provisional",
+      confidenceScore: 0.5,
+      publicationStatus: "published",
+      publicationLane: "provisional",
+      significanceScore: 80,
+      sourceIds: ["src-tier-a-verified-fetch"],
+      verificationEligibleSourceIds: ["src-tier-a-verified-fetch"],
+      participants: [{ personId: "benjamin-netanyahu", name: "Benjamin Netanyahu", role: "principal", presenceMode: "physical" }],
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    await processCandidateEvent(
+      {
+        title: "Geneva Address Mismatch Target",
+        summary: "Address on multilateral cooperation in Geneva",
+        startDate: "2024-08-25",
+        temporalPrecision: "exact-day",
+        eventType: "signing-ceremony",
+        venue: "Palais des Nations",
+        city: "Geneva",
+        country: "Switzerland",
+        participants: [
+          { name: "Benjamin Netanyahu", role: "principal", presenceMode: "physical" },
+          { name: "Tony Blair", role: "attendee", presenceMode: "physical" },
+        ],
+        claims: [],
+        quotes: [],
+        hasSensitiveLegalMatters: false,
+        involvesLivingPersonPrivateMovement: false,
+        involvesMinors: false,
+      },
+      {
+        sourceId: nonPromotingMismatchSrcId,
+        sourceTitle: "Secondary Wire Summary",
+        publisher: "Wire",
+        sourceType: "wire-report",
+        sourceTier: "tier-c",
+        url: "https://example.com/wire-mismatch",
+      }
+    );
+    const afterAutoMismatchEvt = store.events.find((e) => e.id === autoMismatchTargetId);
+    const blairAfterMismatch = afterAutoMismatchEvt?.participants?.find((p) => p.personId === "tony-blair");
+    assert.ok(blairAfterMismatch, "Non-promoting automatic merge participant must still be added for review");
+    assert.equal(blairAfterMismatch.fromMismatchedMerge, true, "Identity-rejected automatic merge must mark new participant fromMismatchedMerge even for non-promoting tier-c source");
+    assert.equal(
+      afterAutoMismatchEvt?.verificationEligibleSourceIds?.includes(nonPromotingMismatchSrcId) ?? false,
+      false,
+      "Identity-rejected automatic merge source must not be marked verification-eligible"
+    );
 
-    // 13c. fetchSourceLocator handles binary payloads, deadline timeouts, and redirect provenance
+    // 13c. fetchSourceLocator handles binary payloads, deadline timeouts (never-settling body + watchdog), and validated redirect provenance
     const srcVerMod = await vite.ssrLoadModule("/lib/ingestion/source-verification.ts");
     const binaryBytes = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x00, 0xff, 0xfe]);
     const expectedBinaryHash = crypto.createHash("sha256").update(Buffer.from(binaryBytes)).digest("hex");
@@ -3460,21 +3533,28 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     assert.equal(binaryFetchRes?.sha256, expectedBinaryHash);
     assert.equal(binaryFetchRes?.rawContent, undefined, "Binary payloads must omit rawContent while preserving byte sha256");
 
-    const timeoutFetchRes = await srcVerMod.fetchSourceLocator(
-      "https://example.gov/hung-body",
-      async (_url, init) => ({
-        status: 200,
-        url: "https://example.gov/hung-body",
-        headers: { get: () => "text/plain" },
-        arrayBuffer: () =>
-          new Promise((_, reject) => {
-            init?.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
-          }),
-        text: async () => "",
+    let watchdogTimer;
+    const timeoutFetchRes = await Promise.race([
+      srcVerMod.fetchSourceLocator(
+        "https://example.gov/hung-body",
+        async () => ({
+          status: 200,
+          url: "https://example.gov/hung-body",
+          headers: { get: () => "text/plain" },
+          arrayBuffer: () => new Promise(() => {}),
+          text: async () => "",
+        }),
+        25
+      ),
+      new Promise((_, reject) => {
+        watchdogTimer = setTimeout(() => {
+          reject(new Error("fetchSourceLocator did not abort within 500ms watchdog"));
+        }, 500);
       }),
-      25
-    );
-    assert.equal(timeoutFetchRes, null, "Hung body read past deadline must return null cleanly");
+    ]).finally(() => {
+      clearTimeout(watchdogTimer);
+    });
+    assert.equal(timeoutFetchRes, null, "Hung body read past deadline must return null cleanly without observing abort signal");
 
     const redirectFetchRes = await srcVerMod.fetchSourceLocator("https://short.gov/speech-1", async () => ({
       status: 200,
@@ -3485,6 +3565,28 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     }));
     assert.equal(redirectFetchRes?.requestedUrl, "https://short.gov/speech-1");
     assert.equal(redirectFetchRes?.url, "https://archive.gov/transcripts/speech-1-final");
+    const redirectFetchRecord = {
+      sourceId: "src-redirected",
+      url: redirectFetchRes.url,
+      requestedUrl: redirectFetchRes.requestedUrl,
+      sha256: redirectFetchRes.sha256,
+      httpStatus: redirectFetchRes.httpStatus,
+      fetchProvenance: "verified-http-fetch",
+      rawContent: redirectFetchRes.rawContent,
+    };
+    assert.equal(
+      srcVerMod.isQualifyingPrimaryVerificationSource(
+        {
+          id: "src-redirected",
+          tier: "tier-a",
+          sourceType: "official-transcript",
+          url: "https://short.gov/speech-1",
+        },
+        [redirectFetchRecord]
+      ),
+      false,
+      "Unmapped cross-locator redirect must not verify without a validated redirect mapping"
+    );
     assert.equal(
       srcVerMod.isQualifyingPrimaryVerificationSource(
         {
@@ -3495,18 +3597,30 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
         },
         [
           {
-            sourceId: "src-redirected",
-            url: redirectFetchRes.url,
-            requestedUrl: redirectFetchRes.requestedUrl,
-            sha256: redirectFetchRes.sha256,
-            httpStatus: redirectFetchRes.httpStatus,
-            fetchProvenance: "verified-http-fetch",
-            rawContent: redirectFetchRes.rawContent,
+            ...redirectFetchRecord,
+            url: "https://short.gov/unrelated-page",
           },
         ]
       ),
+      false,
+      "Same-host unmapped redirect must not substantiate the registered locator"
+    );
+    const validatedRedirectMap = new Map([
+      ["https://short.gov/speech-1", "https://archive.gov/transcripts/speech-1-final"],
+    ]);
+    assert.equal(
+      srcVerMod.isQualifyingPrimaryVerificationSource(
+        {
+          id: "src-redirected",
+          tier: "tier-a",
+          sourceType: "official-transcript",
+          url: "https://short.gov/speech-1",
+        },
+        [redirectFetchRecord],
+        validatedRedirectMap
+      ),
       true,
-      "Redirected fetch with requestedUrl must verify original source locator"
+      "Validated redirect mapping tying requestedUrl to finalUrl must verify the registered source locator"
     );
     assert.equal(
       srcVerMod.isQualifyingPrimaryVerificationSource(
@@ -3516,23 +3630,14 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
           sourceType: "official-transcript",
           url: "https://unrelated.example/doc",
         },
-        [
-          {
-            sourceId: "src-unrelated",
-            url: redirectFetchRes.url,
-            requestedUrl: redirectFetchRes.requestedUrl,
-            sha256: redirectFetchRes.sha256,
-            httpStatus: redirectFetchRes.httpStatus,
-            fetchProvenance: "verified-http-fetch",
-            rawContent: redirectFetchRes.rawContent,
-          },
-        ]
+        [redirectFetchRecord],
+        validatedRedirectMap
       ),
       false,
-      "Unrelated URL must remain rejected even with requestedUrl support"
+      "Unrelated URL must remain rejected even when validated redirect mappings are supplied"
     );
 
-    // 13d. Stricter venuesMatch (rejects shared single word) & pre-resolved live candidateParticipants IDs
+    // 13d. Stricter venuesMatch (rejects shared single word) & pre-resolved live candidateParticipants IDs with negative control
     assert.equal(
       srcVerMod.candidateDescribesTargetEvent({
         candidate: { suggestedTitle: "Cabinet Press Briefing", suggestedDate: "2024-06-15" },
@@ -3569,6 +3674,18 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
       true,
       "Pre-resolved live candidateParticipants IDs must match targetParticipants without seed lookup"
     );
+    assert.equal(
+      srcVerMod.candidateDescribesTargetEvent({
+        candidate: { suggestedTitle: "Special Session", suggestedDate: "2024-06-15" },
+        data: { title: "Special Session", startDate: "2024-06-15", city: "Geneva", eventType: "speech-plenary" },
+        targetEvent: { id: "evt-live-pid", title: "Special Session", startDate: "2024-06-15", eventType: "speech-plenary" },
+        targetCity: "Geneva",
+        candidateParticipants: [{ personId: "live-db-person-99", names: ["Different Person"] }],
+        targetParticipants: [{ personId: "live-db-person-42", names: ["Canonical Name"] }],
+      }),
+      false,
+      "Different pre-resolved candidate personId must fail even with identical event title"
+    );
 
     // 13e. Gazetteer jurisdiction for Ma'ale Adumim / Maale Adumim aligns with West Bank / PS
     assert.ok(placesMod.resolveGazetteerCoordinates({ city: "Maale Adumim", country: "West Bank" }));
@@ -3577,7 +3694,7 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     assert.equal(placesMod.resolveGazetteerCoordinates({ city: "Maale Adumim", country: "Israel" }), null);
     assert.equal(placesMod.resolveGazetteerCoordinates({ city: "Ma'ale Adumim", country: "Israel" }), null);
 
-    // 13f. Public co-attendance excludes fromMismatchedMerge / merged-candidate-mismatch rows
+    // 13f. Public co-attendance excludes fromMismatchedMerge / merged-candidate-mismatch rows (both DB .or() and JS fallback)
     assert.equal(
       utilsMod.isPhysicalConfirmedParticipant({
         attendanceMode: "physical",
@@ -3597,127 +3714,166 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     const relMod = await vite.ssrLoadModule("/lib/rewind/relationships.ts");
     const origNodeEnv = process.env.NODE_ENV;
     process.env.NODE_ENV = "test";
-    const relMockClient = {
-      from(table) {
-        if (table === "people") {
-          let targetPersonSlug = "";
-          const peopleData = [
-            {
-              id: "benjamin-netanyahu",
-              slug: "benjamin-netanyahu",
-              canonical_name: "Benjamin Netanyahu",
-              display_name: "Benjamin Netanyahu",
-              publication_status: "published",
-            },
-            {
-              id: "ariel-sharon",
-              slug: "ariel-sharon",
-              canonical_name: "Ariel Sharon",
-              display_name: "Ariel Sharon",
-              publication_status: "published",
-            },
-          ];
-          const chain = {
-            select: () => chain,
-            eq: (col, val) => {
-              if (col === "slug" || col === "id") {
-                targetPersonSlug = String(val);
-              }
-              return chain;
-            },
-            in: async (_col, vals) => ({
-              data: peopleData.filter((p) => Array.isArray(vals) && (vals.includes(p.id) || vals.includes(p.slug))),
-              error: null,
-            }),
-            maybeSingle: async () => ({
-              data: peopleData.find((p) => p.slug === targetPersonSlug || p.id === targetPersonSlug) || null,
-              error: null,
-            }),
-          };
-          return chain;
-        }
-        if (table === "event_people") {
-          let personFilter = "";
-          let eventIdsFilter = null;
-          let capturedNotesOr = "";
-          const epRows = [
-            { event_id: "evt-shared-clean", person_id: "benjamin-netanyahu", attendance_mode: "physical", presence_confidence: "confirmed", notes: null },
-            { event_id: "evt-shared-clean", person_id: "ariel-sharon", attendance_mode: "physical", presence_confidence: "confirmed", notes: null },
-            { event_id: "evt-shared-mismatch", person_id: "benjamin-netanyahu", attendance_mode: "physical", presence_confidence: "confirmed", notes: null },
-            { event_id: "evt-shared-mismatch", person_id: "ariel-sharon", attendance_mode: "physical", presence_confidence: "limited", notes: "merged-candidate-mismatch" },
-          ];
-          const chain = {
-            select: () => chain,
-            eq: (col, val) => {
-              if (col === "person_id") personFilter = String(val);
-              return chain;
-            },
-            in: (col, vals) => {
-              if (col === "event_id" && Array.isArray(vals)) eventIdsFilter = vals;
-              return chain;
-            },
-            neq: () => chain,
-            or: (expr) => {
-              capturedNotesOr = String(expr || "");
-              return chain;
-            },
-            order: () => chain,
-            range: async () => ({
-              data: epRows.filter((r) => {
-                if (personFilter && r.person_id !== personFilter) return false;
-                if (eventIdsFilter && !eventIdsFilter.includes(r.event_id)) return false;
-                if (capturedNotesOr.includes("merged-candidate-mismatch") && r.notes === "merged-candidate-mismatch") {
-                  return false;
-                }
-                return true;
-              }),
-              error: null,
-            }),
-          };
-          return chain;
-        }
-        if (table === "events") {
-          let requestedIds = null;
-          const allRelEvents = [
-            { id: "evt-shared-clean", slug: "evt-shared-clean", title: "Clean Shared Event", start_date: "2024-01-01", publication_status: "published", verification_status: "verified" },
-            { id: "evt-shared-mismatch", slug: "evt-shared-mismatch", title: "Mismatched Merge Event", start_date: "2024-01-02", publication_status: "published", verification_status: "verified" },
-          ];
-          const chain = {
-            select: () => chain,
-            in: (_col, vals) => {
-              if (Array.isArray(vals)) requestedIds = vals;
-              return chain;
-            },
-            eq: () => chain,
-            order: () => chain,
-            range: async () => ({
-              data: requestedIds ? allRelEvents.filter((e) => requestedIds.includes(e.id)) : allRelEvents,
-              error: null,
-            }),
-          };
-          return chain;
-        }
-        const emptyChain = {
-          select: () => emptyChain,
-          eq: () => emptyChain,
-          in: () => emptyChain,
-          order: () => emptyChain,
-          range: () => emptyChain,
-          then: (resolve) => resolve({ data: [], error: null }),
-        };
-        return emptyChain;
-      },
+    const evaluatePostgrestNotesPredicate = (expr, row) => {
+      if (!expr) return true;
+      const clauses = expr.split(",").map((c) => c.trim()).filter(Boolean);
+      return clauses.some((clause) => {
+        const isNullMatch = clause.match(/^notes\.is\.null$/i);
+        if (isNullMatch) return row.notes === null || row.notes === undefined;
+        const neqMatch = clause.match(/^notes\.neq\.(.+)$/i);
+        if (neqMatch) return row.notes !== null && row.notes !== undefined && String(row.notes) !== neqMatch[1];
+        return false;
+      });
     };
-    const relRes = await relMod.getRelationshipBetweenWithStatus("benjamin-netanyahu", "ariel-sharon", relMockClient);
-    process.env.NODE_ENV = origNodeEnv;
+    const buildRelationshipMockClient = ({ enableNotesOr }) => {
+      let sawNotesOrFilter = false;
+      let returnedMarkedRowToJs = false;
+      return {
+        getStats: () => ({ sawNotesOrFilter, returnedMarkedRowToJs }),
+        from(table) {
+          if (table === "people") {
+            let targetPersonSlug = "";
+            const peopleData = [
+              {
+                id: "benjamin-netanyahu",
+                slug: "benjamin-netanyahu",
+                canonical_name: "Benjamin Netanyahu",
+                display_name: "Benjamin Netanyahu",
+                publication_status: "published",
+              },
+              {
+                id: "ariel-sharon",
+                slug: "ariel-sharon",
+                canonical_name: "Ariel Sharon",
+                display_name: "Ariel Sharon",
+                publication_status: "published",
+              },
+            ];
+            const chain = {
+              select: () => chain,
+              eq: (col, val) => {
+                if (col === "slug" || col === "id") {
+                  targetPersonSlug = String(val);
+                }
+                return chain;
+              },
+              or: (expr) => {
+                const match = String(expr || "").match(/(?:slug|id)\.eq\.([^,]+)/);
+                if (match) {
+                  targetPersonSlug = match[1];
+                }
+                return chain;
+              },
+              in: async (_col, vals) => ({
+                data: peopleData.filter((p) => Array.isArray(vals) && (vals.includes(p.id) || vals.includes(p.slug))),
+                error: null,
+              }),
+              maybeSingle: async () => ({
+                data: peopleData.find((p) => p.slug === targetPersonSlug || p.id === targetPersonSlug) || null,
+                error: null,
+              }),
+            };
+            return chain;
+          }
+          if (table === "event_people") {
+            let personFilter = "";
+            let eventIdsFilter = null;
+            let notesOrExpr = "";
+            const epRows = [
+              { event_id: "evt-shared-clean", person_id: "benjamin-netanyahu", attendance_mode: "physical", presence_confidence: "confirmed", notes: null },
+              { event_id: "evt-shared-clean", person_id: "ariel-sharon", attendance_mode: "physical", presence_confidence: "confirmed", notes: null },
+              { event_id: "evt-shared-mismatch", person_id: "benjamin-netanyahu", attendance_mode: "physical", presence_confidence: "confirmed", notes: null },
+              { event_id: "evt-shared-mismatch", person_id: "ariel-sharon", attendance_mode: "physical", presence_confidence: "limited", notes: "merged-candidate-mismatch" },
+            ];
+            const chain = {
+              select: () => chain,
+              eq: (col, val) => {
+                if (col === "person_id") personFilter = String(val);
+                return chain;
+              },
+              in: (col, vals) => {
+                if (col === "event_id" && Array.isArray(vals)) eventIdsFilter = vals;
+                return chain;
+              },
+              neq: () => chain,
+              order: () => chain,
+              range: async () => {
+                const rows = epRows.filter((r) => {
+                  if (personFilter && r.person_id !== personFilter) return false;
+                  if (eventIdsFilter && !eventIdsFilter.includes(r.event_id)) return false;
+                  if (notesOrExpr && !evaluatePostgrestNotesPredicate(notesOrExpr, r)) return false;
+                  return true;
+                });
+                if (rows.some((r) => r.notes === "merged-candidate-mismatch")) {
+                  returnedMarkedRowToJs = true;
+                }
+                return { data: rows, error: null };
+              },
+            };
+            if (enableNotesOr) {
+              chain.or = (expr) => {
+                notesOrExpr = String(expr || "");
+                sawNotesOrFilter = true;
+                return chain;
+              };
+            }
+            return chain;
+          }
+          if (table === "events") {
+            let requestedIds = null;
+            const allRelEvents = [
+              { id: "evt-shared-clean", slug: "evt-shared-clean", title: "Clean Shared Event", start_date: "2024-01-01", publication_status: "published", verification_status: "verified" },
+              { id: "evt-shared-mismatch", slug: "evt-shared-mismatch", title: "Mismatched Merge Event", start_date: "2024-01-02", publication_status: "published", verification_status: "verified" },
+            ];
+            const chain = {
+              select: () => chain,
+              in: (_col, vals) => {
+                if (Array.isArray(vals)) requestedIds = vals;
+                return chain;
+              },
+              eq: () => chain,
+              order: () => chain,
+              range: async () => ({
+                data: requestedIds ? allRelEvents.filter((e) => requestedIds.includes(e.id)) : allRelEvents,
+                error: null,
+              }),
+            };
+            return chain;
+          }
+          const emptyChain = {
+            select: () => emptyChain,
+            eq: () => emptyChain,
+            in: () => emptyChain,
+            order: () => emptyChain,
+            range: () => emptyChain,
+            then: (resolve) => resolve({ data: [], error: null }),
+          };
+          return emptyChain;
+        },
+      };
+    };
+    const dbFilterClient = buildRelationshipMockClient({ enableNotesOr: true });
+    const relDbRes = await relMod.getRelationshipBetweenWithStatus("benjamin-netanyahu", "ariel-sharon", dbFilterClient);
+    assert.equal(dbFilterClient.getStats().sawNotesOrFilter, true, "Live DB client must apply .or() notes predicate");
     assert.deepEqual(
-      relRes.data?.sharedEvents.map((e) => e.id),
+      relDbRes.data?.sharedEvents.map((e) => e.id),
       ["evt-shared-clean"],
-      "Live relationship shared events must exclude merged-candidate-mismatch participations"
+      "DB-side notes filter must exclude merged-candidate-mismatch participations while preserving clean event"
     );
 
-    // 13g. approveCandidate returns verificationStatus & verifyEvent promotes once fetch proof arrives
+    const jsFallbackClient = buildRelationshipMockClient({ enableNotesOr: false });
+    const relJsRes = await relMod.getRelationshipBetweenWithStatus("benjamin-netanyahu", "ariel-sharon", jsFallbackClient);
+    process.env.NODE_ENV = origNodeEnv;
+    assert.equal(jsFallbackClient.getStats().returnedMarkedRowToJs, true, "Fallback mock must return marked row to JS filter");
+    assert.deepEqual(
+      relJsRes.data?.sharedEvents.map((e) => e.id),
+      ["evt-shared-clean"],
+      "JS fallback filter in relationships.ts must exclude merged-candidate-mismatch participations"
+    );
+
+    // 13g. approveCandidate returns verificationStatus & verifyEvent enforces verification-eligible associations and state assertions
     assert.equal(unfetchedApprove.verificationStatus, "provisional");
+    assert.equal(unfetchedApprove.verificationReason, "missing-verified-fetch");
     const verifyLaterCandId = `cand-verify-later-${Date.now()}`;
     const verifyLaterSrcId = `src-verify-later-${Date.now()}`;
     store.sources.push({
@@ -3756,6 +3912,76 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     assert.equal(delayedApproveRes.verificationStatus, "provisional");
     const beforeProofVerify = await evidenceMod.verifyEvent(delayedApproveRes.eventId, "Senior Editor");
     assert.equal(beforeProofVerify.success, false);
+    assert.equal(
+      store.events.find((e) => e.id === delayedApproveRes.eventId)?.verificationStatus,
+      "provisional",
+      "Event must remain provisional before fetch proof exists"
+    );
+    assert.equal(
+      store.auditLog.some((a) => a.action === "reviewed-verified" && a.eventId === delayedApproveRes.eventId),
+      false,
+      "No reviewed-verified audit entry may exist before proof verification"
+    );
+
+    // Mismatched merge linking a verified Tier-A source must stay ineligible for verifyEvent
+    const ineligibleTargetId = `evt-ineligible-target-${Date.now()}`;
+    store.events.push({
+      id: ineligibleTargetId,
+      slug: ineligibleTargetId,
+      parentId: null,
+      eventType: "treaty-signing",
+      title: "Vienna Accord Signing",
+      summary: "Diplomatic treaty signing",
+      description: null,
+      startDate: "2024-05-10",
+      endDate: null,
+      temporalPrecision: "exact-day",
+      placeId: "plc-geneva-dup-test",
+      verificationStatus: "provisional",
+      confidenceScore: 0.5,
+      publicationStatus: "published",
+      publicationLane: "human-review",
+      significanceScore: 75,
+      sourceIds: [verifyLaterSrcId],
+      verificationEligibleSourceIds: [verifyLaterSrcId],
+      participants: [{ personId: "benjamin-netanyahu", name: "Benjamin Netanyahu", role: "principal" }],
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    const mismatchLinkCandId = `cand-mismatch-link-${Date.now()}`;
+    store.candidateEvents.push({
+      id: mismatchLinkCandId,
+      fingerprint: `fp_mismatch_link_${Date.now()}`,
+      rawExtraction: JSON.stringify({
+        title: "Unrelated Parliamentary Budget Vote",
+        summary: "Separate domestic vote",
+        startDate: "2024-11-05",
+        city: "Ottawa",
+        eventType: "parliamentary-debate",
+        sourceId: "src-tier-a-verified-fetch",
+      }),
+      suggestedTitle: "Unrelated Parliamentary Budget Vote",
+      suggestedDate: "2024-11-05",
+      suggestedPlace: "Ottawa, Canada",
+      suggestedParticipants: JSON.stringify([]),
+      primarySourceTier: "tier-a",
+      assignedLane: "human-review",
+      duplicateMatchId: null,
+      duplicateSimilarity: 0,
+      status: "pending",
+      rejectionReason: null,
+      createdAt: new Date(),
+    });
+    await evidenceMod.mergeCandidate(mismatchLinkCandId, ineligibleTargetId, "Senior Editor");
+    const ineligibleEvt = store.events.find((e) => e.id === ineligibleTargetId);
+    assert.ok(ineligibleEvt?.sourceIds?.includes("src-tier-a-verified-fetch"), "Mismatched source must stay linked for review");
+    assert.equal(
+      ineligibleEvt?.verificationEligibleSourceIds?.includes("src-tier-a-verified-fetch") ?? false,
+      false,
+      "Mismatched merge source must not become verification-eligible"
+    );
+    const verifyIneligibleRes = await evidenceMod.verifyEvent(ineligibleTargetId, "Senior Editor");
+    assert.equal(verifyIneligibleRes.success, false, "verifyEvent must not certify using verification-ineligible source links");
 
     const delayedBody = "Delayed verified official transcript";
     store.sourceFetches.push({
@@ -3772,6 +3998,7 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     });
     const afterProofVerify = await evidenceMod.verifyEvent(delayedApproveRes.eventId, "Senior Editor");
     assert.equal(afterProofVerify.success, true);
+    assert.notEqual(afterProofVerify.alreadyVerified, true, "verifyEvent must perform a fresh provisional -> verified transition");
     assert.equal(afterProofVerify.verificationStatus, "verified");
     assert.equal(
       store.events.find((e) => e.id === delayedApproveRes.eventId)?.verificationStatus,
@@ -3782,14 +4009,24 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
       "verifyEvent must record a reviewed-verified audit entry"
     );
 
-    // 13h. Maintenance writers preserve curated addresses atomically & run-forensic-ingestion tracks fetch failures separately
+    // 13h. Maintenance writers preserve curated addresses/places, fetch coordinator bounds retries, admin route enforces auth & trims IDs, and gap audit handles missing legacy table
+    assert.ok(enrichSql.addressesSql.length > 0, "Enrichment SQL must include generated address upserts");
     assert.ok(
       enrichSql.addressesSql.every(
         (s) =>
           s.includes("COALESCE(public.addresses.street_name, EXCLUDED.street_name)") &&
-          s.includes("WHEN public.addresses.latitude IS NOT NULL AND public.addresses.longitude IS NOT NULL")
+          /latitude\s*=\s*CASE\s+WHEN public\.addresses\.latitude IS NOT NULL AND public\.addresses\.longitude IS NOT NULL\s+THEN public\.addresses\.latitude\s+ELSE EXCLUDED\.latitude\s+END/.test(s) &&
+          /longitude\s*=\s*CASE\s+WHEN public\.addresses\.latitude IS NOT NULL AND public\.addresses\.longitude IS NOT NULL\s+THEN public\.addresses\.longitude\s+ELSE EXCLUDED\.longitude\s+END/.test(s)
       ),
-      "Enrichment SQL address upsert must preserve existing curated columns and atomic coordinate pairs"
+      "Enrichment SQL address upsert must preserve complete stored lat/lng pairs and backfill incomplete pairs"
+    );
+    assert.ok(
+      enrichSql.placesSql.some(
+        (s) =>
+          s.includes("SELECT 1 FROM public.places WHERE id = 'plc-wolverton-works' OR slug = 'wolverton-works'") &&
+          s.includes("ON CONFLICT DO NOTHING")
+      ),
+      "Prerequisite wolverton-works place insert must tolerate existing slug or ID"
     );
     assert.match(
       syncSrc,
@@ -3799,13 +4036,83 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     const enrichRunnerSrc = fs.readFileSync(path.join(process.cwd(), "scripts/enrich-database-records.ts"), "utf8");
     assert.match(
       enrichRunnerSrc,
-      /await sql\.begin\(async \(tx\) => \{[\s\S]*sqls\.addressesSql[\s\S]*sqls\.venuesSql[\s\S]*sqls\.eventsSql/,
-      "enrich-database-records.ts must synchronize addresses, venues, and events inside one transaction"
+      /await sql\.begin\(async \(tx\) => \{[\s\S]*for \(const stmt of sqls\.addressesSql\)[\s\S]*tx\.unsafe\(stmt\)[\s\S]*for \(const stmt of sqls\.venuesSql\)[\s\S]*tx\.unsafe\(stmt\)[\s\S]*for \(const stmt of sqls\.eventsSql\)[\s\S]*tx\.unsafe\(stmt\)/,
+      "enrich-database-records.ts must execute address, venue, and event writes on tx inside one transaction"
     );
-    const ingestScriptSrc = fs.readFileSync(path.join(process.cwd(), "scripts/run-forensic-ingestion.ts"), "utf8");
+
+    const { createSourceFetchCoordinator } = await vite.ssrLoadModule("/scripts/run-forensic-ingestion.ts");
+    let mockHttpCalls = 0;
+    const coordinator = createSourceFetchCoordinator(async (url) => {
+      mockHttpCalls++;
+      if (url.includes("ok-doc")) {
+        return { url, requestedUrl: url, httpStatus: 200, sha256: "a".repeat(64) };
+      }
+      return { url, requestedUrl: url, httpStatus: 503, sha256: "b".repeat(64) };
+    }, 2);
+    const ok1 = await coordinator.acquire("src-ok-1", "https://example.gov/ok-doc");
+    const ok2 = await coordinator.acquire("src-ok-1", "https://example.gov/ok-doc");
+    assert.equal(ok1?.httpStatus, 200);
+    assert.equal(ok2?.httpStatus, 200);
+    const fail1 = await coordinator.acquire("src-fail-1", "https://example.gov/flaky-doc");
+    const fail2 = await coordinator.acquire("src-fail-2", "https://example.gov/flaky-doc");
+    const fail3 = await coordinator.acquire("src-fail-3", "https://example.gov/flaky-doc");
+    const fail4 = await coordinator.acquire("src-fail-4", "https://example.gov/flaky-doc");
+    assert.equal(fail1?.httpStatus, 503);
+    assert.equal(fail2?.httpStatus, 503);
+    assert.equal(fail3?.httpStatus, 503);
+    assert.equal(fail4?.httpStatus, 503, "Bounded failure cache must still return non-2xx fetch observation for audit");
+    assert.equal(mockHttpCalls, 3, "Coordinator must issue 1 call for cached 2xx and max 2 calls for failing locator");
+    const coordStats = coordinator.getStats();
+    assert.equal(coordStats.requestsAttempted, 3);
+    assert.equal(coordStats.succeededCount, 1);
+    assert.equal(coordStats.failedCount, 2);
+    assert.equal(coordStats.cacheHits, 3);
+
+    const adminRouteMod = await vite.ssrLoadModule("/app/api/admin/evidence/route.ts");
+    const origVercelEnv = process.env.VERCEL_ENV;
+    const origSessionSecret = process.env.SESSION_SECRET;
+    try {
+      process.env.SESSION_SECRET = "test-admin-secret";
+      const badSpaceReq = new Request("http://localhost/api/admin/evidence", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer test-admin-secret",
+        },
+        body: JSON.stringify({ action: "verify_event", eventId: "   " }),
+      });
+      const badSpaceRes = await adminRouteMod.POST(badSpaceReq);
+      assert.equal(badSpaceRes.status, 400, "Whitespace-only eventId must be rejected with 400");
+
+      process.env.VERCEL_ENV = "preview";
+      delete process.env.SESSION_SECRET;
+      const previewUnauthReq = new Request("http://localhost/api/admin/evidence", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "verify_event", eventId: "evt-any" }),
+      });
+      const previewUnauthRes = await adminRouteMod.POST(previewUnauthReq);
+      assert.equal(previewUnauthRes.status, 401, "Hosted preview deployments must require admin credentials");
+
+      delete process.env.VERCEL_ENV;
+      process.env.DATABASE_URL = "postgresql://user:pass@db.example.com:5432/postgres";
+      const remoteDbUnauthRes = await adminRouteMod.POST(previewUnauthReq);
+      assert.equal(remoteDbUnauthRes.status, 401, "Non-production runtime with remote DB URL must require admin credentials");
+    } finally {
+      if (origVercelEnv !== undefined) process.env.VERCEL_ENV = origVercelEnv;
+      else delete process.env.VERCEL_ENV;
+      if (origSessionSecret !== undefined) process.env.SESSION_SECRET = origSessionSecret;
+      else delete process.env.SESSION_SECRET;
+      delete process.env.DATABASE_URL;
+    }
+
+    const mdCli2Config = JSON.parse(fs.readFileSync(path.join(process.cwd(), ".markdownlint-cli2.jsonc"), "utf8"));
+    assert.ok(Array.isArray(mdCli2Config.ignores) && mdCli2Config.ignores.includes(".agents/skills/supabase/**"));
+    assert.equal(fs.existsSync(path.join(process.cwd(), ".markdownlintignore")), false);
+    const auditScriptSrc = fs.readFileSync(path.join(process.cwd(), "scripts/audit-database-gaps.ts"), "utf8");
     assert.ok(
-      ingestScriptSrc.includes("sourceFetchFailureCount") && ingestScriptSrc.includes("Source fetches failed / non-2xx"),
-      "run-forensic-ingestion.ts must track and report source-fetch failures separately from failed event writes"
+      auditScriptSrc.includes("to_regclass('public.event_participants')"),
+      "audit-database-gaps.ts must guard optional legacy event_participants table queries"
     );
   });
 });

@@ -344,6 +344,7 @@ export const eventSources = pgTable("event_sources", {
     .references(() => sources.id, { onDelete: "cascade" })
     .notNull(),
   isPrimary: boolean("is_primary").default(true).notNull(),
+  verificationEligible: boolean("verification_eligible").default(true).notNull(),
 });
 
 export const claims = pgTable("claims", {

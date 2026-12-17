@@ -44,6 +44,7 @@ export const migrationFiles = [
   "20260904120000_archive_delegation_placeholder_rpc.sql",
   "20260904130000_source_fetch_provenance.sql",
   "20260904140000_source_fetch_requested_url.sql",
+  "20260904150000_event_sources_verification_eligible.sql",
 ];
 
 export const legacyVersionAliases = new Map([

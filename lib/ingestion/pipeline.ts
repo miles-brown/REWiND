@@ -310,8 +310,19 @@ export function processCandidateEvent(
               targetEvent.updatedAt = new Date();
             }
           }
-          if (Array.isArray(targetEvent.sourceIds) && !targetEvent.sourceIds.includes(source.sourceId)) {
+          if (!Array.isArray(targetEvent.sourceIds)) {
+            targetEvent.sourceIds = [];
+          }
+          if (!targetEvent.sourceIds.includes(source.sourceId)) {
             targetEvent.sourceIds.push(source.sourceId);
+          }
+          if (describesTarget) {
+            if (!Array.isArray(targetEvent.verificationEligibleSourceIds)) {
+              targetEvent.verificationEligibleSourceIds = [];
+            }
+            if (!targetEvent.verificationEligibleSourceIds.includes(source.sourceId)) {
+              targetEvent.verificationEligibleSourceIds.push(source.sourceId);
+            }
           }
           if (!Array.isArray(targetEvent.participants)) {
             targetEvent.participants = [];
@@ -330,6 +341,8 @@ export function processCandidateEvent(
                 ...(describesTarget ? {} : { fromMismatchedMerge: true }),
               });
             } else if (describesTarget && existingPart.fromMismatchedMerge) {
+              existingPart.role = p.role;
+              existingPart.presenceMode = p.presenceMode || "physical";
               delete existingPart.fromMismatchedMerge;
             }
           });
@@ -463,6 +476,7 @@ export function processCandidateEvent(
           significanceScore: 85,
           embedding: null,
           sourceIds: [source.sourceId],
+          verificationEligibleSourceIds: [source.sourceId],
           participants: candidate.participants.map((p, idx) => ({
             personId: entityResolutions[idx]?.personId || resolveEntity(p.name).personId,
             name: p.name,
@@ -737,24 +751,7 @@ export function processCandidateEvent(
             sql`SELECT pg_advisory_xact_lock(hashtext(${targetEventId}))`
           );
 
-          const [existingLink] = await tx
-            .select({ eventId: schema.eventSources.eventId })
-            .from(schema.eventSources)
-            .where(
-              and(
-                eq(schema.eventSources.eventId, targetEventId),
-                eq(schema.eventSources.sourceId, source.sourceId)
-              )
-            );
-          if (!existingLink) {
-            await tx.insert(schema.eventSources).values({
-              eventId: targetEventId,
-              sourceId: source.sourceId,
-              isPrimary: false,
-            });
-          }
-
-          // Evaluate candidate identity alignment BEFORE promotion or participant classification
+          // Evaluate candidate identity alignment BEFORE linking eligibility, promotion, or participant classification
           const [lockedTarget] = await tx
             .select({
               id: schema.events.id,
@@ -835,6 +832,38 @@ export function processCandidateEvent(
               targetParticipants: establishedTargetParticipants,
               strictAutoPromotion: true,
             });
+          }
+
+          // Link source to event (keep mismatched evidence linked for review, but ineligible for verification)
+          const [existingLink] = await tx
+            .select({
+              eventId: schema.eventSources.eventId,
+              verificationEligible: schema.eventSources.verificationEligible,
+            })
+            .from(schema.eventSources)
+            .where(
+              and(
+                eq(schema.eventSources.eventId, targetEventId),
+                eq(schema.eventSources.sourceId, source.sourceId)
+              )
+            );
+          if (!existingLink) {
+            await tx.insert(schema.eventSources).values({
+              eventId: targetEventId,
+              sourceId: source.sourceId,
+              isPrimary: false,
+              verificationEligible: describesTargetForLiveMerge,
+            });
+          } else if (describesTargetForLiveMerge && !existingLink.verificationEligible) {
+            await tx
+              .update(schema.eventSources)
+              .set({ verificationEligible: true })
+              .where(
+                and(
+                  eq(schema.eventSources.eventId, targetEventId),
+                  eq(schema.eventSources.sourceId, source.sourceId)
+                )
+              );
           }
 
           // Re-evaluate provisional target events when automatic duplicate merge links qualifying verified fetch evidence
@@ -948,6 +977,8 @@ export function processCandidateEvent(
                 .update(schema.eventPeople)
                 .set({
                   notes: null,
+                  roleLabel: p.role || "participant",
+                  attendanceMode: p.presenceMode || "physical",
                   presenceConfidence: participantConfidence,
                   roleConfidence: participantConfidence,
                 })
@@ -1314,6 +1345,7 @@ export function processCandidateEvent(
               eventId: eventSlug,
               sourceId: source.sourceId,
               isPrimary: !existingDbEvent,
+              verificationEligible: true,
             });
           }
 

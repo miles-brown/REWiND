@@ -143,64 +143,120 @@ async function main() {
       LIMIT ${options.limit}
     `;
 
-    const [eventsSummary] = await sql`
-      SELECT
-        count(*)::int AS total,
-        count(*) FILTER (WHERE description IS NULL OR trim(description) = '')::int AS missing_description,
-        count(*) FILTER (WHERE venue_id IS NULL)::int AS missing_venue_id,
-        count(*) FILTER (WHERE address_id IS NULL)::int AS missing_address_id,
-        count(*) FILTER (WHERE place_id IS NULL)::int AS missing_place_id,
-        count(*) FILTER (WHERE local_start_time IS NULL OR trim(local_start_time) = '')::int AS missing_local_start_time,
-        count(*) FILTER (
-          WHERE NOT EXISTS (
-            SELECT 1 FROM public.event_sources es WHERE es.event_id = e.id
-          )
-        )::int AS missing_sources,
-        count(*) FILTER (
-          WHERE NOT EXISTS (
-            SELECT 1 FROM public.event_participants ep WHERE ep.event_id = e.id
-          )
-          AND NOT EXISTS (
-            SELECT 1 FROM public.event_people epl WHERE epl.event_id = e.id
-          )
-        )::int AS missing_participants,
-        count(*) FILTER (WHERE verification_status <> 'verified' OR confidence_score < 0.7)::int AS unverified_or_low_confidence
-      FROM public.events e
+    const [{ hasLegacyEventParticipants }] = await sql`
+      SELECT to_regclass('public.event_participants') IS NOT NULL AS "hasLegacyEventParticipants"
     `;
 
-    const eventSamples = await sql`
-      SELECT
-        e.slug,
-        e.title,
-        e.start_date AS "startDate",
-        ARRAY_REMOVE(ARRAY[
-          CASE WHEN e.description IS NULL OR trim(e.description) = '' THEN 'description' END,
-          CASE WHEN e.venue_id IS NULL THEN 'venue_id' END,
-          CASE WHEN e.address_id IS NULL THEN 'address_id' END,
-          CASE WHEN e.place_id IS NULL THEN 'place_id' END,
-          CASE WHEN e.local_start_time IS NULL OR trim(e.local_start_time) = '' THEN 'local_start_time' END,
-          CASE WHEN NOT EXISTS (SELECT 1 FROM public.event_sources es WHERE es.event_id = e.id) THEN 'sources' END,
-          CASE WHEN NOT EXISTS (SELECT 1 FROM public.event_participants ep WHERE ep.event_id = e.id)
-                AND NOT EXISTS (SELECT 1 FROM public.event_people epl WHERE epl.event_id = e.id) THEN 'participants' END,
-          CASE WHEN e.verification_status <> 'verified' OR e.confidence_score < 0.7 THEN 'verification_or_confidence' END
-        ], NULL) AS "missingFields"
-      FROM public.events e
-      WHERE
-        e.description IS NULL OR trim(e.description) = ''
-        OR e.venue_id IS NULL
-        OR e.address_id IS NULL
-        OR e.place_id IS NULL
-        OR e.local_start_time IS NULL OR trim(e.local_start_time) = ''
-        OR NOT EXISTS (SELECT 1 FROM public.event_sources es WHERE es.event_id = e.id)
-        OR (
-          NOT EXISTS (SELECT 1 FROM public.event_participants ep WHERE ep.event_id = e.id)
-          AND NOT EXISTS (SELECT 1 FROM public.event_people epl WHERE epl.event_id = e.id)
-        )
-        OR e.verification_status <> 'verified'
-        OR e.confidence_score < 0.7
-      ORDER BY e.start_date DESC, e.slug ASC
-      LIMIT ${options.limit}
-    `;
+    const [eventsSummary] = hasLegacyEventParticipants
+      ? await sql`
+          SELECT
+            count(*)::int AS total,
+            count(*) FILTER (WHERE description IS NULL OR trim(description) = '')::int AS missing_description,
+            count(*) FILTER (WHERE venue_id IS NULL)::int AS missing_venue_id,
+            count(*) FILTER (WHERE address_id IS NULL)::int AS missing_address_id,
+            count(*) FILTER (WHERE place_id IS NULL)::int AS missing_place_id,
+            count(*) FILTER (WHERE local_start_time IS NULL OR trim(local_start_time) = '')::int AS missing_local_start_time,
+            count(*) FILTER (
+              WHERE NOT EXISTS (
+                SELECT 1 FROM public.event_sources es WHERE es.event_id = e.id
+              )
+            )::int AS missing_sources,
+            count(*) FILTER (
+              WHERE NOT EXISTS (
+                SELECT 1 FROM public.event_participants ep WHERE ep.event_id = e.id
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM public.event_people epl WHERE epl.event_id = e.id
+              )
+            )::int AS missing_participants,
+            count(*) FILTER (WHERE verification_status <> 'verified' OR confidence_score < 0.7)::int AS unverified_or_low_confidence
+          FROM public.events e
+        `
+      : await sql`
+          SELECT
+            count(*)::int AS total,
+            count(*) FILTER (WHERE description IS NULL OR trim(description) = '')::int AS missing_description,
+            count(*) FILTER (WHERE venue_id IS NULL)::int AS missing_venue_id,
+            count(*) FILTER (WHERE address_id IS NULL)::int AS missing_address_id,
+            count(*) FILTER (WHERE place_id IS NULL)::int AS missing_place_id,
+            count(*) FILTER (WHERE local_start_time IS NULL OR trim(local_start_time) = '')::int AS missing_local_start_time,
+            count(*) FILTER (
+              WHERE NOT EXISTS (
+                SELECT 1 FROM public.event_sources es WHERE es.event_id = e.id
+              )
+            )::int AS missing_sources,
+            count(*) FILTER (
+              WHERE NOT EXISTS (
+                SELECT 1 FROM public.event_people epl WHERE epl.event_id = e.id
+              )
+            )::int AS missing_participants,
+            count(*) FILTER (WHERE verification_status <> 'verified' OR confidence_score < 0.7)::int AS unverified_or_low_confidence
+          FROM public.events e
+        `;
+
+    const eventSamples = hasLegacyEventParticipants
+      ? await sql`
+          SELECT
+            e.slug,
+            e.title,
+            e.start_date AS "startDate",
+            ARRAY_REMOVE(ARRAY[
+              CASE WHEN e.description IS NULL OR trim(e.description) = '' THEN 'description' END,
+              CASE WHEN e.venue_id IS NULL THEN 'venue_id' END,
+              CASE WHEN e.address_id IS NULL THEN 'address_id' END,
+              CASE WHEN e.place_id IS NULL THEN 'place_id' END,
+              CASE WHEN e.local_start_time IS NULL OR trim(e.local_start_time) = '' THEN 'local_start_time' END,
+              CASE WHEN NOT EXISTS (SELECT 1 FROM public.event_sources es WHERE es.event_id = e.id) THEN 'sources' END,
+              CASE WHEN NOT EXISTS (SELECT 1 FROM public.event_participants ep WHERE ep.event_id = e.id)
+                    AND NOT EXISTS (SELECT 1 FROM public.event_people epl WHERE epl.event_id = e.id) THEN 'participants' END,
+              CASE WHEN e.verification_status <> 'verified' OR e.confidence_score < 0.7 THEN 'verification_or_confidence' END
+            ], NULL) AS "missingFields"
+          FROM public.events e
+          WHERE
+            e.description IS NULL OR trim(e.description) = ''
+            OR e.venue_id IS NULL
+            OR e.address_id IS NULL
+            OR e.place_id IS NULL
+            OR e.local_start_time IS NULL OR trim(e.local_start_time) = ''
+            OR NOT EXISTS (SELECT 1 FROM public.event_sources es WHERE es.event_id = e.id)
+            OR (
+              NOT EXISTS (SELECT 1 FROM public.event_participants ep WHERE ep.event_id = e.id)
+              AND NOT EXISTS (SELECT 1 FROM public.event_people epl WHERE epl.event_id = e.id)
+            )
+            OR e.verification_status <> 'verified'
+            OR e.confidence_score < 0.7
+          ORDER BY e.start_date DESC, e.slug ASC
+          LIMIT ${options.limit}
+        `
+      : await sql`
+          SELECT
+            e.slug,
+            e.title,
+            e.start_date AS "startDate",
+            ARRAY_REMOVE(ARRAY[
+              CASE WHEN e.description IS NULL OR trim(e.description) = '' THEN 'description' END,
+              CASE WHEN e.venue_id IS NULL THEN 'venue_id' END,
+              CASE WHEN e.address_id IS NULL THEN 'address_id' END,
+              CASE WHEN e.place_id IS NULL THEN 'place_id' END,
+              CASE WHEN e.local_start_time IS NULL OR trim(e.local_start_time) = '' THEN 'local_start_time' END,
+              CASE WHEN NOT EXISTS (SELECT 1 FROM public.event_sources es WHERE es.event_id = e.id) THEN 'sources' END,
+              CASE WHEN NOT EXISTS (SELECT 1 FROM public.event_people epl WHERE epl.event_id = e.id) THEN 'participants' END,
+              CASE WHEN e.verification_status <> 'verified' OR e.confidence_score < 0.7 THEN 'verification_or_confidence' END
+            ], NULL) AS "missingFields"
+          FROM public.events e
+          WHERE
+            e.description IS NULL OR trim(e.description) = ''
+            OR e.venue_id IS NULL
+            OR e.address_id IS NULL
+            OR e.place_id IS NULL
+            OR e.local_start_time IS NULL OR trim(e.local_start_time) = ''
+            OR NOT EXISTS (SELECT 1 FROM public.event_sources es WHERE es.event_id = e.id)
+            OR NOT EXISTS (SELECT 1 FROM public.event_people epl WHERE epl.event_id = e.id)
+            OR e.verification_status <> 'verified'
+            OR e.confidence_score < 0.7
+          ORDER BY e.start_date DESC, e.slug ASC
+          LIMIT ${options.limit}
+        `;
 
     const [geoSummary] = await sql`
       SELECT

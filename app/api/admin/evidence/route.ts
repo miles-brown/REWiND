@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import crypto from "node:crypto";
 import { z } from "zod";
+import { isLocalDatabaseHost } from "@/lib/db/client";
 import {
   getEvidentiaryStats,
   getCandidateQueue,
@@ -29,7 +30,7 @@ const AdminReviewActionSchema = z.discriminatedUnion("action", [
   }),
   z.object({
     action: z.literal("verify_event"),
-    eventId: z.string().min(1, "eventId is required"),
+    eventId: z.string().trim().min(1, "eventId is required"),
   }),
   z.object({
     action: z.literal("ingest_sample"),
@@ -82,6 +83,14 @@ function deriveVerifiedActor(req: Request, token: string, sessionSecret?: string
   return process.env.ADMIN_ACTOR || "Authenticated Senior Editor";
 }
 
+function requiresAdminAuthentication(sessionSecret?: string): boolean {
+  if (process.env.NODE_ENV === "production") return true;
+  if (process.env.VERCEL || process.env.VERCEL_ENV) return true;
+  if (sessionSecret) return true;
+  const dbUrl = process.env.DATABASE_URL || process.env.POSTGRES_URL;
+  return Boolean(dbUrl && !isLocalDatabaseHost(dbUrl));
+}
+
 function authenticateAdminRequest(req: Request): { isAuthorized: boolean; editorActor: string } {
   const authHeader = req.headers.get("authorization");
   const sessionSecret = process.env.SESSION_SECRET;
@@ -103,8 +112,8 @@ function authenticateAdminRequest(req: Request): { isAuthorized: boolean; editor
     }
   }
 
-  // In production, enforce constant-time bearer token or cookie verification against SESSION_SECRET (strictly fail-closed)
-  if (process.env.NODE_ENV === "production") {
+  // Fail closed in production, hosted/preview runtimes (Vercel), whenever SESSION_SECRET is set, or whenever connected to a remote live database
+  if (requiresAdminAuthentication(sessionSecret)) {
     if (!sessionSecret) {
       return { isAuthorized: false, editorActor: "Unauthorized: Admin access not configured" };
     }

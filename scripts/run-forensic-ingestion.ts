@@ -1,9 +1,84 @@
 import { getDb } from "@/lib/db/client";
 import * as schema from "@/db/schema";
 import { processCandidateEvent } from "@/lib/ingestion/pipeline";
-import { fetchSourceLocator } from "@/lib/ingestion/source-verification";
-import type { RawEvidenceItem } from "@/lib/ingestion/types";
+import { fetchSourceLocator, normalizeHttpLocator } from "@/lib/ingestion/source-verification";
+import type { RawEvidenceItem, SourceFetchResult } from "@/lib/ingestion/types";
 import { people, sources, events } from "../archive/legacy-data/rewind";
+
+export function createSourceFetchCoordinator(
+  fetchFn: (url: string) => Promise<SourceFetchResult | null> = (url) => fetchSourceLocator(url),
+  maxAttemptsPerLocator = 2
+) {
+  const successBySourceId = new Map<string, SourceFetchResult>();
+  const successByLocator = new Map<string, SourceFetchResult>();
+  const failureAttemptsByLocator = new Map<string, number>();
+  const lastNon2xxByLocator = new Map<string, SourceFetchResult>();
+  const recordedFailures = new Set<string>();
+  const failures: Array<{ sourceId: string; url: string; reason: string }> = [];
+
+  let requestsAttempted = 0;
+  let succeededCount = 0;
+  let failedCount = 0;
+  let cacheHits = 0;
+
+  async function acquire(sourceId: string, url: string): Promise<SourceFetchResult | null> {
+    const locatorKey = normalizeHttpLocator(url) || url.trim();
+    const cachedSuccess = successBySourceId.get(sourceId) || successByLocator.get(locatorKey);
+    if (cachedSuccess) {
+      cacheHits++;
+      return cachedSuccess;
+    }
+
+    const priorAttempts = failureAttemptsByLocator.get(locatorKey) || 0;
+    if (priorAttempts >= maxAttemptsPerLocator) {
+      cacheHits++;
+      return lastNon2xxByLocator.get(locatorKey) || null;
+    }
+
+    requestsAttempted++;
+    const result = await fetchFn(url);
+    failureAttemptsByLocator.set(locatorKey, priorAttempts + 1);
+
+    if (result && result.httpStatus >= 200 && result.httpStatus < 300) {
+      succeededCount++;
+      successBySourceId.set(sourceId, result);
+      successByLocator.set(locatorKey, result);
+      return result;
+    }
+
+    failedCount++;
+    const reason = result ? `HTTP ${result.httpStatus}` : "connection or read failure / timeout";
+    const reportKey = `${sourceId}::${locatorKey}::${reason}`;
+    if (!recordedFailures.has(reportKey)) {
+      recordedFailures.add(reportKey);
+      failures.push({
+        sourceId,
+        url: result?.url || url,
+        reason,
+      });
+    }
+    if (result) {
+      lastNon2xxByLocator.set(locatorKey, result);
+      console.warn(
+        `⚠️ Non-2xx source fetch (${result.httpStatus}) for "${sourceId}" (${result.url}); retaining fetch observation for audit.`
+      );
+    } else {
+      console.warn(`⚠️ Source fetch failed for "${sourceId}" (${url}); continuing ingestion without fetch proof.`);
+    }
+    return result;
+  }
+
+  return {
+    acquire,
+    getStats: () => ({
+      requestsAttempted,
+      succeededCount,
+      failedCount,
+      cacheHits,
+      failures,
+    }),
+  };
+}
 
 if (typeof (process as unknown as { loadEnvFile?: (path?: string) => void }).loadEnvFile === "function") {
   try {
@@ -138,9 +213,7 @@ async function runIngestion() {
   let candidateCount = 0;
   let mergedCount = 0;
   let failedCount = 0;
-  let sourceFetchSuccessCount = 0;
-  let sourceFetchFailureCount = 0;
-  const sourceFetchFailures: Array<{ sourceId: string; url: string; reason: string }> = [];
+  const fetchCoordinator = createSourceFetchCoordinator();
 
   for (let i = 0; i < events.length; i++) {
     const rawEvt = events[i];
@@ -180,30 +253,7 @@ async function runIngestion() {
       "retrospective": "wire-report",
     };
 
-    const fetchResult = shouldFetchSources && src.url ? await fetchSourceLocator(src.url) : null;
-    if (shouldFetchSources && src.url) {
-      if (!fetchResult) {
-        sourceFetchFailureCount++;
-        sourceFetchFailures.push({
-          sourceId: src.id,
-          url: src.url,
-          reason: "connection or read failure / timeout",
-        });
-        console.warn(`⚠️ Source fetch failed for "${src.id}" (${src.url}); continuing ingestion without fetch proof.`);
-      } else if (fetchResult.httpStatus < 200 || fetchResult.httpStatus >= 300) {
-        sourceFetchFailureCount++;
-        sourceFetchFailures.push({
-          sourceId: src.id,
-          url: fetchResult.url,
-          reason: `HTTP ${fetchResult.httpStatus}`,
-        });
-        console.warn(
-          `⚠️ Non-2xx source fetch (${fetchResult.httpStatus}) for "${src.id}" (${fetchResult.url}); retaining fetch observation for audit.`
-        );
-      } else {
-        sourceFetchSuccessCount++;
-      }
-    }
+    const fetchResult = shouldFetchSources && src.url ? await fetchCoordinator.acquire(src.id, src.url) : null;
     const rawEvidence: RawEvidenceItem = {
       sourceId: src.id,
       sourceTitle: src.title,
@@ -308,10 +358,12 @@ async function runIngestion() {
   console.log(`- Queued for review: ${candidateCount}`);
   console.log(`- Failed: ${failedCount}`);
   if (shouldFetchSources) {
-    console.log(`- Source fetches succeeded (2xx): ${sourceFetchSuccessCount}`);
-    console.log(`- Source fetches failed / non-2xx: ${sourceFetchFailureCount}`);
-    if (sourceFetchFailures.length > 0) {
-      for (const f of sourceFetchFailures.slice(0, 10)) {
+    const fetchStats = fetchCoordinator.getStats();
+    console.log(`- Source fetch requests attempted: ${fetchStats.requestsAttempted} (cache hits: ${fetchStats.cacheHits})`);
+    console.log(`- Source fetches succeeded (2xx): ${fetchStats.succeededCount}`);
+    console.log(`- Source fetches failed / non-2xx: ${fetchStats.failedCount}`);
+    if (fetchStats.failures.length > 0) {
+      for (const f of fetchStats.failures.slice(0, 10)) {
         console.warn(`  • ${f.sourceId} (${f.url}): ${f.reason}`);
       }
     }
@@ -342,7 +394,15 @@ async function runIngestion() {
   }
 }
 
-runIngestion().catch((err) => {
-  console.error("Ingestion failed:", err);
-  process.exit(1);
-});
+const isMainEntrypoint =
+  typeof process !== "undefined" &&
+  Array.isArray(process.argv) &&
+  Boolean(process.argv[1]) &&
+  process.argv[1].replace(/\\/g, "/").endsWith("scripts/run-forensic-ingestion.ts");
+
+if (isMainEntrypoint) {
+  runIngestion().catch((err) => {
+    console.error("Ingestion failed:", err);
+    process.exit(1);
+  });
+}

@@ -379,7 +379,11 @@ export default function EvidenceControlConsole() {
       if (res.ok && data.success) {
         const statusDetail =
           data.verificationStatus === "provisional"
-            ? " (provisional — awaiting verified locator fetch)"
+            ? data.promotionSkippedReason === "candidate-target-mismatch"
+              ? " (provisional — candidate did not match target event identity)"
+              : data.verificationReason === "missing-verified-fetch"
+                ? " (provisional — awaiting verified locator fetch)"
+                : " (provisional)"
             : data.verificationStatus === "verified"
               ? " (verified)"
               : "";

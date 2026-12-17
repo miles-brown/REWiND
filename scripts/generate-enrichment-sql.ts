@@ -46,8 +46,11 @@ export function generateAllEnrichmentSql(): {
 
   const placesSql: string[] = [
     `INSERT INTO public.places (id, slug, venue, city, country, latitude, longitude, place_type)
-     VALUES ('plc-wolverton-works', 'wolverton-works', 'Wolverton Works', 'Milton Keynes', 'United Kingdom', 52.0622, -0.8142, 'maintenance-depot')
-     ON CONFLICT (id) DO NOTHING;`
+     SELECT 'plc-wolverton-works', 'wolverton-works', 'Wolverton Works', 'Milton Keynes', 'United Kingdom', 52.0622, -0.8142, 'maintenance-depot'
+     WHERE NOT EXISTS (
+       SELECT 1 FROM public.places WHERE id = 'plc-wolverton-works' OR slug = 'wolverton-works'
+     )
+     ON CONFLICT DO NOTHING;`
   ];
 
   // 1. Build Addresses and Venues maps from GLOBAL_GAZETTEER_METADATA
