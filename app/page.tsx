@@ -57,7 +57,7 @@ export default async function Home() {
             <h2>Explore the atlas</h2>
           </div>
           <p>
-            Every view is generated from the same event records, so time, place, people and evidence always remain connected.
+            Event-based views share the same underlying event records—keeping time, place, people, and evidence connected—while Roles presents a separate constitutional succession register loaded from curated office tenures.
           </p>
         </div>
         <div className="hub-launch-grid">

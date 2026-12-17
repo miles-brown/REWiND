@@ -230,6 +230,14 @@ async function syncCorpus() {
       isActive: true,
     },
     {
+      id: "prog-parliamentary-and-constitutional-leaders",
+      name: "Constitutional Deputies & Parliamentary Presiding Officers",
+      description: "Official public timeline coverage of constitutional vice presidents, legislative speakers, parliamentary presiding officers, and senior foreign-relations chairs.",
+      criteria: "Hold recognized constitutional vice-presidential mandate, parliamentary presiding office, or senior legislative foreign-relations leadership",
+      autoQualify: true,
+      isActive: true,
+    },
+    {
       id: "prog-senior-diplomats",
       name: "Foreign Ministers & Senior Diplomats",
       description: "Coverage of bilateral treaties, multilateral summits, and diplomatic envoys.",
@@ -559,6 +567,15 @@ async function syncCorpus() {
   // 4. Places & Venues Gazetteer
   // ---------------------------------------------------------
   console.log(`\n📍 4. Synchronizing Places Gazetteer...`);
+  const existingPlaces = await db
+    .select({ id: schema.places.id, slug: schema.places.slug })
+    .from(schema.places);
+  const existingPlacesMap = new Map<string, string>();
+  for (const p of existingPlaces) {
+    existingPlacesMap.set(p.id, p.id);
+    if (p.slug) existingPlacesMap.set(p.slug, p.id);
+  }
+
   const allRawEvents = [...eventsCorpus, ...legacyEvents];
   const placesMap = new Map<string, typeof schema.places.$inferInsert>();
 
@@ -568,7 +585,8 @@ async function syncCorpus() {
     const venue = rawVenue || city;
     const country = normalizePlaceCountry(e.country);
     const placeSlug = `${city.toLowerCase().replace(/\s+/g, "-")}-${venue.toLowerCase().replace(/[^\w]/g, "-").slice(0, 25)}`;
-    const placeId = `plc-${placeSlug}`;
+    const existingIdForSlug = existingPlacesMap.get(placeSlug);
+    const placeId = existingIdForSlug || `plc-${placeSlug}`;
 
     if (!placesMap.has(placeId)) {
       placesMap.set(placeId, {
@@ -585,8 +603,14 @@ async function syncCorpus() {
   }
 
   const placeList = Array.from(placesMap.values());
-  // Ensure prerequisite maintenance/home bases exist in places
-  if (!placesMap.has("plc-wolverton-works")) {
+  // Ensure prerequisite maintenance/home bases exist in places, reusing existing ID when slug 'wolverton-works' is present
+  const existingWolvertonId =
+    existingPlacesMap.get("wolverton-works") ||
+    existingPlacesMap.get("plc-wolverton-works") ||
+    placeList.find((p) => p.slug === "wolverton-works" || p.id === "plc-wolverton-works")?.id ||
+    null;
+
+  if (!existingWolvertonId) {
     placeList.push({
       id: "plc-wolverton-works",
       slug: "wolverton-works",
@@ -597,6 +621,11 @@ async function syncCorpus() {
       longitude: -0.8142,
       placeType: "maintenance-depot",
     });
+    existingPlacesMap.set("plc-wolverton-works", "plc-wolverton-works");
+    existingPlacesMap.set("wolverton-works", "plc-wolverton-works");
+  } else {
+    existingPlacesMap.set("wolverton-works", existingWolvertonId);
+    existingPlacesMap.set("plc-wolverton-works", existingWolvertonId);
   }
 
   for (let i = 0; i < placeList.length; i += 50) {
@@ -616,18 +645,14 @@ async function syncCorpus() {
         },
       });
   }
+  for (const p of placeList) {
+    if (!existingPlacesMap.has(p.id)) existingPlacesMap.set(p.id, p.id);
+    if (p.slug && !existingPlacesMap.has(p.slug)) existingPlacesMap.set(p.slug, p.id);
+  }
   console.log(`✅ ${placeList.length} Places synchronized.`);
 
   // Synchronize Canonical Venues, Addresses, and Venue Areas from GLOBAL_GAZETTEER_METADATA
   console.log("   Synchronizing Canonical Addresses & Venues Gazetteer Hierarchy...");
-  const existingPlaces = await db
-    .select({ id: schema.places.id, slug: schema.places.slug })
-    .from(schema.places);
-  const existingPlacesMap = new Map<string, string>();
-  for (const p of existingPlaces) {
-    existingPlacesMap.set(p.id, p.id);
-    if (p.slug) existingPlacesMap.set(p.slug, p.id);
-  }
 
   const uniqueVenues = new Map<string, typeof GLOBAL_GAZETTEER_METADATA[string]>();
   for (const [, meta] of Object.entries(GLOBAL_GAZETTEER_METADATA)) {

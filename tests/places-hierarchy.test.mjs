@@ -177,6 +177,10 @@ describe("Geographic Hierarchy & Places Multi-Tier Architecture", async () => {
       assert.ok(meta.canonicalVenue, `Key "${key}" must have canonicalVenue`);
       if (meta.isMobileVessel) {
         assert.ok(meta.homeBasePlaceId, `Mobile vessel "${key}" must have homeBasePlaceId`);
+        assert.ok(
+          meta.streetAddress == null,
+          `Mobile vessel "${key}" must have null or absent streetAddress`
+        );
       } else {
         assert.ok(meta.streetAddress, `Key "${key}" must have streetAddress`);
       }
@@ -353,6 +357,7 @@ describe("Geographic Hierarchy & Places Multi-Tier Architecture", async () => {
 
   it("verifies address-query errors trigger scan recovery and fallback", async () => {
     let eventsCallCount = 0;
+    const recordedAddressLookups = [];
     const mockSupabase = {
       from(table) {
         if (table === "places") {
@@ -403,7 +408,8 @@ describe("Geographic Hierarchy & Places Multi-Tier Architecture", async () => {
           return {
             select() {
               return {
-                in() {
+                in(field, ids) {
+                  recordedAddressLookups.push({ field, ids });
                   return Promise.resolve({ data: null, error: new Error("Simulated addresses table network error") });
                 },
               };
@@ -463,6 +469,12 @@ describe("Geographic Hierarchy & Places Multi-Tier Architecture", async () => {
       ],
     });
     assert.ok(hierarchy, "Hierarchy should recover cleanly via fallback when address query fails");
+    assert.equal(recordedAddressLookups.length, 1, "Addresses lookup must have been attempted before falling back");
+    assert.deepEqual(
+      recordedAddressLookups[0],
+      { field: "id", ids: ["addr-fail-1"] },
+      "Addresses query must specifically request addr-fail-1"
+    );
     assert.equal(hierarchy.summary.totalEvents, 1, "Total events count should reflect recovered fallback event");
     assert.equal(hierarchy.summary.error || null, null, "Summary error should be absent");
     const allEventIds = hierarchy.countries.flatMap((c) =>

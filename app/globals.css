@@ -93,6 +93,7 @@ svg { flex: 0 0 auto; }
 .search-panel { position: relative; width: min(680px,calc(100% - 32px)); overflow: hidden; background: #09131a; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 18px; box-shadow: 0 40px 100px rgba(0,0,0,.6); color: #f8fafc; }
 .search-input { height: 68px; display: flex; align-items: center; gap: 13px; padding: 0 18px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
 .search-input input { flex: 1; height: 100%; border: 0; outline: 0; font-size: 17px; background: transparent; color: #f8fafc; }
+.search-input input:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; border-radius: 6px; }
 .search-input button { width: 42px; height: 42px; display: grid; place-items: center; color: #94a3b8; background: transparent; border: 0; border-radius: 10px; }
 .search-results { max-height: 55vh; overflow: auto; padding: 9px; }
 .search-results a { display: flex; justify-content: space-between; gap: 24px; padding: 13px 14px; border-radius: 10px; color: #f8fafc; }
@@ -7086,6 +7087,11 @@ svg { flex: 0 0 auto; }
   gap: 4px;
 }
 
+.sticky-venue-preview-bar .venue-preview-address,
+.places-full-map-container .venue-preview-address {
+  color: #cbd5e1;
+}
+
 .places-full-map-container {
   width: 100%;
   display: flex;
@@ -7115,6 +7121,18 @@ svg { flex: 0 0 auto; }
     height: 340px;
     min-height: 340px;
     flex: none;
+  }
+  .map-toolbar {
+    left: auto;
+    max-width: calc(100% - 28px);
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    padding: 6px;
+  }
+  .map-theme-group {
+    flex-wrap: wrap;
+    max-width: 100%;
+    padding: 4px;
   }
 }
 
@@ -7219,7 +7237,7 @@ svg { flex: 0 0 auto; }
 .roles-pill-btn:hover {
   background: #ffffff;
   border-color: #0284c7;
-  color: #0284c7;
+  color: #0369a1;
   transform: translateY(-1px);
   box-shadow: 0 4px 12px rgba(2, 132, 199, 0.15);
 }
@@ -7264,7 +7282,7 @@ svg { flex: 0 0 auto; }
 
 .roles-pill-btn-active .roles-pill-count {
   background: #bae6fd;
-  color: #0369a1;
+  color: #075985;
 }
 
 /* Office Overview Card */
@@ -7386,7 +7404,7 @@ svg { flex: 0 0 auto; }
   font-size: 24px;
   font-weight: 700;
   font-family: var(--mono);
-  color: #0284c7;
+  color: #0369a1;
 }
 
 .roles-stat-label {
@@ -7668,7 +7686,7 @@ svg { flex: 0 0 auto; }
 .roles-hud-btn-secondary:hover {
   background: #f1f5f9;
   border-color: #0284c7;
-  color: #0284c7;
+  color: #0369a1;
 }
 
 .roles-hud-footer {
@@ -7841,7 +7859,7 @@ svg { flex: 0 0 auto; }
   border-radius: 10px;
   background: #e0f2fe;
   border: 1px solid #7dd3fc;
-  color: #0284c7;
+  color: #075985;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -7854,7 +7872,7 @@ svg { flex: 0 0 auto; }
 }
 
 .roles-monogram-link:hover {
-  background: #0284c7;
+  background: #0369a1;
   color: #ffffff;
   transform: scale(1.05);
 }
@@ -7880,7 +7898,7 @@ svg { flex: 0 0 auto; }
 }
 
 .roles-person-link:hover {
-  color: #0284c7;
+  color: #0369a1;
 }
 
 .roles-exact-dates {

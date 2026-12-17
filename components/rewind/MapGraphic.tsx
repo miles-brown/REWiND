@@ -1019,7 +1019,7 @@ export function MapGraphic({
           if (isCancelled) return;
           setMapLoaded(true);
           syncMapTrajectories(map, pointsRef.current, selectedIndexRef.current, mapThemeRef.current, disableJourneysRef.current);
-          if (activeLegRouteRef.current) {
+          if (activeLegRouteRef.current && !disableJourneysRef.current) {
             updateActiveLegRoute(map, activeLegRouteRef.current.curvePoints, activeLegRouteRef.current.mode);
           }
           map.resize();
@@ -1029,7 +1029,7 @@ export function MapGraphic({
         map.on("style.load", () => {
           if (!isCancelled) {
             syncMapTrajectories(map, pointsRef.current, selectedIndexRef.current, mapThemeRef.current, disableJourneysRef.current);
-            if (activeLegRouteRef.current) {
+            if (activeLegRouteRef.current && !disableJourneysRef.current) {
               updateActiveLegRoute(map, activeLegRouteRef.current.curvePoints, activeLegRouteRef.current.mode);
             }
           }
@@ -1057,6 +1057,7 @@ export function MapGraphic({
       }
       markerEntries.forEach(({ marker }) => marker.remove());
       markerEntries.clear();
+      markersRef.current.forEach((m) => m.remove());
       markersRef.current = [];
       if (localMap) {
         localMap.remove();
@@ -1167,7 +1168,33 @@ export function MapGraphic({
           : isVerified
             ? "verified"
             : "provisional";
-        el.className = `webgl-map-marker forensic-pin ${isSelected ? "selected active-focus" : isVisited ? "visited" : "future-location"} ${verificationClass} ${mapTheme === "satellite" ? "satellite-theme" : mapTheme === "geopolitical" ? "geopolitical-theme" : "dark-theme"}`;
+        const themeClass =
+          mapTheme === "satellite"
+            ? "satellite-theme"
+            : mapTheme === "geopolitical"
+              ? "geopolitical-theme"
+              : "dark-theme";
+        el.classList.remove(
+          "webgl-map-marker",
+          "forensic-pin",
+          "selected",
+          "active-focus",
+          "visited",
+          "future-location",
+          "catalog-venue",
+          "verified",
+          "provisional",
+          "satellite-theme",
+          "geopolitical-theme",
+          "dark-theme"
+        );
+        el.classList.add(
+          "webgl-map-marker",
+          "forensic-pin",
+          ...(isSelected ? ["selected", "active-focus"] : [isVisited ? "visited" : "future-location"]),
+          verificationClass,
+          themeClass
+        );
 
         const venueDisplayName = rep.venueName || rep.city;
         const tooltipText = `${venueDisplayName} · ${
@@ -1296,7 +1323,6 @@ export function MapGraphic({
           markerEntriesRef.current.delete(key);
         }
       });
-      markersRef.current = Array.from(markerEntriesRef.current.values()).map((e) => e.marker);
 
       if (replacementFocusTarget && document.activeElement !== replacementFocusTarget) {
         (replacementFocusTarget as HTMLButtonElement).focus({ preventScroll: true });
@@ -1304,6 +1330,10 @@ export function MapGraphic({
 
       // Synchronize darkened past trails and future trajectories
       syncMapTrajectories(map, points, selectedIndex, mapTheme, disableJourneys);
+
+      // Clear any prior animated transit vehicle markers without touching retained catalog/event pins
+      markersRef.current.forEach((m) => m.remove());
+      markersRef.current = [];
 
       // Dynamic Transit Animation: Air/Helicopter 3D Arc vs Ground Progressively Drawn Network Path
       if (
@@ -1618,7 +1648,11 @@ export function MapGraphic({
           : "dark-active"
       }`}
       role="group"
-      aria-label={`Geospatial map showing ${points.length} documented event locations and chronological trajectories`}
+      aria-label={
+        disableJourneys
+          ? `Geospatial map showing ${points.length} documented venue locations`
+          : `Geospatial map showing ${points.length} documented event locations and chronological trajectories`
+      }
     >
       {/* Live Region for Screen Readers */}
       <div className="sr-only" role="status" aria-live="polite">

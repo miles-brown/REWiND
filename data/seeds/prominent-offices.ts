@@ -447,6 +447,19 @@ export const prominentOfficesSeed: ProminentOffice[] = [
         keyEvents: ["2019 UK General Election Landslide", "2020 Formal UK Exit from EU", "2022 Military Support Alliance for Ukraine"]
       },
       {
+        ordinal: 56,
+        ordinalLabel: "56th Prime Minister",
+        name: "Liz Truss",
+        personSlug: null,
+        startDate: "2022-09-06",
+        endDate: "2022-10-25",
+        isCurrent: false,
+        party: "Conservative",
+        era: "2020s",
+        summary: "Appointed at Balmoral Castle two days before the death of Queen Elizabeth II; presided over the national mourning period and unveiled the September 2022 'mini-budget' fiscal package before resigning after 49 days in office, the shortest premiership in British history.",
+        keyEvents: ["2022 Death & State Funeral of Queen Elizabeth II", "2022 Growth Plan ('Mini-Budget') Market Turmoil"]
+      },
+      {
         ordinal: 57,
         ordinalLabel: "57th Prime Minister",
         name: "Rishi Sunak",
@@ -616,7 +629,7 @@ export const prominentOfficesSeed: ProminentOffice[] = [
         isCurrent: false,
         party: "Labor",
         era: "1990s",
-        summary: "Assumed the premiership following Yitzhak Rabin's assassination; continued implementation of the Oslo Accords, signed the Interim Agreement on the West Bank and Gaza Strip, and authorized Operation Grapes of Wrath.",
+        summary: "Assumed the premiership following Yitzhak Rabin's assassination (having earlier negotiated the September 1995 Interim Agreement on the West Bank and Gaza Strip as Foreign Minister); continued implementation of the Oslo Accords, including West Bank redeployments, and authorized Operation Grapes of Wrath.",
         keyEvents: ["1995 Assumption of Premiership post-Rabin", "1996 Operation Grapes of Wrath"]
       },
       {
@@ -803,7 +816,7 @@ export const prominentOfficesSeed: ProminentOffice[] = [
         party: "Peru",
         era: "1980s–1990s",
         summary: "Peruvian diplomat who brokered the 1988 ceasefire ending the Iran-Iraq War, oversaw the independence of Namibia, and mediated the peace accords in El Salvador and Cambodia.",
-        keyEvents: ["1988 Iran-Iraq Ceasefire", "1989 Namibia Independence Process", "1991 El Salvador Chapultepec Peace Accords"]
+        keyEvents: ["1988 Iran-Iraq Ceasefire", "1989 Namibia Independence Process", "1991 Act of New York on El Salvador Peace"]
       },
       {
         ordinal: 6,
@@ -815,8 +828,8 @@ export const prominentOfficesSeed: ProminentOffice[] = [
         isCurrent: false,
         party: "Egypt",
         era: "1990s",
-        summary: "Egyptian scholar-diplomat who authored 'An Agenda for Peace' establishing the post-Cold War doctrine of peacebuilding, but faced severe diplomatic friction over UN missions in Somalia, Rwanda, and Bosnia.",
-        keyEvents: ["1992 'An Agenda for Peace' Publication", "1993 UNOSOM II Somalia Operations", "1994 Rwandan Genocide Humanitarian Crisis"]
+        summary: "Egyptian scholar-diplomat who authored 'An Agenda for Peace' establishing the post-Cold War doctrine of peacebuilding, presided over the formal Chapultepec Peace Accords signing, and faced severe diplomatic friction over UN missions in Somalia, Rwanda, and Bosnia.",
+        keyEvents: ["1992 Chapultepec Peace Accords Signing", "1992 'An Agenda for Peace' Publication", "1993 UNOSOM II Somalia Operations", "1994 Rwandan Genocide Humanitarian Crisis"]
       },
       {
         ordinal: 7,
@@ -841,8 +854,8 @@ export const prominentOfficesSeed: ProminentOffice[] = [
         isCurrent: false,
         party: "South Korea",
         era: "2000s–2010s",
-        summary: "South Korean Foreign Minister who prioritized climate action, culminating in the 2015 Paris Agreement; established UN Women, and oversaw the unanimous adoption of the Sustainable Development Goals (SDGs 2030).",
-        keyEvents: ["2010 Creation of UN Women", "2015 Sustainable Development Goals (2030 Agenda)", "2015 Paris Climate Agreement Signing"]
+        summary: "South Korean Foreign Minister who prioritized climate action, culminating in the 2015 COP21 adoption and 2016 signing of the Paris Agreement; established UN Women, and oversaw the unanimous adoption of the Sustainable Development Goals (SDGs 2030).",
+        keyEvents: ["2010 Creation of UN Women", "2015 Sustainable Development Goals (2030 Agenda)", "2015 COP21 Paris Climate Agreement Adoption", "2016 Paris Climate Agreement Signing"]
       },
       {
         ordinal: 9,
@@ -988,8 +1001,8 @@ export const prominentOfficesSeed: ProminentOffice[] = [
         isCurrent: false,
         party: "Democratic",
         era: "2010s",
-        summary: "Decorated naval veteran and 28-year Senator; negotiated the 2015 JCPOA Joint Comprehensive Plan of Action nuclear agreement with Iran and signed the 2015 Paris Climate Agreement.",
-        keyEvents: ["2015 Iran Nuclear Agreement (JCPOA)", "2015 Paris Climate Agreement Signing"]
+        summary: "Decorated naval veteran and 28-year Senator; negotiated the 2015 JCPOA Joint Comprehensive Plan of Action nuclear agreement with Iran, helped broker the 2015 COP21 climate accord, and signed the Paris Climate Agreement in April 2016.",
+        keyEvents: ["2015 Iran Nuclear Agreement (JCPOA)", "2015 COP21 Paris Climate Agreement Adoption", "2016 Paris Climate Agreement Signing"]
       },
       {
         ordinal: 70,
@@ -1016,6 +1029,19 @@ export const prominentOfficesSeed: ProminentOffice[] = [
         era: "2020s",
         summary: "Longtime foreign policy advisor; rebuilt traditional NATO and Indo-Pacific alliances (AUKUS, Quad), marshaled international security assistance for Ukraine, and led intense shuttle diplomacy throughout the 2023-2024 Middle East conflict.",
         keyEvents: ["2021 Re-engagement with Multilateral Treaties", "2022 Transatlantic Ukraine Support Coalition", "2023-2024 Middle East Crisis Shuttle Diplomacy"]
+      },
+      {
+        ordinal: 72,
+        ordinalLabel: "72nd Secretary of State",
+        name: "Marco Rubio",
+        personSlug: null,
+        startDate: "2025-01-21",
+        endDate: null,
+        isCurrent: true,
+        party: "Republican",
+        era: "2020s–Present",
+        summary: "Former three-term US Senator from Florida and Vice Chairman of the Senate Select Committee on Intelligence; sworn in on January 21, 2025 as the 72nd Secretary of State and first Hispanic American to hold the office, prioritizing Western Hemisphere diplomacy and Indo-Pacific strategic alignment.",
+        keyEvents: ["2025 Swearing-In as 72nd Secretary of State", "2025 Quad Foreign Ministers Meeting in Washington"]
       }
     ]
   },

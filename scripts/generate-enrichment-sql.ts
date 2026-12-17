@@ -2,7 +2,6 @@ import { GLOBAL_GAZETTEER_METADATA, resolveVenueMetadata, getCanonicalVenueId, i
 import { sanitizePlaceSlug } from "../lib/rewind/utils";
 import { masterPeopleSeed, statesmenAndDiplomatsSeed } from "../data/seeds/index";
 import { eventsCorpus } from "../data/seeds/events-corpus";
-import { events as legacyEvents } from "../archive/legacy-data/rewind";
 
 export function escapeSql(val: unknown): string {
   if (val === null || val === undefined) return "NULL";
@@ -18,6 +17,7 @@ export function escapeSql(val: unknown): string {
 }
 
 export function generateAllEnrichmentSql(): {
+  programmesSql: string[];
   placesSql: string[];
   addressesSql: string[];
   venuesSql: string[];
@@ -26,6 +26,24 @@ export function generateAllEnrichmentSql(): {
   peopleSql: string[];
   rolesSql: string[];
 } {
+  const programmesSql: string[] = [
+    `INSERT INTO public.coverage_programmes (id, name, description, criteria, auto_qualify, is_active)
+     VALUES (
+       'prog-parliamentary-and-constitutional-leaders',
+       'Constitutional Deputies & Parliamentary Presiding Officers',
+       'Official public timeline coverage of constitutional vice presidents, legislative speakers, parliamentary presiding officers, and senior foreign-relations chairs.',
+       'Hold recognized constitutional vice-presidential mandate, parliamentary presiding office, or senior legislative foreign-relations leadership',
+       TRUE,
+       TRUE
+     )
+     ON CONFLICT (id) DO UPDATE SET
+       name = EXCLUDED.name,
+       description = EXCLUDED.description,
+       criteria = EXCLUDED.criteria,
+       auto_qualify = EXCLUDED.auto_qualify,
+       is_active = EXCLUDED.is_active;`
+  ];
+
   const placesSql: string[] = [
     `INSERT INTO public.places (id, slug, venue, city, country, latitude, longitude, place_type)
      VALUES ('plc-wolverton-works', 'wolverton-works', 'Wolverton Works', 'Milton Keynes', 'United Kingdom', 52.0622, -0.8142, 'maintenance-depot')
@@ -120,7 +138,7 @@ export function generateAllEnrichmentSql(): {
   }
 
   // 2. Events SQL (set venue_id, address_id, description)
-  const allEvents = [...eventsCorpus, ...legacyEvents];
+  const allEvents = [...eventsCorpus];
   const eventsSql: string[] = [];
 
   for (const evt of allEvents) {
@@ -305,8 +323,8 @@ export function generateAllEnrichmentSql(): {
            WHEN EXCLUDED.publication_status IN ('draft', 'staging', 'withdrawn', 'archived') THEN EXCLUDED.publication_status
            ELSE EXCLUDED.publication_status
          END,
-         wikidata_id = COALESCE(EXCLUDED.wikidata_id, public.people.wikidata_id),
-         viaf_id = COALESCE(EXCLUDED.viaf_id, public.people.viaf_id),
+         wikidata_id = COALESCE(public.people.wikidata_id, EXCLUDED.wikidata_id),
+         viaf_id = COALESCE(public.people.viaf_id, EXCLUDED.viaf_id),
          summary = EXCLUDED.summary,
          updated_at = NOW();`
     );
@@ -552,6 +570,7 @@ export function generateAllEnrichmentSql(): {
   }
 
   return {
+    programmesSql,
     placesSql,
     addressesSql,
     venuesSql,

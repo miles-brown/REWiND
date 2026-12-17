@@ -12,13 +12,18 @@ export const metadata: Metadata = {
 
 interface RolesPageProps {
   searchParams?: Promise<{
-    office?: string;
+    office?: string | string[];
   }>;
 }
 
 export default async function RolesPage({ searchParams }: RolesPageProps) {
   const resolvedParams = searchParams ? await searchParams : {};
   const offices = await getProminentOffices();
+  const rawOffice = resolvedParams.office;
+  const validatedOfficeId =
+    typeof rawOffice === "string" && offices.some((o) => o.id === rawOffice)
+      ? rawOffice
+      : undefined;
 
   return (
     <div className="page-shell">
@@ -35,7 +40,7 @@ export default async function RolesPage({ searchParams }: RolesPageProps) {
 
       <RolesExplorer
         offices={offices}
-        initialOfficeId={resolvedParams.office}
+        initialOfficeId={validatedOfficeId}
       />
     </div>
   );

@@ -32,6 +32,13 @@ export function RolesExplorer({ offices, initialOfficeId }: RolesExplorerProps) 
   const [activeHolderIndex, setActiveHolderIndex] = useState<number>(0);
   const railContainerRef = useRef<HTMLDivElement>(null);
   const holderCardRefs = useRef<(HTMLElement | null)[]>([]);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleClearSearch = () => {
+    setSearchQuery("");
+    setActiveHolderIndex(0);
+    searchInputRef.current?.focus();
+  };
 
   const selectedOffice = useMemo(() => {
     return offices.find((o) => o.id === selectedOfficeId) || offices[0];
@@ -57,12 +64,12 @@ export function RolesExplorer({ offices, initialOfficeId }: RolesExplorerProps) 
     return selectedOffice.holders.filter((h) => {
       return Boolean(
         h.name.toLowerCase().includes(q) ||
-          h.ordinalLabel.toLowerCase().includes(q) ||
-          (h.party && h.party.toLowerCase().includes(q)) ||
-          h.era.toLowerCase().includes(q) ||
-          (h.startDate && h.startDate.includes(q)) ||
-          (h.endDate && h.endDate.includes(q)) ||
-          h.summary.toLowerCase().includes(q)
+        h.ordinalLabel.toLowerCase().includes(q) ||
+        (h.party && h.party.toLowerCase().includes(q)) ||
+        h.era.toLowerCase().includes(q) ||
+        (h.startDate && h.startDate.includes(q)) ||
+        (h.endDate && h.endDate.includes(q)) ||
+        h.summary.toLowerCase().includes(q)
       );
     });
   }, [selectedOffice, searchQuery]);
@@ -97,7 +104,58 @@ export function RolesExplorer({ offices, initialOfficeId }: RolesExplorerProps) 
 
   // Scrollytelling observer: track which card is currently in view
   useEffect(() => {
-    const intersectingMap = new Map<number, number>();
+    const intersectingMap = new Map<number, { element: Element; lastRatio: number }>();
+
+    const computeCurrentIntersectionRatio = (el: Element, fallbackRatio: number): number => {
+      if (typeof window === "undefined") return fallbackRatio;
+      const viewportHeight = window.innerHeight || document.documentElement?.clientHeight || 0;
+      const viewportWidth = window.innerWidth || document.documentElement?.clientWidth || 0;
+      const rect = el.getBoundingClientRect();
+      if (viewportHeight <= 0 || viewportWidth <= 0 || rect.height <= 0 || rect.width <= 0) {
+        return fallbackRatio;
+      }
+      // Match rootMargin "-20% 0px -40% 0px" effective root bounds
+      const rootTop = viewportHeight * 0.2;
+      const rootBottom = viewportHeight * 0.6;
+      const visibleTop = Math.max(rect.top, rootTop);
+      const visibleBottom = Math.min(rect.bottom, rootBottom);
+      const visibleLeft = Math.max(rect.left, 0);
+      const visibleRight = Math.min(rect.right, viewportWidth);
+      const intersectionHeight = Math.max(0, visibleBottom - visibleTop);
+      const intersectionWidth = Math.max(0, visibleRight - visibleLeft);
+      return (intersectionHeight * intersectionWidth) / (rect.height * rect.width);
+    };
+
+    const recomputeActiveHolder = () => {
+      if (intersectingMap.size === 0) return;
+      let bestIdx = -1;
+      let maxRatio = -1;
+      for (const [idx, item] of Array.from(intersectingMap.entries())) {
+        const currentRatio = computeCurrentIntersectionRatio(item.element, item.lastRatio);
+        if (currentRatio < 0.2) {
+          intersectingMap.delete(idx);
+          continue;
+        }
+        item.lastRatio = currentRatio;
+        if (currentRatio > maxRatio) {
+          maxRatio = currentRatio;
+          bestIdx = idx;
+        }
+      }
+      if (bestIdx !== -1) {
+        setActiveHolderIndex(bestIdx);
+      }
+    };
+
+    let rafId: number | null = null;
+    const scheduleRecompute = () => {
+      if (intersectingMap.size === 0 || rafId !== null || typeof window === "undefined") return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        recomputeActiveHolder();
+      });
+    };
+
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
@@ -105,30 +163,21 @@ export function RolesExplorer({ offices, initialOfficeId }: RolesExplorerProps) 
           if (indexStr !== null) {
             const idx = parseInt(indexStr, 10);
             if (entry.isIntersecting && entry.intersectionRatio >= 0.2) {
-              intersectingMap.set(idx, entry.intersectionRatio);
+              intersectingMap.set(idx, {
+                element: entry.target,
+                lastRatio: entry.intersectionRatio,
+              });
             } else {
               intersectingMap.delete(idx);
             }
           }
         }
-        if (intersectingMap.size > 0) {
-          let bestIdx = -1;
-          let maxRatio = -1;
-          for (const [idx, ratio] of intersectingMap.entries()) {
-            if (ratio > maxRatio) {
-              maxRatio = ratio;
-              bestIdx = idx;
-            }
-          }
-          if (bestIdx !== -1) {
-            setActiveHolderIndex(bestIdx);
-          }
-        }
+        recomputeActiveHolder();
       },
       {
         root: null,
         rootMargin: "-20% 0px -40% 0px",
-        threshold: [0, 0.2, 0.5, 0.8, 1.0],
+        threshold: Array.from({ length: 21 }, (_, i) => Number((i / 20).toFixed(2))),
       }
     );
 
@@ -137,8 +186,20 @@ export function RolesExplorer({ offices, initialOfficeId }: RolesExplorerProps) 
       if (card) observer.observe(card);
     });
 
+    if (typeof window !== "undefined") {
+      window.addEventListener("scroll", scheduleRecompute, { passive: true });
+      window.addEventListener("resize", scheduleRecompute, { passive: true });
+    }
+
     return () => {
       observer.disconnect();
+      if (typeof window !== "undefined") {
+        window.removeEventListener("scroll", scheduleRecompute);
+        window.removeEventListener("resize", scheduleRecompute);
+        if (rafId !== null) {
+          window.cancelAnimationFrame(rafId);
+        }
+      }
     };
   }, [filteredHolders]);
 
@@ -244,6 +305,7 @@ export function RolesExplorer({ offices, initialOfficeId }: RolesExplorerProps) 
         <div className="roles-search-wrapper">
           <Search size={16} className="roles-search-icon" aria-hidden="true" />
           <input
+            ref={searchInputRef}
             type="search"
             value={searchQuery}
             onChange={(e) => {
@@ -257,7 +319,7 @@ export function RolesExplorer({ offices, initialOfficeId }: RolesExplorerProps) 
           {searchQuery && (
             <button
               type="button"
-              onClick={() => setSearchQuery("")}
+              onClick={handleClearSearch}
               className="roles-search-clear"
               aria-label="Clear search"
             >
@@ -371,12 +433,8 @@ export function RolesExplorer({ offices, initialOfficeId }: RolesExplorerProps) 
         </aside>
 
         {/* Right Main Scrollytelling Succession Rail */}
-        <div
-          className="roles-succession-rail"
-          role="list"
-          aria-label={`${selectedOffice?.title || "Office"} chronological succession timeline`}
-        >
-          {filteredHolders.length === 0 ? (
+        {filteredHolders.length === 0 ? (
+          <div className="roles-succession-rail">
             <div className="roles-no-results">
               <Search size={32} style={{ margin: "0 auto 1rem", opacity: 0.5 }} />
               <h3>No officeholders match &ldquo;{searchQuery}&rdquo;</h3>
@@ -384,13 +442,19 @@ export function RolesExplorer({ offices, initialOfficeId }: RolesExplorerProps) 
               <button
                 type="button"
                 className="roles-reset-btn"
-                onClick={() => setSearchQuery("")}
+                onClick={handleClearSearch}
               >
                 Reset Search
               </button>
             </div>
-          ) : (
-            filteredHolders.map((holder, idx) => {
+          </div>
+        ) : (
+          <div
+            className="roles-succession-rail"
+            role="list"
+            aria-label={`${selectedOffice?.title || "Office"} chronological succession timeline`}
+          >
+            {filteredHolders.map((holder, idx) => {
               const isActive = idx === activeHolderIndex;
               const startYear = holder.startDate ? holder.startDate.slice(0, 4) : "—";
               const endYear = holder.isCurrent ? "Present" : holder.endDate ? holder.endDate.slice(0, 4) : "—";
@@ -402,9 +466,8 @@ export function RolesExplorer({ offices, initialOfficeId }: RolesExplorerProps) 
                   ref={(el) => {
                     holderCardRefs.current[idx] = el;
                   }}
-                  className={`roles-scrolly-card ${isActive ? "roles-scrolly-card-active" : ""} ${
-                    holder.isCurrent ? "roles-scrolly-card-incumbent" : ""
-                  }`}
+                  className={`roles-scrolly-card ${isActive ? "roles-scrolly-card-active" : ""} ${holder.isCurrent ? "roles-scrolly-card-incumbent" : ""
+                    }`}
                   role="listitem"
                   aria-current={isActive ? "true" : undefined}
                 >
@@ -521,9 +584,9 @@ export function RolesExplorer({ offices, initialOfficeId }: RolesExplorerProps) 
                   </div>
                 </article>
               );
-            })
-          )}
-        </div>
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

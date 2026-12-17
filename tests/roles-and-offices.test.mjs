@@ -101,6 +101,12 @@ test("Roles & Succession — Canonical Prominent Offices Register", async (t) =>
     assert.equal(currentUSPresident.ordinal, 47);
 
     const ukPmOffice = prominentOfficesSeed.find((o) => o.id === "prime-minister-of-the-united-kingdom");
+    const trussTenure = ukPmOffice?.holders.find((h) => h.name === "Liz Truss");
+    assert.ok(trussTenure, "Liz Truss tenure must be recorded between Boris Johnson and Rishi Sunak");
+    assert.equal(trussTenure.ordinal, 56);
+    assert.equal(trussTenure.startDate, "2022-09-06");
+    assert.equal(trussTenure.endDate, "2022-10-25");
+
     const sunakTenure = ukPmOffice?.holders.find((h) => h.personSlug === "rishi-sunak");
     assert.equal(sunakTenure?.ordinal, 57, "Rishi Sunak must use UK PM ordinal 57");
     assert.equal(sunakTenure?.ordinalLabel, "57th Prime Minister");
@@ -117,8 +123,12 @@ test("Roles & Succession — Canonical Prominent Offices Register", async (t) =>
     assert.equal(currentUKPM.ordinalLabel, "59th Prime Minister");
     assert.equal(currentUKPM.startDate, "2026-07-20");
     assert.ok(
-      !currentUKPM.keyEvents.includes("2026 Labour Party Leadership Election"),
+      !currentUKPM.keyEvents?.includes("2026 Labour Party Leadership Election"),
       "Burnham keyEvents must exclude pre-tenure Labour Party leadership election"
+    );
+    assert.ok(
+      !currentUKPM.keyEvents?.some((ev) => ev.startsWith("2024") || ev.startsWith("2025")),
+      "Burnham keyEvents must exclude pre-tenure events before July 2026"
     );
 
     const germanChancellorOffice = prominentOfficesSeed.find((o) => o.id === "chancellor-of-germany");
@@ -126,12 +136,21 @@ test("Roles & Succession — Canonical Prominent Offices Register", async (t) =>
     assert.equal(scholzTenure?.endDate, "2025-05-06");
     assert.equal(scholzTenure?.isCurrent, false);
     const currentChancellor = germanChancellorOffice?.holders.find((h) => h.isCurrent);
-    assert.equal(currentChancellor?.name, "Friedrich Merz");
-    assert.equal(currentChancellor?.startDate, "2025-05-06");
+    assert.ok(currentChancellor, "German Chancellery must have a current incumbent");
+    assert.equal(currentChancellor.name, "Friedrich Merz");
+    assert.equal(currentChancellor.startDate, "2025-05-06");
     assert.ok(
-      !currentChancellor?.keyEvents.includes("2025 German Federal Election Victory"),
+      !currentChancellor.keyEvents?.includes("2025 German Federal Election Victory"),
       "Merz keyEvents must exclude pre-tenure February 2025 federal election"
     );
+
+    const secStateOffice = prominentOfficesSeed.find((o) => o.id === "united-states-secretary-of-state");
+    const blinkenTenure = secStateOffice?.holders.find((h) => h.personSlug === "antony-blinken");
+    assert.ok(blinkenTenure && !blinkenTenure.isCurrent && blinkenTenure.endDate === "2025-01-20");
+    const currentSecState = secStateOffice?.holders.find((h) => h.isCurrent);
+    assert.ok(currentSecState, "US Secretary of State must have a current incumbent");
+    assert.equal(currentSecState.name, "Marco Rubio");
+    assert.equal(currentSecState.startDate, "2025-01-21");
 
     const popeOffice = prominentOfficesSeed.find((o) => o.id === "pope-bishop-of-rome");
     const francisTenure = popeOffice?.holders.find((h) => h.personSlug === "pope-francis");
@@ -202,11 +221,18 @@ test("Roles & Succession — Domain Engine & Query Methods", async (t) => {
     assert.equal(missing, null);
   });
 
-  await t.test("getOfficeHolders returns sorted officeholder array", async () => {
+  await t.test("getOfficeHolders returns expected office holders and enforces chronological startDate order across every adjacent pair", async () => {
     const holders = await getOfficeHolders("prime-minister-of-israel");
-    assert.ok(holders.length > 5);
-    assert.equal(holders[0].name, "David Ben-Gurion");
+    assert.ok(holders.length > 5, "Expected Israeli Prime Minister succession list");
+    assert.equal(holders[0].name, "David Ben-Gurion", "Expected lookup to return Israeli PM office starting with Ben-Gurion");
     assert.equal(holders[0].startDate, "1948-05-14");
+
+    for (let i = 1; i < holders.length; i++) {
+      assert.ok(
+        holders[i - 1].startDate <= holders[i].startDate,
+        `Adjacent tenures out of order at index ${i - 1} -> ${i}: ${holders[i - 1].name} (${holders[i - 1].startDate}) vs ${holders[i].name} (${holders[i].startDate})`
+      );
+    }
   });
 });
 
@@ -242,12 +268,111 @@ test("Roles & Succession — Navigation and Viewport Integration", async (t) => 
     assert.match(cssContent, /\.roles-search-wrapper\s*\{[^}]*min-width:\s*min\(260px,\s*100%\);/, ".roles-search-wrapper must cap min-width at 100%");
     assert.doesNotMatch(cssContent, /\.roles-badge-active-pulse\s*\{[^}]*animation:\s*pulse/, ".roles-badge-active-pulse must not use opacity pulse animation on text badge");
 
-    // Strict contrast check
+    // Banned-token check: forbid low-contrast #64748b token anywhere in globals.css
     assert.doesNotMatch(
       cssContent,
       /#64748b/i,
-      "globals.css must contain zero occurrences of low-contrast #64748b token"
+      "Banned-token check: globals.css must contain zero occurrences of #64748b"
     );
+  });
+
+  await t.test("Roles controls meet WCAG 2.1 AA computed foreground/background contrast across supported states", () => {
+    const cssContent = fs.readFileSync(path.join(process.cwd(), "app/globals.css"), "utf8");
+
+    const extractRuleProps = (selector) => {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const regex = new RegExp(`(?:^|\\n)\\s*${escaped}\\s*\\{([^}]*)\\}`, "g");
+      const props = {};
+      let m;
+      while ((m = regex.exec(cssContent)) !== null) {
+        for (const decl of m[1].split(";")) {
+          const idx = decl.indexOf(":");
+          if (idx === -1) continue;
+          const key = decl.slice(0, idx).trim().toLowerCase();
+          const val = decl.slice(idx + 1).trim();
+          if (key && val) props[key] = val;
+        }
+      }
+      return props;
+    };
+
+    const parseHex = (raw) => {
+      const hexMatch = (raw || "").match(/#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b/);
+      if (!hexMatch) return null;
+      let h = hexMatch[1];
+      if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+      return [
+        parseInt(h.slice(0, 2), 16),
+        parseInt(h.slice(2, 4), 16),
+        parseInt(h.slice(4, 6), 16),
+      ];
+    };
+
+    const luminance = ([r, g, b]) => {
+      const chan = (c) => {
+        const s = c / 255;
+        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+      };
+      return 0.2126 * chan(r) + 0.7152 * chan(g) + 0.0722 * chan(b);
+    };
+
+    const contrastRatio = (fgRgb, bgRgb) => {
+      const l1 = luminance(fgRgb);
+      const l2 = luminance(bgRgb);
+      const lighter = Math.max(l1, l2);
+      const darker = Math.min(l1, l2);
+      return (lighter + 0.05) / (darker + 0.05);
+    };
+
+    const resolveControlColors = (selectors, parentBgHex) => {
+      let colorVal = null;
+      let bgVal = parentBgHex;
+      for (const sel of selectors) {
+        const props = extractRuleProps(sel);
+        if (props.color && props.color !== "inherit") colorVal = props.color;
+        const candidateBg = props["background-color"] || props.background;
+        if (candidateBg && candidateBg !== "none" && candidateBg !== "transparent") {
+          bgVal = candidateBg;
+        }
+      }
+      const fgRgb = parseHex(colorVal);
+      const bgRgb = parseHex(bgVal);
+      assert.ok(fgRgb, `Expected computed hex foreground color for ${selectors.join(" + ")}, got ${colorVal}`);
+      assert.ok(bgRgb, `Expected computed hex background color for ${selectors.join(" + ")}, got ${bgVal}`);
+      return contrastRatio(fgRgb, bgRgb);
+    };
+
+    const controlStates = [
+      { label: "pill button (default)", selectors: [".roles-pill-btn"], parentBg: "#050811" },
+      { label: "pill button (hover)", selectors: [".roles-pill-btn", ".roles-pill-btn:hover"], parentBg: "#050811" },
+      { label: "pill button (active)", selectors: [".roles-pill-btn", ".roles-pill-btn-active"], parentBg: "#050811" },
+      { label: "pill count badge (default)", selectors: [".roles-pill-count"], parentBg: "#f1f5f9" },
+      { label: "pill count badge (active)", selectors: [".roles-pill-count", ".roles-pill-btn-active .roles-pill-count"], parentBg: "#e0f2fe" },
+      { label: "search input (default)", selectors: [".roles-search-input"], parentBg: "#f1f5f9" },
+      { label: "search clear button", selectors: [".roles-search-clear"], parentBg: "#ffffff" },
+      { label: "era jump tag (default)", selectors: [".roles-era-tag"], parentBg: "#f1f5f9" },
+      { label: "era jump tag (hover)", selectors: [".roles-era-tag", ".roles-era-tag:hover"], parentBg: "#f1f5f9" },
+      { label: "HUD primary button (default)", selectors: [".roles-hud-btn-primary"], parentBg: "#f8fafc" },
+      { label: "HUD primary button (hover)", selectors: [".roles-hud-btn-primary", ".roles-hud-btn-primary:hover"], parentBg: "#f8fafc" },
+      { label: "HUD secondary button (default)", selectors: [".roles-hud-btn-secondary"], parentBg: "#f8fafc" },
+      { label: "HUD secondary button (hover)", selectors: [".roles-hud-btn-secondary", ".roles-hud-btn-secondary:hover"], parentBg: "#f8fafc" },
+      { label: "monogram link (default)", selectors: [".roles-monogram"], parentBg: "#f8fafc" },
+      { label: "monogram link (hover)", selectors: [".roles-monogram", ".roles-monogram-link:hover"], parentBg: "#f8fafc" },
+      { label: "card primary action link (default)", selectors: [".roles-action-primary"], parentBg: "#f8fafc" },
+      { label: "card primary action link (hover)", selectors: [".roles-action-primary", ".roles-action-primary:hover"], parentBg: "#f8fafc" },
+      { label: "card subtle action link (default)", selectors: [".roles-action-subtle"], parentBg: "#f8fafc" },
+      { label: "card subtle action link (hover)", selectors: [".roles-action-subtle", ".roles-action-subtle:hover"], parentBg: "#f8fafc" },
+      { label: "reset search button (default)", selectors: [".roles-reset-btn"], parentBg: "#f8fafc" },
+      { label: "reset search button (hover)", selectors: [".roles-reset-btn", ".roles-reset-btn:hover"], parentBg: "#f8fafc" },
+    ];
+
+    for (const state of controlStates) {
+      const ratio = resolveControlColors(state.selectors, state.parentBg);
+      assert.ok(
+        ratio >= 4.5,
+        `WCAG 2.1 AA violation on ${state.label}: computed contrast ratio ${ratio.toFixed(2)}:1 is below 4.5:1`
+      );
+    }
   });
 });
 
@@ -999,6 +1124,341 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     assert.ok(
       addrDossier.data?.events.some((e) => e.id === "evt-london-addr-only"),
       "Address dossier must retrieve address_id-linked events even when location text is null"
+    );
+    assert.ok(
+      addrDossier.data?.events.some((e) => e.id === "evt-london-venue"),
+      "Address dossier must also include events linked through a venue situated at that address"
+    );
+  });
+
+  await t.test("verifies fail-closed empty IDs, street-number boundary matching, diacritic city slugs, long address slug disambiguation, and published people fallbacks", async () => {
+    const eventsMod = await vite.ssrLoadModule("/lib/rewind/events.ts");
+    const placesMod = await vite.ssrLoadModule("/lib/rewind/places.ts");
+    const utilsMod = await vite.ssrLoadModule("/lib/rewind/utils.ts");
+    const peopleMod = await vite.ssrLoadModule("/lib/rewind/people.ts");
+    const { eventsCorpus } = await vite.ssrLoadModule("/data/seeds/events-corpus.ts");
+    const { statesmenAndDiplomatsSeed } = await vite.ssrLoadModule("/data/seeds/statesmen-and-diplomats-seed.ts");
+
+    // 1. Explicitly supplied empty placeId or venueId fails closed instead of returning unfiltered events
+    const emptyPlaceSeedRes = eventsMod.getFallbackEventsResult({ placeId: "" });
+    assert.equal(emptyPlaceSeedRes.data.length, 0, "Empty placeId must fail closed in seed path");
+    const emptyVenueSeedRes = eventsMod.getFallbackEventsResult({ venueId: "" });
+    assert.equal(emptyVenueSeedRes.data.length, 0, "Empty venueId must fail closed in seed path");
+
+    let dbQueried = false;
+    const guardClient = {
+      from() {
+        dbQueried = true;
+        return { select: () => ({ eq: () => ({ order: () => ({ order: () => ({ range: async () => ({ data: [], count: 0, error: null }) }) }) }) }) };
+      },
+    };
+    const emptyPlaceDbRes = await eventsMod.getEvents({ placeId: "" }, guardClient);
+    assert.equal(emptyPlaceDbRes.data.length, 0, "Empty placeId must fail closed in DB path");
+    const emptyVenueDbRes = await eventsMod.getEvents({ venueId: "" }, guardClient);
+    assert.equal(emptyVenueDbRes.data.length, 0, "Empty venueId must fail closed in DB path");
+    void dbQueried;
+
+    // 2. Street address identity keeps 10 vs 110 and Bahnhofstrasse 1 vs 10 distinct while supporting postal suffixes
+    assert.equal(utilsMod.matchesStreetAddressIdentity("110 Downing Street", "10 Downing Street"), false);
+    assert.equal(utilsMod.matchesStreetAddressIdentity("Bahnhofstrasse 10", "Bahnhofstrasse 1"), false);
+    assert.equal(utilsMod.matchesStreetAddressIdentity("10 Downing Street, SW1A 2AA", "10 Downing Street"), true);
+    assert.equal(utilsMod.matchesStreetAddressIdentity("10 Downing Street SW1A 2AA", "10 Downing Street"), true);
+
+    // 3. Spelling variants Zürich and Zurich share identical canonical city slug
+    assert.equal(
+      utilsMod.getCanonicalCitySlug("Switzerland", "Zürich"),
+      utilsMod.getCanonicalCitySlug("Switzerland", "Zurich")
+    );
+    assert.equal(utilsMod.getCanonicalCitySlug("Switzerland", "Zürich"), "switzerland-zurich");
+
+    // 4. Generic honor words alone do not collapse distinct same-year awards
+    const genericSameYearAwards = utilsMod.filterDistinctAwards(
+      [
+        {
+          id: "mlst-1",
+          title: "French Legion of Honor",
+          category: "honor",
+          year: 2015,
+          description: "Presented at diplomatic ceremony in Paris for international leadership",
+        },
+      ],
+      [
+        {
+          id: "awd-1",
+          awardName: "Order of Saint-Charles",
+          yearReceived: "2015",
+          citation: "Presented at diplomatic ceremony in Monaco for international leadership",
+        },
+      ]
+    );
+    assert.equal(genericSameYearAwards.length, 1, "Shared generic ceremony/diplomatic words must not mark distinct awards as duplicates");
+
+    const humanRightsDistinctAwards = utilsMod.filterDistinctAwards(
+      [
+        {
+          id: "mlst-hr-2020",
+          title: "Human Rights Award",
+          category: "honor",
+          year: 2020,
+        },
+      ],
+      [
+        {
+          id: "awd-hr-medal-2020",
+          awardName: "Human Rights Medal",
+          yearReceived: "2020",
+        },
+      ]
+    );
+    assert.equal(
+      humanRightsDistinctAwards.length,
+      1,
+      "Two shared generic words ('human', 'rights') across distinct award and medal records must not suppress the distinct honor"
+    );
+
+    // 5. Published-only people fallback excludes draft records (e.g. salvo-commentator)
+    const failingPeopleClient = {
+      from: () => ({
+        select: () => ({
+          or: () => ({
+            maybeSingle: async () => ({ data: null, error: { message: "Simulated query failure" } }),
+          }),
+        }),
+      }),
+    };
+    const draftErrFallback = await peopleMod.getPersonBySlugWithStatus("salvo-commentator", failingPeopleClient);
+    assert.equal(draftErrFallback.data, null, "Query-error fallback must exclude non-published seed records");
+    const allFallbackPeople = await peopleMod.getPeopleWithStatus();
+    assert.ok(
+      !allFallbackPeople.data.some((p) => p.slug === "salvo-commentator"),
+      "getPeopleWithStatus fallback must exclude draft seed records"
+    );
+
+    // 6. generateAllEnrichmentSql excludes legacyEvents and preserves stored wikidata_id / viaf_id on statesmen conflict
+    const sqls = generateAllEnrichmentSql();
+    assert.equal(
+      sqls.eventsSql.length,
+      eventsCorpus.length,
+      "generateAllEnrichmentSql must generate event updates strictly for eventsCorpus"
+    );
+    const bouritaSeed = statesmenAndDiplomatsSeed.find((p) => p.slug === "nasser-bourita");
+    const aibanSeed = statesmenAndDiplomatsSeed.find((p) => p.slug === "musaad-al-aiban");
+    const shiSeed = statesmenAndDiplomatsSeed.find((p) => p.slug === "shi-jiuyong");
+    assert.equal(bouritaSeed?.wikidataId, "Q26036628");
+    assert.equal(bouritaSeed?.viafId, null);
+    assert.equal(aibanSeed?.wikidataId, "Q12242560");
+    assert.equal(aibanSeed?.viafId, null);
+    assert.equal(shiSeed?.viafId, "284209932");
+
+    const bouritaSql = sqls.peopleSql.find((s) => s.includes("'nasser-bourita'") && s.includes("DO UPDATE SET"));
+    assert.ok(
+      bouritaSql?.includes("wikidata_id = COALESCE(public.people.wikidata_id, EXCLUDED.wikidata_id)"),
+      "Statesmen upsert must preserve existing stored wikidata_id"
+    );
+    assert.ok(
+      bouritaSql?.includes("viaf_id = COALESCE(public.people.viaf_id, EXCLUDED.viaf_id)"),
+      "Statesmen upsert must preserve existing stored viaf_id"
+    );
+
+    // 7. Long street addresses sharing the first 30 sanitized characters receive distinct dossier slugs
+    let pDone = false;
+    const longAddrClient = {
+      from(table) {
+        if (table === "places") {
+          const chain = {
+            order: () => chain,
+            range: async () => {
+              if (pDone) return { data: [], error: null };
+              pDone = true;
+              return {
+                data: [
+                  { id: "plc-city-only", slug: "united-states-washington-d-c", venue: null, city: "Washington, D.C.", country: "United States", place_type: "city" },
+                ],
+                error: null,
+              };
+            },
+          };
+          return { select: () => chain };
+        }
+        if (table === "venues") {
+          let vDone = false;
+          const chain = {
+            order: () => chain,
+            range: async () => {
+              if (vDone) return { data: [], error: null };
+              vDone = true;
+              return {
+                data: [
+                  { id: "ven-bldg-a", name: "Diplomatic Annex A", address_id: "addr-long-a", latitude: 38.9, longitude: -77.04 },
+                  { id: "ven-bldg-b", name: "Diplomatic Annex B", address_id: "addr-long-b", latitude: 38.91, longitude: -77.05 },
+                ],
+                error: null,
+              };
+            },
+          };
+          return { select: () => chain };
+        }
+        if (table === "addresses") {
+          return {
+            select: () => ({
+              in: async () => ({
+                data: [
+                  { id: "addr-long-a", city: "Washington, D.C.", country_code: "US", formatted_english: "1600 International Diplomatic Boulevard Building A" },
+                  { id: "addr-long-b", city: "Washington, D.C.", country_code: "US", formatted_english: "1600 International Diplomatic Boulevard Building B" },
+                ],
+                error: null,
+              }),
+            }),
+          };
+        }
+        if (table === "events") {
+          const chain = { eq: () => chain, order: () => chain, range: async () => ({ data: [], error: null }) };
+          return { select: () => chain };
+        }
+        throw new Error(`Unexpected table ${table}`);
+      },
+    };
+    const longAddrTree = await placesMod.getGeographicHierarchyStrict(longAddrClient);
+    assert.equal(longAddrTree.allVenues.length, 2, "City-only row must not create a third VenueNode");
+    assert.equal(longAddrTree.allAddresses.length, 2, "Both long addresses must exist");
+    assert.notEqual(
+      longAddrTree.allAddresses[0].slug,
+      longAddrTree.allAddresses[1].slug,
+      "Addresses sharing first 30 sanitized characters must receive distinct slugs"
+    );
+
+    // 8. Zürich venue dossier includes address_id-matched Community Hall event while keeping the second Community Hall separate
+    const zurichDossierClient = {
+      from(table) {
+        if (table === "places") {
+          return { select: () => ({ or: () => ({ maybeSingle: async () => ({ data: null, error: null }) }), order: () => ({ range: async () => ({ data: [], error: null }) }) }) };
+        }
+        if (table === "venues") {
+          const vRows = [
+            { id: "ven-zurich-hall-1", name: "Community Hall", address_id: "addr-zh-1", latitude: 47.3769, longitude: 8.5417 },
+            { id: "ven-zurich-hall-2", name: "Community Hall", address_id: "addr-zh-2", latitude: 47.38, longitude: 8.55 },
+          ];
+          return {
+            select: () => ({
+              or(expr) {
+                const m = expr.match(/id\.eq\.([^,]+)/g) || [];
+                const ids = m.map((x) => x.replace("id.eq.", ""));
+                const hit = vRows.find((r) => ids.includes(r.id)) || null;
+                return { maybeSingle: async () => ({ data: hit, error: null }) };
+              },
+              order() {
+                return {
+                  range: async (from) => ({ data: from > 0 ? [] : vRows, error: null }),
+                };
+              },
+            }),
+          };
+        }
+        if (table === "addresses") {
+          const aRows = [
+            { id: "addr-zh-1", city: "Zürich", country_code: "CH", formatted_english: "Bahnhofstrasse 10" },
+            { id: "addr-zh-2", city: "Zurich", country_code: "CH", formatted_english: "Limmatquai 42" },
+          ];
+          return {
+            select: () => ({
+              eq: (_col, val) => ({ maybeSingle: async () => ({ data: aRows.find((a) => a.id === val) || null, error: null }) }),
+              in: async (_col, vals) => ({ data: aRows.filter((a) => vals.includes(a.id)), error: null }),
+            }),
+          };
+        }
+        if (table === "events") {
+          const eRows = [
+            {
+              id: "evt-zh-1",
+              slug: "evt-zh-1",
+              title: "Bahnhofstrasse Community Hall Assembly",
+              start_date: "2024-03-10",
+              publication_status: "published",
+              verification_status: "verified",
+              place_id: null,
+              venue_id: null,
+              address_id: "addr-zh-1",
+              city: "Zurich",
+              country: "Switzerland",
+              venue_name: "Community Hall",
+              address: null,
+            },
+            {
+              id: "evt-zh-2",
+              slug: "evt-zh-2",
+              title: "Limmatquai Community Hall Forum",
+              start_date: "2024-04-12",
+              publication_status: "published",
+              verification_status: "verified",
+              place_id: null,
+              venue_id: null,
+              address_id: "addr-zh-2",
+              city: "Zürich",
+              country: "Switzerland",
+              venue_name: "Community Hall",
+              address: "Limmatquai 42",
+            },
+          ];
+          return {
+            select: () => {
+              let rows = [...eRows];
+              const chain = {
+                eq(col, val) {
+                  rows = rows.filter((r) => r[col] === val);
+                  return chain;
+                },
+                is(col, val) {
+                  rows = rows.filter((r) => (val === null ? r[col] == null : r[col] === val));
+                  return chain;
+                },
+                in(col, vals) {
+                  rows = rows.filter((r) => vals.includes(r[col]));
+                  return chain;
+                },
+                or() {
+                  return chain;
+                },
+                ilike() {
+                  return chain;
+                },
+                order() {
+                  return chain;
+                },
+                async range(from, to) {
+                  const sliced = rows.slice(from, to + 1);
+                  return { data: sliced, count: rows.length, error: null };
+                },
+              };
+              return chain;
+            },
+          };
+        }
+        const emptyAuxChain = {
+          in: () => emptyAuxChain,
+          eq: () => emptyAuxChain,
+          order: () => emptyAuxChain,
+          range: () => emptyAuxChain,
+          then: (resolve) => resolve({ data: [], error: null }),
+        };
+        return { select: () => emptyAuxChain };
+      },
+    };
+
+    const hall1Dossier = await placesMod.getPlaceBySlug("ven-zurich-hall-1", zurichDossierClient);
+    assert.equal(hall1Dossier.error, null);
+    assert.deepEqual(
+      hall1Dossier.data?.events.map((e) => e.id),
+      ["evt-zh-1"],
+      "Zürich Community Hall 1 dossier must include its address_id-matched event while excluding Hall 2's event"
+    );
+    assert.equal(hall1Dossier.data?.events[0]?.venueName, "Community Hall");
+
+    const hall2Dossier = await placesMod.getPlaceBySlug("ven-zurich-hall-2", zurichDossierClient);
+    assert.equal(hall2Dossier.error, null);
+    assert.deepEqual(
+      hall2Dossier.data?.events.map((e) => e.id),
+      ["evt-zh-2"],
+      "Zürich Community Hall 2 dossier must include only its Limmatquai 42 event"
     );
   });
 });

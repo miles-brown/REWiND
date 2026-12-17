@@ -1,5 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
-import { getEvents } from "./events";
+import { getEvents, getEventsByIds } from "./events";
 import type {
   AddressNode,
   CityNode,
@@ -2937,8 +2937,12 @@ export function resolveVenueMetadata(venue?: string | null): GazetteerVenueMetad
   return null;
 }
 
-import { getCanonicalCitySlug, sanitizePlaceSlug } from "./utils";
-export { getCanonicalCitySlug, sanitizePlaceSlug };
+import {
+  getCanonicalCitySlug,
+  matchesStreetAddressIdentity,
+  sanitizePlaceSlug,
+} from "./utils";
+export { getCanonicalCitySlug, matchesStreetAddressIdentity, sanitizePlaceSlug };
 
 /**
  * Resolves a canonical venue ID for mobile vessels or standard physical venues.
@@ -2975,7 +2979,7 @@ function buildHierarchyCityKey(countryName: string, cityName: string): string {
   return `${normalizeGazetteerKey(countryName)}::${normalizeGazetteerKey(canonicalizeHierarchyCityName(cityName))}`;
 }
 
-function isSameHierarchyCity(cityA?: string | null, cityB?: string | null): boolean {
+export function isSameHierarchyCity(cityA?: string | null, cityB?: string | null): boolean {
   if (!cityA || !cityB) return false;
   if (isSameCity(cityA, cityB)) return true;
   const canonA = normalizeGazetteerKey(canonicalizeHierarchyCityName(cityA));
@@ -2983,12 +2987,131 @@ function isSameHierarchyCity(cityA?: string | null, cityB?: string | null): bool
   return Boolean(canonA && canonB && canonA !== "unknown" && canonA === canonB);
 }
 
+/**
+ * Returns all recognized country name and ISO-3166 alpha-2 code variants for database filtering.
+ */
+export function getCountryMatchVariants(countryOrCode?: string | null): string[] {
+  const canonical = resolveCanonicalCountryName(countryOrCode);
+  if (!canonical || canonical === "Unknown") return [];
+  const variants = new Set<string>([canonical]);
+  const isoCode = COUNTRY_CODE_MAP[canonical];
+  if (isoCode) {
+    variants.add(isoCode);
+    for (const [aliasName, code] of Object.entries(COUNTRY_CODE_MAP)) {
+      if (code === isoCode && aliasName.trim()) {
+        variants.add(aliasName.trim());
+      }
+    }
+  }
+  return Array.from(variants);
+}
+
+const KNOWN_CITY_DIACRITIC_VARIANTS: Record<string, string[]> = {
+  zurich: ["Zurich", "Zürich"],
+  reykjavik: ["Reykjavik", "Reykjavík"],
+  keflavik: ["Keflavik", "Keflavík"],
+  lod: ["Lod", "Lod Area"],
+  queenstown: ["Queenstown", "Wye"],
+  geneva: ["Geneva", "Genève"],
+  "sao paulo": ["São Paulo", "Sao Paulo"],
+};
+
+/**
+ * Returns all recognized spelling and alias variants for a canonical city identity.
+ */
+export function getHierarchyCityVariants(rawCity?: string | null): string[] {
+  const trimmed = (rawCity || "").trim();
+  if (!trimmed || trimmed.toLowerCase() === "unknown") return [];
+  const canonical = canonicalizeHierarchyCityName(trimmed);
+  if (!canonical || canonical === "Unknown") return [];
+  const variants = new Set<string>([trimmed, canonical]);
+  const foldedKey = normalizeGazetteerKey(canonical);
+  if (KNOWN_CITY_DIACRITIC_VARIANTS[foldedKey]) {
+    for (const v of KNOWN_CITY_DIACRITIC_VARIANTS[foldedKey]) {
+      variants.add(v);
+    }
+  }
+  for (const [aliasKey, mappedCity] of Object.entries(CITY_ALIASES)) {
+    if (normalizeGazetteerKey(mappedCity) === foldedKey) {
+      variants.add(mappedCity);
+      variants.add(aliasKey);
+    }
+  }
+  return Array.from(variants);
+}
+
+function isVenuePlaceRecord(p: {
+  venue?: string | null;
+  city?: string | null;
+  placeType?: string | null;
+  geographicLevel?: string | null;
+  sourceTable?: string | null;
+}): boolean {
+  if (p.sourceTable === "venues") return true;
+  const pType = (p.placeType || "").trim().toLowerCase();
+  const geoLevel = (p.geographicLevel || "").trim().toLowerCase();
+  if (
+    pType === "city" ||
+    pType === "country" ||
+    pType === "municipality" ||
+    pType === "locality" ||
+    geoLevel === "city" ||
+    geoLevel === "country"
+  ) {
+    return false;
+  }
+  const v = (p.venue || "").trim();
+  if (!v || v.toLowerCase() === "unknown") {
+    return false;
+  }
+  return true;
+}
+
+function shortAddressHash(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36).slice(0, 6).padStart(6, "0");
+}
+
+function buildUniqueAddressSlug(
+  citySlug: string,
+  streetAddress: string,
+  addrKey: string,
+  sourceAddressIds: string[],
+  usedAddressSlugs: Map<string, string>
+): string {
+  const fullStreetSlug = sanitizePlaceSlug(streetAddress);
+  let candidate =
+    fullStreetSlug.length <= 30
+      ? `${citySlug}-${fullStreetSlug}`
+      : `${citySlug}-${fullStreetSlug.slice(0, 30).replace(/-+$/g, "")}-${shortAddressHash(fullStreetSlug)}`;
+
+  const existingOwner = usedAddressSlugs.get(candidate);
+  if (existingOwner && existingOwner !== addrKey) {
+    const sortedIds = [...sourceAddressIds].sort();
+    const idSuffix = sortedIds.length > 0 ? sanitizePlaceSlug(sortedIds[0]) : shortAddressHash(addrKey);
+    candidate = `${candidate}-${idSuffix}`;
+    let counter = 2;
+    while (usedAddressSlugs.has(candidate) && usedAddressSlugs.get(candidate) !== addrKey) {
+      candidate = `${candidate}-${counter++}`;
+    }
+  }
+  usedAddressSlugs.set(candidate, addrKey);
+  return candidate;
+}
+
 function resolveMatchedPlaceMetadata(p: {
   venue?: string | null;
   city?: string | null;
   country?: string | null;
 }): GazetteerVenueMetadata | undefined {
-  const venueName = (p.venue || p.city || "Unknown").trim();
+  const venueName = (p.venue || "").trim();
+  if (!venueName || venueName.toLowerCase() === "unknown") {
+    return undefined;
+  }
   const dbCity = String(p.city || "Unknown");
   const dbCountry = String(p.country || "Unknown");
 
@@ -3076,6 +3199,7 @@ export async function getGeographicHierarchyStrict(
     placeId?: string | null;
     addressId?: string | null;
     address?: string | null;
+    hasExplicitAddress?: boolean;
   };
   const allEvents: SimpleEventRow[] = [];
 
@@ -3091,7 +3215,7 @@ export async function getGeographicHierarchyStrict(
     }
   >();
   rawPlaces.forEach((p) => {
-    const isVenue = Boolean(p.venue) || (p.placeType !== "city" && p.placeType !== "country");
+    const isVenue = isVenuePlaceRecord(p);
     const info = {
       venue: p.venue,
       city: p.city,
@@ -3165,17 +3289,13 @@ export async function getGeographicHierarchyStrict(
         if (!rows || rows.length === 0) {
           hasMore = false;
         } else {
-          // Resolve event-level address_id from addresses table whenever an uncached address_id is referenced
+          // Resolve event-level address_id independently from addresses table whenever an uncached address_id is referenced
           const unmappedAddressIds = Array.from(
             new Set(
               rows
                 .filter(
-                  (r: { place_id?: string | null; venue_id?: string | null; address_id?: string | null }) => {
-                    const venueLoc = r.venue_id ? placesMapById.get(r.venue_id) : undefined;
-                    const placeLoc = r.place_id ? placesMapById.get(r.place_id) : undefined;
-                    const existingStreet = venueLoc?.streetAddress || placeLoc?.streetAddress;
-                    return Boolean(!existingStreet && r.address_id && !addressesMapById.has(r.address_id));
-                  }
+                  (r: { address_id?: string | null }) =>
+                    Boolean(r.address_id && !addressesMapById.has(r.address_id))
                 )
                 .map((r: { address_id?: string | null }) => r.address_id as string)
             )
@@ -3206,6 +3326,36 @@ export async function getGeographicHierarchyStrict(
             const venueLoc = r.venue_id ? placesMapById.get(r.venue_id) : undefined;
             const placeLoc = r.place_id ? placesMapById.get(r.place_id) : undefined;
             const addrLoc = r.address_id ? addressesMapById.get(r.address_id) : undefined;
+            const explicitRowStreet = ((r as { address?: string | null }).address || "").trim() || null;
+
+            let resolvedCity: string | null;
+            let resolvedCountry: string | null;
+            let resolvedAddressId: string | null;
+            let resolvedAddress: string | null;
+            let hasExplicitAddress = false;
+
+            if (r.address_id) {
+              // Keep explicit event address_id paired exclusively with its own street and geography
+              hasExplicitAddress = true;
+              resolvedAddressId = r.address_id;
+              resolvedAddress = addrLoc?.streetAddress || explicitRowStreet || null;
+              resolvedCity = pickResolvedGeo(addrLoc?.city, r.city);
+              resolvedCountry = pickResolvedGeo(addrLoc?.country, r.country);
+            } else if (explicitRowStreet) {
+              hasExplicitAddress = true;
+              resolvedAddressId = null;
+              resolvedAddress = explicitRowStreet;
+              resolvedCity = pickResolvedGeo(r.city, venueLoc?.city, placeLoc?.city);
+              resolvedCountry = pickResolvedGeo(r.country, venueLoc?.country, placeLoc?.country);
+            } else {
+              // Use venue/place address only when the event has no explicit address
+              resolvedAddressId =
+                venueLoc?.addressId || (placeLoc?.isVenue ? placeLoc.addressId : undefined) || null;
+              resolvedAddress =
+                venueLoc?.streetAddress || (placeLoc?.isVenue ? placeLoc.streetAddress : undefined) || null;
+              resolvedCity = pickResolvedGeo(venueLoc?.city, placeLoc?.city, r.city);
+              resolvedCountry = pickResolvedGeo(venueLoc?.country, placeLoc?.country, r.country);
+            }
 
             allEvents.push({
               id: r.id,
@@ -3215,17 +3365,13 @@ export async function getGeographicHierarchyStrict(
                 (placeLoc?.isVenue ? placeLoc.venue : undefined) ||
                 r.venue_name ||
                 null,
-              city: pickResolvedGeo(venueLoc?.city, addrLoc?.city, placeLoc?.city, r.city),
-              country: pickResolvedGeo(venueLoc?.country, addrLoc?.country, placeLoc?.country, r.country),
+              city: resolvedCity,
+              country: resolvedCountry,
               venueId: r.venue_id,
               placeId: r.place_id,
-              addressId: r.address_id || venueLoc?.addressId || placeLoc?.addressId || null,
-              address:
-                venueLoc?.streetAddress ||
-                addrLoc?.streetAddress ||
-                placeLoc?.streetAddress ||
-                (r as { address?: string }).address ||
-                null,
+              addressId: resolvedAddressId,
+              address: resolvedAddress,
+              hasExplicitAddress,
             });
           }
 
@@ -3266,6 +3412,7 @@ export async function getGeographicHierarchyStrict(
           placeId: (e as { placeId?: string }).placeId,
           addressId: (e as { addressId?: string }).addressId || null,
           address: e.address || null,
+          hasExplicitAddress: Boolean((e as { addressId?: string }).addressId || e.address),
         });
       }
     } else {
@@ -3293,6 +3440,7 @@ export async function getGeographicHierarchyStrict(
               placeId: (e as { placeId?: string }).placeId,
               addressId: (e as { addressId?: string }).addressId || null,
               address: e.address || null,
+              hasExplicitAddress: Boolean((e as { addressId?: string }).addressId || e.address),
             });
           }
         }
@@ -3337,6 +3485,7 @@ export async function getGeographicHierarchyStrict(
     }
   });
 
+  const eventByIdMap = new Map<string, SimpleEventRow>();
   allEvents.forEach((e) => {
     const rawVenue = (e.venueName || "").trim();
     const venueNorm = rawVenue.toLowerCase();
@@ -3346,6 +3495,9 @@ export async function getGeographicHierarchyStrict(
     const canonicalVenueName = (meta?.canonicalVenue || rawVenue).trim();
     const canonicalVenueNorm = canonicalVenueName.toLowerCase();
     const eventId = e.id || e.slug || "";
+    if (eventId) {
+      eventByIdMap.set(eventId, e);
+    }
 
     const eventCountryName = resolveCanonicalCountryName(e.country);
     const rawEventCity = (e.city || "Unknown").trim();
@@ -3427,6 +3579,7 @@ export async function getGeographicHierarchyStrict(
   const venuesMap = new Map<string, VenueNode>();
   const addressesMap = new Map<string, AddressNode>();
   const addressEventIdsMap = new Map<string, Set<string>>();
+  const usedAddressSlugs = new Map<string, string>();
 
   const cityVenuesMap = new Map<string, VenueNode[]>();
   const cityAddressesMap = new Map<string, AddressNode[]>();
@@ -3435,7 +3588,8 @@ export async function getGeographicHierarchyStrict(
   // Pre-calculate physical venue keys per city-venue name using identical city/country normalization as the main loop
   const venuePhysicalKeysByName = new Map<string, Set<string>>();
   rawPlaces.forEach((p) => {
-    const venueName = (p.venue || p.city || "Unknown").trim();
+    if (!isVenuePlaceRecord(p)) return;
+    const venueName = (p.venue || "").trim();
     const meta = resolveMatchedPlaceMetadata(p);
     const resolvedRawCountry = p.country && p.country !== "Unknown" ? p.country : meta?.country || p.country;
     const countryName = resolveCanonicalCountryName(resolvedRawCountry);
@@ -3452,9 +3606,12 @@ export async function getGeographicHierarchyStrict(
   });
 
   rawPlaces.forEach((p) => {
-    const venueName = (p.venue || p.city || "Unknown").trim();
+    const isVenueRow = isVenuePlaceRecord(p);
+    const pTypeNorm = (p.placeType || "").trim().toLowerCase();
+    const isCountryRow = pTypeNorm === "country" || (p.geographicLevel || "").trim().toLowerCase() === "country";
+    const venueName = (p.venue || "").trim();
     const venueNorm = venueName.toLowerCase();
-    const meta = resolveMatchedPlaceMetadata(p);
+    const meta = isVenueRow ? resolveMatchedPlaceMetadata(p) : undefined;
 
     const canonicalVenueName = (meta?.canonicalVenue || venueName).trim();
     const canonicalVenueNorm = canonicalVenueName.toLowerCase();
@@ -3469,43 +3626,45 @@ export async function getGeographicHierarchyStrict(
 
     const rawCity = (p.city && p.city !== "Unknown" && p.city !== "Location not established" ? p.city : meta?.city || p.city || "Unknown").trim();
     const cityName = canonicalizeHierarchyCityName(rawCity);
-    const citySlug = getCanonicalCitySlug(countryName, cityName);
     const cityCityKey = buildHierarchyCityKey(countryName, cityName);
+    const citySlug = citiesMap.get(cityCityKey)?.slug || getCanonicalCitySlug(countryName, cityName);
 
     const isMobileVessel = Boolean(meta?.isMobileVessel);
     const streetAddress = isMobileVessel ? null : ((meta?.streetAddress || p.streetAddress || "").trim() || null);
     const venueType = meta?.venueType || p.placeType || "venue";
     const venueAreas = meta?.venueAreas || p.venueAreas || [];
 
-    // Aggregate distinct event IDs for this venue
+    // Aggregate distinct event IDs for this venue (only when record represents an actual venue)
     const currentVenueEventIds = new Set<string>();
-    if (p.id && venueEventIdsMap.has(p.id)) {
-      venueEventIdsMap.get(p.id)!.forEach((id) => currentVenueEventIds.add(id));
-    }
-    if (p.slug && venueEventIdsMap.has(p.slug)) {
-      venueEventIdsMap.get(p.slug)!.forEach((id) => currentVenueEventIds.add(id));
-    }
-    const scopedCanonicalKey = `${cityCityKey}::${canonicalVenueNorm}`;
     const normStreet = streetAddress ? sanitizePlaceSlug(streetAddress) : "";
-    const addressVenueKey = normStreet ? `${cityCityKey}::${canonicalVenueNorm}::${normStreet}` : "";
-    if (addressVenueKey && venueEventIdsMap.has(addressVenueKey)) {
-      venueEventIdsMap.get(addressVenueKey)!.forEach((id) => currentVenueEventIds.add(id));
-    }
-    // Only fall back to name-based aggregation when the name uniquely identifies one physical venue
-    const physicalVenueCount = venuePhysicalKeysByName.get(scopedCanonicalKey)?.size ?? 1;
-    if (physicalVenueCount <= 1) {
-      if (venueEventIdsMap.has(scopedCanonicalKey)) {
-        venueEventIdsMap.get(scopedCanonicalKey)!.forEach((id) => currentVenueEventIds.add(id));
+    if (isVenueRow) {
+      if (p.id && venueEventIdsMap.has(p.id)) {
+        venueEventIdsMap.get(p.id)!.forEach((id) => currentVenueEventIds.add(id));
       }
-      const scopedVenueKey = `${cityCityKey}::${venueNorm}`;
-      if (venueEventIdsMap.has(scopedVenueKey)) {
-        venueEventIdsMap.get(scopedVenueKey)!.forEach((id) => currentVenueEventIds.add(id));
+      if (p.slug && venueEventIdsMap.has(p.slug)) {
+        venueEventIdsMap.get(p.slug)!.forEach((id) => currentVenueEventIds.add(id));
       }
-    }
-    if (isMobileVessel && canonicalVenueNorm) {
-      const mobileKey = `mobile::${canonicalVenueNorm}`;
-      if (venueEventIdsMap.has(mobileKey)) {
-        venueEventIdsMap.get(mobileKey)!.forEach((id) => currentVenueEventIds.add(id));
+      const scopedCanonicalKey = `${cityCityKey}::${canonicalVenueNorm}`;
+      const addressVenueKey = normStreet ? `${cityCityKey}::${canonicalVenueNorm}::${normStreet}` : "";
+      if (addressVenueKey && venueEventIdsMap.has(addressVenueKey)) {
+        venueEventIdsMap.get(addressVenueKey)!.forEach((id) => currentVenueEventIds.add(id));
+      }
+      // Only fall back to name-based aggregation when the name uniquely identifies one physical venue
+      const physicalVenueCount = venuePhysicalKeysByName.get(scopedCanonicalKey)?.size ?? 1;
+      if (physicalVenueCount <= 1) {
+        if (venueEventIdsMap.has(scopedCanonicalKey)) {
+          venueEventIdsMap.get(scopedCanonicalKey)!.forEach((id) => currentVenueEventIds.add(id));
+        }
+        const scopedVenueKey = `${cityCityKey}::${venueNorm}`;
+        if (venueNorm && venueEventIdsMap.has(scopedVenueKey)) {
+          venueEventIdsMap.get(scopedVenueKey)!.forEach((id) => currentVenueEventIds.add(id));
+        }
+      }
+      if (isMobileVessel && canonicalVenueNorm) {
+        const mobileKey = `mobile::${canonicalVenueNorm}`;
+        if (venueEventIdsMap.has(mobileKey)) {
+          venueEventIdsMap.get(mobileKey)!.forEach((id) => currentVenueEventIds.add(id));
+        }
       }
     }
 
@@ -3523,8 +3682,12 @@ export async function getGeographicHierarchyStrict(
       });
     }
 
-    // City Node
-    if (!citiesMap.has(cityCityKey)) {
+    if (isCountryRow && !isVenueRow) {
+      return;
+    }
+
+    // City Node (retained for city rollups even when skipping venue creation for city records)
+    if ((cityName !== "Unknown" || isVenueRow) && !citiesMap.has(cityCityKey)) {
       const cityNode: CityNode = {
         id: `city-${citySlug}`,
         slug: citySlug,
@@ -3544,92 +3707,93 @@ export async function getGeographicHierarchyStrict(
       countryCitiesMap.set(countrySlug, cList);
     }
 
-    // Venue Node (deduplicated per city + canonical venue name, preserving distinct physical addresses)
-    const venueDedupKey = (meta?.canonicalVenue || !normStreet)
-      ? `${cityCityKey}::${canonicalVenueNorm}`
-      : `${cityCityKey}::${canonicalVenueNorm}::${normStreet}`;
-    const resolvedVenueSlug = sanitizePlaceSlug(p.slug || canonicalVenueName);
-    if (!venuesMap.has(venueDedupKey)) {
-      const dedupSet = new Set(currentVenueEventIds);
-      venueDedupEventIdsMap.set(venueDedupKey, dedupSet);
+    // Venue Node (created only for actual venues, never for city or country records)
+    if (isVenueRow) {
+      const venueDedupKey = (meta?.canonicalVenue || !normStreet)
+        ? `${cityCityKey}::${canonicalVenueNorm}`
+        : `${cityCityKey}::${canonicalVenueNorm}::${normStreet}`;
+      const resolvedVenueSlug = sanitizePlaceSlug(p.slug || canonicalVenueName);
+      if (!venuesMap.has(venueDedupKey)) {
+        const dedupSet = new Set(currentVenueEventIds);
+        venueDedupEventIdsMap.set(venueDedupKey, dedupSet);
 
-      const initialSlugs = Array.from(
-        new Set([p.slug, resolvedVenueSlug].filter((s): s is string => Boolean(s)))
-      );
-      const venueNode: VenueNode = {
-        id: p.id,
-        slug: resolvedVenueSlug,
-        citySlug,
-        name: canonicalVenueName,
-        venueType,
-        city: cityName,
-        country: countryName,
-        countryCode,
-        streetAddress,
-        isMobileVessel: meta?.isMobileVessel,
-        vesselType: meta?.vesselType,
-        homeBasePlaceId: meta?.homeBasePlaceId,
-        latitude: p.latitude ?? meta?.latitude ?? null,
-        longitude: p.longitude ?? meta?.longitude ?? null,
-        venueAreas,
-        eventCount: dedupSet.size,
-        eventIds: Array.from(dedupSet),
-        mergedPlaceIds: p.id ? [p.id] : [],
-        mergedVenueIds: p.sourceTable === "venues" && p.id ? [p.id] : [],
-        mergedPlaceSlugs: initialSlugs,
-      };
-      venuesMap.set(venueDedupKey, venueNode);
+        const initialSlugs = Array.from(
+          new Set([p.slug, resolvedVenueSlug].filter((s): s is string => Boolean(s)))
+        );
+        const venueNode: VenueNode = {
+          id: p.id,
+          slug: resolvedVenueSlug,
+          citySlug,
+          name: canonicalVenueName,
+          venueType,
+          city: cityName,
+          country: countryName,
+          countryCode,
+          streetAddress,
+          isMobileVessel: meta?.isMobileVessel,
+          vesselType: meta?.vesselType,
+          homeBasePlaceId: meta?.homeBasePlaceId,
+          latitude: p.latitude ?? meta?.latitude ?? null,
+          longitude: p.longitude ?? meta?.longitude ?? null,
+          venueAreas,
+          eventCount: dedupSet.size,
+          eventIds: Array.from(dedupSet),
+          mergedPlaceIds: p.id ? [p.id] : [],
+          mergedVenueIds: p.sourceTable === "venues" && p.id ? [p.id] : [],
+          mergedPlaceSlugs: initialSlugs,
+        };
+        venuesMap.set(venueDedupKey, venueNode);
 
-      const vList = cityVenuesMap.get(cityCityKey) || [];
-      vList.push(venueNode);
-      cityVenuesMap.set(cityCityKey, vList);
-    } else {
-      const existingVenue = venuesMap.get(venueDedupKey)!;
-      const dedupSet = venueDedupEventIdsMap.get(venueDedupKey) || new Set<string>();
-      currentVenueEventIds.forEach((id) => dedupSet.add(id));
-      venueDedupEventIdsMap.set(venueDedupKey, dedupSet);
-      existingVenue.eventCount = dedupSet.size;
-      existingVenue.eventIds = Array.from(dedupSet);
+        const vList = cityVenuesMap.get(cityCityKey) || [];
+        vList.push(venueNode);
+        cityVenuesMap.set(cityCityKey, vList);
+      } else {
+        const existingVenue = venuesMap.get(venueDedupKey)!;
+        const dedupSet = venueDedupEventIdsMap.get(venueDedupKey) || new Set<string>();
+        currentVenueEventIds.forEach((id) => dedupSet.add(id));
+        venueDedupEventIdsMap.set(venueDedupKey, dedupSet);
+        existingVenue.eventCount = dedupSet.size;
+        existingVenue.eventIds = Array.from(dedupSet);
 
-      if (p.id) {
-        if (!existingVenue.mergedPlaceIds) existingVenue.mergedPlaceIds = [];
-        if (!existingVenue.mergedPlaceIds.includes(p.id)) {
-          existingVenue.mergedPlaceIds.push(p.id);
-        }
-        if (p.sourceTable === "venues") {
-          if (!existingVenue.mergedVenueIds) existingVenue.mergedVenueIds = [];
-          if (!existingVenue.mergedVenueIds.includes(p.id)) {
-            existingVenue.mergedVenueIds.push(p.id);
+        if (p.id) {
+          if (!existingVenue.mergedPlaceIds) existingVenue.mergedPlaceIds = [];
+          if (!existingVenue.mergedPlaceIds.includes(p.id)) {
+            existingVenue.mergedPlaceIds.push(p.id);
+          }
+          if (p.sourceTable === "venues") {
+            if (!existingVenue.mergedVenueIds) existingVenue.mergedVenueIds = [];
+            if (!existingVenue.mergedVenueIds.includes(p.id)) {
+              existingVenue.mergedVenueIds.push(p.id);
+            }
           }
         }
-      }
-      for (const candidateSlug of [p.slug, resolvedVenueSlug]) {
-        if (candidateSlug) {
-          if (!existingVenue.mergedPlaceSlugs) existingVenue.mergedPlaceSlugs = [];
-          if (!existingVenue.mergedPlaceSlugs.includes(candidateSlug)) {
-            existingVenue.mergedPlaceSlugs.push(candidateSlug);
+        for (const candidateSlug of [p.slug, resolvedVenueSlug]) {
+          if (candidateSlug) {
+            if (!existingVenue.mergedPlaceSlugs) existingVenue.mergedPlaceSlugs = [];
+            if (!existingVenue.mergedPlaceSlugs.includes(candidateSlug)) {
+              existingVenue.mergedPlaceSlugs.push(candidateSlug);
+            }
           }
         }
-      }
 
-      if (!existingVenue.streetAddress && streetAddress) {
-        existingVenue.streetAddress = streetAddress;
-      }
-      if ((existingVenue.latitude == null || existingVenue.longitude == null) && p.latitude != null && p.longitude != null) {
-        existingVenue.latitude = p.latitude;
-        existingVenue.longitude = p.longitude;
-      }
-      if ((!existingVenue.venueAreas || existingVenue.venueAreas.length === 0) && venueAreas.length > 0) {
-        existingVenue.venueAreas = venueAreas;
-      }
-      if (!existingVenue.citySlug) {
-        existingVenue.citySlug = citySlug;
+        if (!existingVenue.streetAddress && streetAddress) {
+          existingVenue.streetAddress = streetAddress;
+        }
+        if ((existingVenue.latitude == null || existingVenue.longitude == null) && p.latitude != null && p.longitude != null) {
+          existingVenue.latitude = p.latitude;
+          existingVenue.longitude = p.longitude;
+        }
+        if ((!existingVenue.venueAreas || existingVenue.venueAreas.length === 0) && venueAreas.length > 0) {
+          existingVenue.venueAreas = venueAreas;
+        }
+        if (!existingVenue.citySlug) {
+          existingVenue.citySlug = citySlug;
+        }
       }
     }
 
     // Address Node (if physical street address exists and not mobile vessel)
     if (streetAddress && !isMobileVessel) {
-      const addrSlug = `${citySlug}-${sanitizePlaceSlug(streetAddress).slice(0, 30)}`;
       const addrKey = `${cityCityKey}::${streetAddress}`.toLowerCase();
 
       if (p.addressId) {
@@ -3637,17 +3801,30 @@ export async function getGeographicHierarchyStrict(
         addressIdsByKey.get(addrKey)!.add(p.addressId);
       }
 
+      const sourceAddressIds = Array.from(addressIdsByKey.get(addrKey) || []);
+      const addrSlug =
+        addressesMap.get(addrKey)?.slug ||
+        buildUniqueAddressSlug(citySlug, streetAddress, addrKey, sourceAddressIds, usedAddressSlugs);
+
       if (!addressEventIdsMap.has(addrKey)) {
         addressEventIdsMap.set(addrKey, new Set());
       }
       const addrEventSet = addressEventIdsMap.get(addrKey)!;
-      currentVenueEventIds.forEach((id) => addrEventSet.add(id));
+      currentVenueEventIds.forEach((id) => {
+        const evtRow = eventByIdMap.get(id);
+        if (!evtRow?.hasExplicitAddress) {
+          addrEventSet.add(id);
+        } else if (
+          (evtRow.addressId && sourceAddressIds.includes(evtRow.addressId)) ||
+          (evtRow.address && matchesStreetAddressIdentity(evtRow.address, streetAddress))
+        ) {
+          addrEventSet.add(id);
+        }
+      });
       const directAddrEvents = addressOnlyEventIdsMap.get(addrKey);
       if (directAddrEvents) {
         directAddrEvents.forEach((id) => addrEventSet.add(id));
       }
-
-      const sourceAddressIds = Array.from(addressIdsByKey.get(addrKey) || []);
 
       if (!addressesMap.has(addrKey)) {
         const addressNode: AddressNode = {
@@ -3661,8 +3838,9 @@ export async function getGeographicHierarchyStrict(
           countryCode,
           latitude: p.latitude ?? meta?.latitude ?? null,
           longitude: p.longitude ?? meta?.longitude ?? null,
-          venuesLocatedHere: [canonicalVenueName],
+          venuesLocatedHere: isVenueRow && canonicalVenueName ? [canonicalVenueName] : [],
           ...(sourceAddressIds.length > 0 ? { addressIds: sourceAddressIds } : {}),
+          eventIds: Array.from(addrEventSet),
           eventCount: addrEventSet.size,
         };
         addressesMap.set(addrKey, addressNode);
@@ -3672,12 +3850,13 @@ export async function getGeographicHierarchyStrict(
         cityAddressesMap.set(cityCityKey, aList);
       } else {
         const existing = addressesMap.get(addrKey)!;
-        if (!existing.venuesLocatedHere.includes(canonicalVenueName)) {
+        if (isVenueRow && canonicalVenueName && !existing.venuesLocatedHere.includes(canonicalVenueName)) {
           existing.venuesLocatedHere.push(canonicalVenueName);
         }
         if (sourceAddressIds.length > 0) {
           existing.addressIds = sourceAddressIds;
         }
+        existing.eventIds = Array.from(addrEventSet);
         existing.eventCount = addrEventSet.size;
       }
     }
@@ -3689,7 +3868,7 @@ export async function getGeographicHierarchyStrict(
       COUNTRY_CODE_MAP[countryName] ||
       (countryName.trim().length === 2 ? countryName.trim().toUpperCase() : "UN");
     const countrySlug = sanitizePlaceSlug(countryName);
-    const citySlug = getCanonicalCitySlug(countryName, cityName);
+    const citySlug = citiesMap.get(cityKey)?.slug || getCanonicalCitySlug(countryName, cityName);
 
     if (!countriesMap.has(countrySlug)) {
       countriesMap.set(countrySlug, {
@@ -3734,7 +3913,13 @@ export async function getGeographicHierarchyStrict(
 
     const sourceAddressIds = Array.from(addressIdsByKey.get(addrKey) || []);
     if (!addressesMap.has(addrKey)) {
-      const addrSlug = `${citySlug}-${sanitizePlaceSlug(streetAddress).slice(0, 30)}`;
+      const addrSlug = buildUniqueAddressSlug(
+        citySlug,
+        streetAddress,
+        addrKey,
+        sourceAddressIds,
+        usedAddressSlugs
+      );
       const addressNode: AddressNode = {
         id: `addr-${addrSlug}`,
         slug: addrSlug,
@@ -3748,6 +3933,7 @@ export async function getGeographicHierarchyStrict(
         longitude: null,
         venuesLocatedHere: [],
         ...(sourceAddressIds.length > 0 ? { addressIds: sourceAddressIds } : {}),
+        eventIds: Array.from(addrEventSet),
         eventCount: addrEventSet.size,
       };
       addressesMap.set(addrKey, addressNode);
@@ -3759,6 +3945,7 @@ export async function getGeographicHierarchyStrict(
       if (sourceAddressIds.length > 0) {
         existing.addressIds = sourceAddressIds;
       }
+      existing.eventIds = Array.from(addrEventSet);
       existing.eventCount = addrEventSet.size;
     }
   });
@@ -4067,7 +4254,10 @@ export async function getPlaceBySlug(
           placeType: "country",
           geographicLevel: "country",
         };
-        const eventsRes = await getEvents({ placeSlug: slug, limit: 100 }, supabase);
+        const eventsRes = await getEvents({ country: matchedCountry.name, limit: 100 }, supabase);
+        if (eventsRes.error) {
+          return { data: null, error: eventsRes.error };
+        }
         return { data: { place, events: sortDossierEvents([...(eventsRes.data || [])]) }, error: null };
       }
 
@@ -4084,7 +4274,13 @@ export async function getPlaceBySlug(
           placeType: "city",
           geographicLevel: "city",
         };
-        const eventsRes = await getEvents({ placeSlug: slug, limit: 100 }, supabase);
+        const eventsRes = await getEvents(
+          { country: matchedCity.country, city: matchedCity.name, limit: 100 },
+          supabase
+        );
+        if (eventsRes.error) {
+          return { data: null, error: eventsRes.error };
+        }
         return { data: { place, events: sortDossierEvents([...(eventsRes.data || [])]) }, error: null };
       }
 
@@ -4131,6 +4327,9 @@ export async function getPlaceBySlug(
           let page = 1;
           while (true) {
             const eventsRes = await getEvents({ placeSlug: qSlug, page, limit: 100 }, supabase);
+            if (eventsRes.error) {
+              return { data: null, error: eventsRes.error };
+            }
             if (!eventsRes.data || eventsRes.data.length === 0) break;
             for (const evt of eventsRes.data) {
               if (!seenFallbackEventIds.has(evt.id)) {
@@ -4140,6 +4339,36 @@ export async function getPlaceBySlug(
             }
             if (page >= (eventsRes.totalPages || 1)) break;
             page++;
+          }
+        }
+        if (matchedVenue.streetAddress && !matchedVenue.isMobileVessel) {
+          const addrEventsRes = await getEvents(
+            {
+              legacyAddressQuery: {
+                streetAddress: matchedVenue.streetAddress,
+                city: matchedVenue.city,
+                country: matchedVenue.country,
+              },
+              limit: 100,
+            },
+            supabase
+          );
+          if (addrEventsRes.error) {
+            return { data: null, error: addrEventsRes.error };
+          }
+          const targetVenueNorm = matchedVenue.name.trim().toLowerCase();
+          for (const evt of addrEventsRes.data || []) {
+            if (seenFallbackEventIds.has(evt.id) || !evt.venueName) continue;
+            const evtMeta = resolveMatchedPlaceMetadata({
+              venue: evt.venueName,
+              city: evt.city,
+              country: evt.country,
+            });
+            const evtCanonNorm = (evtMeta?.canonicalVenue || evt.venueName).trim().toLowerCase();
+            if (evtCanonNorm === targetVenueNorm) {
+              seenFallbackEventIds.add(evt.id);
+              mergedEvents.push(evt);
+            }
           }
         }
         return { data: { place, events: sortDossierEvents(mergedEvents) }, error: null };
@@ -4164,6 +4393,9 @@ export async function getPlaceBySlug(
         const seenAddrEvtIds = new Set<string>();
         if (matchedAddress.addressIds && matchedAddress.addressIds.length > 0) {
           const byIdsRes = await getEvents({ addressIds: matchedAddress.addressIds, limit: 100 }, supabase);
+          if (byIdsRes.error) {
+            return { data: null, error: byIdsRes.error };
+          }
           for (const evt of byIdsRes.data || []) {
             if (!seenAddrEvtIds.has(evt.id)) {
               seenAddrEvtIds.add(evt.id);
@@ -4182,10 +4414,46 @@ export async function getPlaceBySlug(
           },
           supabase
         );
+        if (legacyRes.error) {
+          return { data: null, error: legacyRes.error };
+        }
         for (const evt of legacyRes.data || []) {
           if (!seenAddrEvtIds.has(evt.id)) {
             seenAddrEvtIds.add(evt.id);
             mergedAddrEvents.push(evt);
+          }
+        }
+        const linkedVenues = hierarchy.allVenues.filter(
+          (ven) =>
+            !ven.isMobileVessel &&
+            Boolean(ven.streetAddress) &&
+            isSameHierarchyCity(ven.city, matchedAddress.city) &&
+            resolveCanonicalCountryName(ven.country).toLowerCase() ===
+              resolveCanonicalCountryName(matchedAddress.country).toLowerCase() &&
+            matchesStreetAddressIdentity(ven.streetAddress, matchedAddress.formattedAddress)
+        );
+        for (const linkedVen of linkedVenues) {
+          const venSlugs = Array.from(
+            new Set([linkedVen.slug, linkedVen.id, ...(linkedVen.mergedPlaceSlugs || [])].filter(Boolean))
+          );
+          for (const vSlug of venSlugs) {
+            const vRes = await getEvents({ placeSlug: vSlug, limit: 100 }, supabase);
+            if (vRes.error) {
+              return { data: null, error: vRes.error };
+            }
+            for (const evt of vRes.data || []) {
+              if (seenAddrEvtIds.has(evt.id)) continue;
+              const hasConflictingId = Boolean(
+                evt.addressId && !(matchedAddress.addressIds || []).includes(evt.addressId)
+              );
+              const hasConflictingStreet = Boolean(
+                evt.address && !matchesStreetAddressIdentity(evt.address, matchedAddress.formattedAddress)
+              );
+              if (!hasConflictingId && !hasConflictingStreet) {
+                seenAddrEvtIds.add(evt.id);
+                mergedAddrEvents.push(evt);
+              }
+            }
           }
         }
         return { data: { place, events: sortDossierEvents(mergedAddrEvents) }, error: null };
@@ -4197,10 +4465,20 @@ export async function getPlaceBySlug(
     let place: PlaceRecord | null = null;
     let targetMergedDedupKey: string | null = null;
     let targetMobileCanonicalNorm: string | null = null;
+    let targetCanonicalVenueNorm: string | null = null;
     const targetPlaceIds = new Set<string>();
     const targetVenueIds = new Set<string>();
+    const targetVenueAddressIds = new Set<string>();
     const targetAddressIds = new Set<string>();
-    const targetHierarchySlugs = new Set<string>();
+    const targetAddressLinkedVenueIds = new Set<string>();
+    const targetAddressLinkedPlaceIds = new Set<string>();
+    const targetAddressFallbackEventIds = new Set<string>();
+    const targetHierarchyLocations: Array<{
+      key: string;
+      country: string;
+      city?: string;
+      fallbackEventIds?: string[];
+    }> = [];
     let targetLegacyAddress: { streetAddress: string; city?: string; country?: string } | null = null;
 
     const [{ data: p, error: placeError }, { data: v, error: venueError }] = await Promise.all([
@@ -4213,12 +4491,19 @@ export async function getPlaceBySlug(
 
     if (p) {
       targetPlaceIds.add(p.id);
-      const vName = String(p.venue || p.city || "");
-      const meta = resolveMatchedPlaceMetadata({
-        venue: vName,
+      const isVenueRow = isVenuePlaceRecord({
+        venue: p.venue,
         city: p.city,
-        country: p.country,
+        placeType: p.place_type,
       });
+      const vName = String(p.venue || "");
+      const meta = isVenueRow
+        ? resolveMatchedPlaceMetadata({
+            venue: p.venue,
+            city: p.city,
+            country: p.country,
+          })
+        : undefined;
       const isMobile = Boolean(meta?.isMobileVessel);
       const resolvedRawCountry = p.country && p.country !== "Unknown" ? p.country : meta?.country || p.country;
       const countryName = resolveCanonicalCountryName(resolvedRawCountry);
@@ -4229,9 +4514,9 @@ export async function getPlaceBySlug(
       const canonicalVenueNorm = canonicalVenueName.toLowerCase();
       const streetAddress = isMobile ? null : (meta?.streetAddress || null);
       const normStreet = streetAddress ? sanitizePlaceSlug(streetAddress) : "";
-      const isVenueRow = Boolean(p.venue) || (p.place_type !== "city" && p.place_type !== "country");
 
       if (isVenueRow) {
+        targetCanonicalVenueNorm = canonicalVenueNorm || null;
         if (isMobile && canonicalVenueNorm) {
           targetMobileCanonicalNorm = canonicalVenueNorm;
         }
@@ -4277,6 +4562,9 @@ export async function getPlaceBySlug(
         country: country === "Unknown" ? null : country,
       });
       const isMobile = Boolean(meta?.isMobileVessel);
+      if (v.address_id && !isMobile) {
+        targetVenueAddressIds.add(v.address_id);
+      }
       const resolvedCountryName = resolveCanonicalCountryName(
         country !== "Unknown" ? country : meta?.country || country
       );
@@ -4289,6 +4577,7 @@ export async function getPlaceBySlug(
       const finalStreetAddress = isMobile ? null : (meta?.streetAddress || streetAddress);
       const normStreet = finalStreetAddress ? sanitizePlaceSlug(finalStreetAddress) : "";
 
+      targetCanonicalVenueNorm = canonicalVenueNorm || null;
       if (isMobile && canonicalVenueNorm) {
         targetMobileCanonicalNorm = canonicalVenueNorm;
       }
@@ -4315,7 +4604,20 @@ export async function getPlaceBySlug(
       const hierarchy = await getGeographicHierarchyStrict(supabase);
       const matchedCountry = hierarchy.allCountries.find((c) => c.slug === slug);
       if (matchedCountry) {
-        targetHierarchySlugs.add(matchedCountry.slug);
+        const countryTree = hierarchy.countries.find((c) => c.slug === matchedCountry.slug);
+        const countryResolvedIds = Array.from(
+          new Set(
+            (countryTree?.cities || []).flatMap((ct) => [
+              ...(ct.venues || []).flatMap((vn) => vn.eventIds || []),
+              ...(ct.addresses || []).flatMap((ad) => ad.eventIds || []),
+            ])
+          )
+        );
+        targetHierarchyLocations.push({
+          key: `country:${matchedCountry.slug}`,
+          country: matchedCountry.name,
+          fallbackEventIds: countryResolvedIds,
+        });
         place = {
           id: matchedCountry.id,
           slug: matchedCountry.slug,
@@ -4328,7 +4630,32 @@ export async function getPlaceBySlug(
       } else {
         const matchedCity = hierarchy.allCities.find((c) => c.slug === slug);
         if (matchedCity) {
-          targetHierarchySlugs.add(matchedCity.slug);
+          const cityResolvedIds = Array.from(
+            new Set([
+              ...hierarchy.allVenues
+                .filter(
+                  (vn) =>
+                    isSameHierarchyCity(vn.city, matchedCity.name) &&
+                    resolveCanonicalCountryName(vn.country).toLowerCase() ===
+                      resolveCanonicalCountryName(matchedCity.country).toLowerCase()
+                )
+                .flatMap((vn) => vn.eventIds || []),
+              ...hierarchy.allAddresses
+                .filter(
+                  (ad) =>
+                    isSameHierarchyCity(ad.city, matchedCity.name) &&
+                    resolveCanonicalCountryName(ad.country).toLowerCase() ===
+                      resolveCanonicalCountryName(matchedCity.country).toLowerCase()
+                )
+                .flatMap((ad) => ad.eventIds || []),
+            ])
+          );
+          targetHierarchyLocations.push({
+            key: `city:${matchedCity.slug}`,
+            country: matchedCity.country,
+            city: matchedCity.name,
+            fallbackEventIds: cityResolvedIds,
+          });
           place = {
             id: matchedCity.id,
             slug: matchedCity.slug,
@@ -4365,8 +4692,21 @@ export async function getPlaceBySlug(
             });
             const vIsMobile = Boolean(matchedVenue.isMobileVessel || vMeta?.isMobileVessel);
             const vCanonNorm = ((vMeta?.canonicalVenue) || matchedVenue.name).trim().toLowerCase();
+            targetCanonicalVenueNorm = vCanonNorm || null;
             if (vIsMobile && vCanonNorm) {
               targetMobileCanonicalNorm = vCanonNorm;
+            }
+            if (!vIsMobile && matchedVenue.streetAddress) {
+              const matchingAddrNode = hierarchy.allAddresses.find(
+                (a) =>
+                  isSameHierarchyCity(a.city, matchedVenue.city) &&
+                  resolveCanonicalCountryName(a.country).toLowerCase() ===
+                    resolveCanonicalCountryName(matchedVenue.country).toLowerCase() &&
+                  matchesStreetAddressIdentity(a.formattedAddress, matchedVenue.streetAddress)
+              );
+              for (const aId of matchingAddrNode?.addressIds || []) {
+                if (aId) targetVenueAddressIds.add(aId);
+              }
             }
             const vCityKey = buildHierarchyCityKey(
               resolveCanonicalCountryName(matchedVenue.country),
@@ -4394,6 +4734,29 @@ export async function getPlaceBySlug(
             if (matchedAddress) {
               for (const aId of matchedAddress.addressIds || []) {
                 if (aId) targetAddressIds.add(aId);
+              }
+              for (const eId of matchedAddress.eventIds || []) {
+                if (eId) targetAddressFallbackEventIds.add(eId);
+              }
+              const linkedVenues = hierarchy.allVenues.filter(
+                (ven) =>
+                  !ven.isMobileVessel &&
+                  Boolean(ven.streetAddress) &&
+                  isSameHierarchyCity(ven.city, matchedAddress.city) &&
+                  resolveCanonicalCountryName(ven.country).toLowerCase() ===
+                    resolveCanonicalCountryName(matchedAddress.country).toLowerCase() &&
+                  matchesStreetAddressIdentity(ven.streetAddress, matchedAddress.formattedAddress)
+              );
+              for (const linkedVen of linkedVenues) {
+                const venIds = new Set(linkedVen.mergedVenueIds || []);
+                for (const mvId of venIds) {
+                  if (mvId) targetAddressLinkedVenueIds.add(mvId);
+                }
+                for (const mpId of linkedVen.mergedPlaceIds || []) {
+                  if (mpId && !venIds.has(mpId)) {
+                    targetAddressLinkedPlaceIds.add(mpId);
+                  }
+                }
               }
               targetLegacyAddress = {
                 streetAddress: matchedAddress.formattedAddress,
@@ -4430,7 +4793,8 @@ export async function getPlaceBySlug(
       baseFilter: Omit<
         Parameters<typeof getEvents>[0],
         "page" | "limit"
-      >
+      >,
+      predicate?: (evt: EventRecord) => boolean
     ) => {
       if (!filterKey || executedFilterKeys.has(filterKey)) return;
       executedFilterKeys.add(filterKey);
@@ -4442,6 +4806,7 @@ export async function getPlaceBySlug(
         }
         if (!eventsResult.data || eventsResult.data.length === 0) break;
         for (const evt of eventsResult.data) {
+          if (predicate && !predicate(evt)) continue;
           if (!eventIdsSeen.has(evt.id)) {
             eventIdsSeen.add(evt.id);
             allEvents.push(evt);
@@ -4510,11 +4875,15 @@ export async function getPlaceBySlug(
       ]);
 
       for (const cand of candidatePlaces) {
-        const isCandVenue = Boolean(cand.venue) || (cand.place_type !== "city" && cand.place_type !== "country");
+        const isCandVenue = isVenuePlaceRecord({
+          venue: cand.venue,
+          city: cand.city,
+          placeType: cand.place_type,
+        });
         if (!isCandVenue) continue;
-        const candVenueName = String(cand.venue || cand.city || "").trim();
+        const candVenueName = String(cand.venue || "").trim();
         const candMeta = resolveMatchedPlaceMetadata({
-          venue: candVenueName,
+          venue: cand.venue,
           city: cand.city,
           country: cand.country,
         });
@@ -4600,6 +4969,9 @@ export async function getPlaceBySlug(
 
           if (candDedupKey === targetMergedDedupKey && candVenue.id) {
             targetVenueIds.add(candVenue.id);
+            if (candVenue.address_id && !candIsMobile) {
+              targetVenueAddressIds.add(candVenue.address_id);
+            }
           }
         }
       }
@@ -4611,18 +4983,124 @@ export async function getPlaceBySlug(
     for (const vId of targetVenueIds) {
       await fetchEventsByFilter(`venue:${vId}`, { venueId: vId });
     }
+
+    // Include events matched to this venue by resolved address using the same membership rules as the venue card
+    if (
+      targetMergedDedupKey &&
+      !targetMobileCanonicalNorm &&
+      targetCanonicalVenueNorm &&
+      place.streetAddress
+    ) {
+      const matchesTargetVenueMembership = (evt: EventRecord): boolean => {
+        if (!evt.venueName) return false;
+        if (place?.city && place.city !== "Unknown" && !isSameHierarchyCity(evt.city, place.city)) {
+          return false;
+        }
+        if (place?.country && place.country !== "Unknown") {
+          const evtCountry = resolveCanonicalCountryName(evt.country).toLowerCase();
+          const targetCountry = resolveCanonicalCountryName(place.country).toLowerCase();
+          if (evtCountry !== "unknown" && targetCountry !== "unknown" && evtCountry !== targetCountry) {
+            return false;
+          }
+        }
+        const evtMeta = resolveMatchedPlaceMetadata({
+          venue: evt.venueName,
+          city: evt.city,
+          country: evt.country,
+        });
+        const evtCanonNorm = ((evtMeta?.canonicalVenue) || evt.venueName).trim().toLowerCase();
+        if (evtCanonNorm !== targetCanonicalVenueNorm) return false;
+        if (evt.address && !matchesStreetAddressIdentity(evt.address, place!.streetAddress)) {
+          return false;
+        }
+        return true;
+      };
+
+      if (targetVenueAddressIds.size > 0) {
+        const venAddrIds = Array.from(targetVenueAddressIds);
+        await fetchEventsByFilter(
+          `venue-addresses:${venAddrIds.join(",")}`,
+          { addressIds: venAddrIds },
+          matchesTargetVenueMembership
+        );
+      }
+      await fetchEventsByFilter(
+        `venue-legacy-addr:${place.country || ""}::${place.city || ""}::${place.streetAddress}`,
+        {
+          legacyAddressQuery: {
+            streetAddress: place.streetAddress,
+            city: place.city,
+            country: place.country,
+          },
+        },
+        matchesTargetVenueMembership
+      );
+    }
+
     if (targetAddressIds.size > 0) {
       const addrIdsList = Array.from(targetAddressIds);
       await fetchEventsByFilter(`addresses:${addrIdsList.join(",")}`, { addressIds: addrIdsList });
     }
     if (targetLegacyAddress) {
       await fetchEventsByFilter(
-        `legacy-addr:${targetLegacyAddress.city || ""}::${targetLegacyAddress.streetAddress}`,
+        `legacy-addr:${targetLegacyAddress.country || ""}::${targetLegacyAddress.city || ""}::${targetLegacyAddress.streetAddress}`,
         { legacyAddressQuery: targetLegacyAddress }
       );
     }
-    for (const hSlug of targetHierarchySlugs) {
-      await fetchEventsByFilter(`hierarchy-slug:${hSlug}`, { placeSlug: hSlug });
+    if (targetAddressLinkedVenueIds.size > 0 || targetAddressLinkedPlaceIds.size > 0) {
+      const hasNoConflictingAddressOverride = (evt: EventRecord): boolean => {
+        if (evt.addressId && !targetAddressIds.has(evt.addressId)) {
+          return false;
+        }
+        if (evt.address && place?.streetAddress && !matchesStreetAddressIdentity(evt.address, place.streetAddress)) {
+          return false;
+        }
+        return true;
+      };
+      for (const lvId of targetAddressLinkedVenueIds) {
+        await fetchEventsByFilter(
+          `addr-linked-venue:${lvId}`,
+          { venueId: lvId },
+          hasNoConflictingAddressOverride
+        );
+      }
+      for (const lpId of targetAddressLinkedPlaceIds) {
+        await fetchEventsByFilter(
+          `addr-linked-place:${lpId}`,
+          { placeId: lpId },
+          hasNoConflictingAddressOverride
+        );
+      }
+    }
+    if (targetAddressFallbackEventIds.size > 0) {
+      const missingAddrIds = Array.from(targetAddressFallbackEventIds).filter((id) => !eventIdsSeen.has(id));
+      if (missingAddrIds.length > 0) {
+        const hydrated = await getEventsByIds(missingAddrIds, supabase);
+        for (const evt of hydrated) {
+          if (!eventIdsSeen.has(evt.id)) {
+            eventIdsSeen.add(evt.id);
+            allEvents.push(evt);
+          }
+        }
+      }
+    }
+    for (const loc of targetHierarchyLocations) {
+      await fetchEventsByFilter(
+        loc.key,
+        loc.city ? { country: loc.country, city: loc.city } : { country: loc.country }
+      );
+      if (loc.fallbackEventIds && loc.fallbackEventIds.length > 0) {
+        const missingLocIds = loc.fallbackEventIds.filter((id) => !eventIdsSeen.has(id));
+        if (missingLocIds.length > 0) {
+          const hydrated = await getEventsByIds(missingLocIds, supabase);
+          for (const evt of hydrated) {
+            if (!eventIdsSeen.has(evt.id)) {
+              eventIdsSeen.add(evt.id);
+              allEvents.push(evt);
+            }
+          }
+        }
+      }
     }
 
     sortDossierEvents(allEvents);

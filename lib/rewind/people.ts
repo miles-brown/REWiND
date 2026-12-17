@@ -245,11 +245,16 @@ function mapDatabasePerson(p: Record<string, unknown>): PersonRecord {
 export async function getPeopleWithStatus(params: { limit?: number } = {}): Promise<{ data: PersonRecord[]; error: string | null }> {
   try {
     const supabase = await createClient();
+    const getPublishedFallbackList = () =>
+      masterPeopleSeed
+        .filter((p) => p.publicationStatus === "published")
+        .map(mapFallbackPerson);
+
     if (!supabase) {
       if (process.env.NODE_ENV === "production") {
         return { data: [], error: "Supabase client unavailable in production" };
       }
-      const fallbackList = masterPeopleSeed.map(mapFallbackPerson);
+      const fallbackList = getPublishedFallbackList();
       return { data: params.limit ? fallbackList.slice(0, params.limit) : fallbackList, error: null };
     }
 
@@ -266,7 +271,7 @@ export async function getPeopleWithStatus(params: { limit?: number } = {}): Prom
         if (process.env.NODE_ENV === "production") {
           return { data: [], error: error.message };
         }
-        const fallbackList = masterPeopleSeed.map(mapFallbackPerson);
+        const fallbackList = getPublishedFallbackList();
         return { data: params.limit ? fallbackList.slice(0, params.limit) : fallbackList, error: null };
       }
       return { data: (data || []).map((p) => mapDatabasePerson(p as Record<string, unknown>)), error: null };
@@ -287,7 +292,7 @@ export async function getPeopleWithStatus(params: { limit?: number } = {}): Prom
         if (process.env.NODE_ENV === "production") {
           return { data: [], error: error.message };
         }
-        const fallbackList = masterPeopleSeed.map(mapFallbackPerson);
+        const fallbackList = getPublishedFallbackList();
         return { data: params.limit ? fallbackList.slice(0, params.limit) : fallbackList, error: null };
       }
       if (!data || data.length === 0) break;
@@ -300,7 +305,9 @@ export async function getPeopleWithStatus(params: { limit?: number } = {}): Prom
     if (process.env.NODE_ENV === "production") {
       return { data: [], error: err instanceof Error ? err.message : "Database error" };
     }
-    const fallbackList = masterPeopleSeed.map(mapFallbackPerson);
+    const fallbackList = masterPeopleSeed
+      .filter((p) => p.publicationStatus === "published")
+      .map(mapFallbackPerson);
     return { data: params.limit ? fallbackList.slice(0, params.limit) : fallbackList, error: null };
   }
 }
@@ -331,7 +338,9 @@ export async function getPersonBySlugWithStatus(
         if (process.env.NODE_ENV === "production") {
           return { data: null, error: error.message };
         }
-        const fb = masterPeopleSeed.find((x) => x.slug === slug || x.id === slug);
+        const fb = masterPeopleSeed.find(
+          (x) => (x.slug === slug || x.id === slug) && x.publicationStatus === "published"
+        );
         return { data: fb ? mapFallbackPerson(fb) : null, error: null };
       }
 

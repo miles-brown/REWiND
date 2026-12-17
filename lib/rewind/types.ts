@@ -370,6 +370,7 @@ export interface EventRecord {
   venueName?: string | null;
   subvenue?: string | null;
   address?: string | null;
+  addressId?: string | null;
   platform?: string | null;
   latitude?: number | null;
   longitude?: number | null;
@@ -880,6 +881,7 @@ export interface AddressNode {
   longitude?: number | null;
   venuesLocatedHere: string[];
   addressIds?: string[];
+  eventIds?: string[];
   eventCount: number;
 }
 
@@ -1006,6 +1008,8 @@ export interface EventFilters {
   year?: string;
   personSlug?: string;
   placeSlug?: string;
+  country?: string;
+  city?: string;
   placeId?: string;
   venueId?: string;
   addressIds?: string[];

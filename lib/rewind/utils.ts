@@ -312,11 +312,50 @@ export function extractPersonNameParts(person: {
 import type { EventRecord, PersonAward, PersonRecord } from "./types";
 
 const GENERIC_HONOR_STOPWORDS = new Set([
-  "award", "awarded", "citation", "commendation", "conferred", "decorated",
-  "decoration", "distinguished", "for", "from", "honor", "honour", "honors",
-  "honours", "medal", "merit", "national", "order", "prize", "recognition",
-  "recipient", "service", "services", "state", "the", "with", "and", "during",
+  "academic", "achievement", "achievements", "alliance", "american", "and",
+  "architectural", "architecture", "award", "awarded", "awards", "bravery",
+  "british", "ceremony", "citation", "civil", "civilian", "commander",
+  "commendation", "committee", "companion", "conferred", "congress",
+  "congressional", "contributions", "cooperation", "council", "counter",
+  "courage", "cross", "cultural", "culture", "decorated", "decoration",
+  "defense", "democratic", "department", "diplomacy", "diplomatic",
+  "director", "distinguished", "during", "economic", "economics",
+  "education", "educational", "efforts", "engineering", "environment",
+  "environmental", "excellence", "extraordinary", "fellow", "fellowship",
+  "first", "flight", "for", "foreign", "foundation", "freedom", "from",
+  "friendship", "gallantry", "global", "gold", "government", "grand",
+  "great", "highest", "historic", "historical", "honor", "honors", "honour",
+  "honours", "hostage", "hostages", "human", "humanitarian", "institute",
+  "international", "israel", "israeli", "journalism", "justice", "knight",
+  "leader", "leadership", "liberty", "liberties", "lifetime", "literary",
+  "literature", "medal", "medals", "medical", "medicine", "member", "merit",
+  "middle", "military", "minister", "ministry", "modern", "most", "nation",
+  "national", "nations", "noble", "operation", "operations", "order",
+  "orders", "peace", "people", "political", "present", "presented", "press",
+  "president", "presidential", "prime", "prize", "prizes", "public",
+  "received", "recipient", "recognition", "republic", "rescue", "rights",
+  "royal", "scholarship", "science", "scientific", "security", "senior",
+  "service", "services", "society", "special", "state", "statecraft",
+  "states", "statesmanship", "support", "supreme", "terrorist", "terrorism",
+  "the", "trophy", "united", "valor", "valour", "visionary", "with",
+  "world", "years",
 ]);
+
+function extractAwardClassNouns(text: string): Set<string> {
+  const classes = new Set<string>();
+  const words = text.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/);
+  for (const w of words) {
+    if (w === "award" || w === "awards") classes.add("award");
+    else if (w === "medal" || w === "medals") classes.add("medal");
+    else if (w === "prize" || w === "prizes") classes.add("prize");
+    else if (w === "order" || w === "orders") classes.add("order");
+    else if (w === "cross" || w === "crosses") classes.add("cross");
+    else if (w === "trophy" || w === "trophies") classes.add("trophy");
+    else if (w === "fellowship" || w === "fellowships") classes.add("fellowship");
+    else if (w === "scholarship" || w === "scholarships") classes.add("scholarship");
+  }
+  return classes;
+}
 
 /**
  * Filters structured awards to exclude honors already represented in milestones,
@@ -342,16 +381,16 @@ export function filterDistinctAwards<T extends Partial<PersonAward> & { title?: 
     const aYear = String(award.awardYear ?? award.yearReceived ?? "").trim().slice(0, 4);
     const hasValidAwardYear = /^\d{4}$/.test(aYear);
     const aCitation = (award.citationReason || award.citation || "").toLowerCase().trim();
-    const awardNameTokens = aName
+    const awardNameWords = aName.replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(Boolean);
+    const awardNameTokens = awardNameWords.filter(
+      (tok) => tok.length >= 4 && !GENERIC_HONOR_STOPWORDS.has(tok)
+    );
+    const awardSpecificTokens = `${aName} ${aCitation}`
       .replace(/[^a-z0-9\s]/g, " ")
       .split(/\s+/)
-      .filter((tok) => tok.length >= 4 && !GENERIC_HONOR_STOPWORDS.has(tok));
-    const awardTokens = `${aName} ${aCitation}`
-      .replace(/[^a-z0-9\s]/g, " ")
-      .split(/\s+/)
-      .filter((tok) => tok.length >= 4 && !GENERIC_HONOR_STOPWORDS.has(tok));
+      .filter((tok) => (tok.length >= 4 || /^\d{2,}$/.test(tok)) && !GENERIC_HONOR_STOPWORDS.has(tok));
     const escapedNameRegex =
-      aName.includes(" ") && awardNameTokens.length >= 1
+      aName.includes(" ") && (awardNameTokens.length >= 1 || awardNameWords.length >= 3)
         ? new RegExp(`(^|[^a-z0-9])${aName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z0-9]|$)`, "i")
         : null;
 
@@ -375,25 +414,52 @@ export function filterDistinctAwards<T extends Partial<PersonAward> & { title?: 
       const mTitle = (m.title || "").toLowerCase().trim();
       if (aName && mTitle === aName) return true;
 
-      // Match same-year composite honor milestone titles that explicitly name a multi-word decoration verbatim
+      // Match same-year composite honor milestone titles that explicitly name a full decoration verbatim
       if (m.category === "honor" && escapedNameRegex && escapedNameRegex.test(mTitle)) {
         return true;
       }
 
-      if (m.category === "honor") {
-        const mText = `${mTitle} ${(m.description || "").toLowerCase()}`;
-        if (aName && mText.includes(aName)) return true;
-        const mTokenSet = new Set(
-          mText
+      // Require specific decoration-name or named-incident evidence (never two shared generic words alone)
+      if (m.category === "honor" && awardSpecificTokens.length > 0) {
+        const awardClasses = extractAwardClassNouns(aName);
+        const milestoneClasses = extractAwardClassNouns(mTitle);
+        if (awardClasses.size > 0 && milestoneClasses.size > 0) {
+          let sharesAwardClass = false;
+          for (const cls of awardClasses) {
+            if (milestoneClasses.has(cls)) {
+              sharesAwardClass = true;
+              break;
+            }
+          }
+          if (!sharesAwardClass) {
+            return false;
+          }
+        }
+
+        const mTitleTokenSet = new Set(
+          mTitle
             .replace(/[^a-z0-9\s]/g, " ")
             .split(/\s+/)
-            .filter((tok) => tok.length >= 4 && !GENERIC_HONOR_STOPWORDS.has(tok))
+            .filter((tok) => (tok.length >= 4 || /^\d{2,}$/.test(tok)) && !GENERIC_HONOR_STOPWORDS.has(tok))
         );
-        let sharedCount = 0;
-        for (const tok of new Set(awardTokens)) {
-          if (mTokenSet.has(tok)) sharedCount++;
+        let sharedDecorationNameCount = 0;
+        for (const tok of new Set(awardNameTokens)) {
+          if (mTitleTokenSet.has(tok)) sharedDecorationNameCount++;
         }
-        if (sharedCount >= 2) return true;
+        if (sharedDecorationNameCount >= 2) {
+          return true;
+        }
+        let sharedSpecificCount = 0;
+        let hasNumericDesignatorMatch = false;
+        for (const tok of new Set(awardSpecificTokens)) {
+          if (mTitleTokenSet.has(tok)) {
+            sharedSpecificCount++;
+            if (/^\d{2,}$/.test(tok)) hasNumericDesignatorMatch = true;
+          }
+        }
+        if (sharedSpecificCount >= 2 && (sharedDecorationNameCount >= 1 || hasNumericDesignatorMatch)) {
+          return true;
+        }
       }
       return false;
     });
@@ -541,35 +607,104 @@ export function sanitizePlaceSlug(str: string): string {
   );
 }
 
+function foldLocationDiacritics(str: string): string {
+  return str
+    .toLowerCase()
+    .trim()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/ð/g, "d")
+    .replace(/þ/g, "th")
+    .replace(/æ/g, "ae")
+    .replace(/œ/g, "oe")
+    .replace(/ß/g, "ss");
+}
+
 /**
  * Deterministically computes the canonical city slug for a given country and city.
  * Normalizes city aliases (e.g. "Washington", "Washington DC", "Washington, D.C." -> "washington-d-c")
+ * and folds diacritics (e.g. "Zürich" and "Zurich" -> "switzerland-zurich")
  * so client filters and server hierarchy nodes produce identical slugs.
  */
 export function getCanonicalCitySlug(country?: string | null, city?: string | null): string {
-  const rawCountry = (country || "unknown").toLowerCase().trim();
+  const rawCountry = foldLocationDiacritics(country || "unknown");
   const countrySlug = sanitizePlaceSlug(rawCountry);
-  const rawCity = (city || "unknown").toLowerCase().trim();
-  let normalizedCity = rawCity.replace(/,\s*(?:[a-z]{2}|[a-z]+)$/i, "").trim();
+  const rawCity = (city || "unknown").trim();
+  const strippedSuffix = rawCity.replace(/,\s*(?:[A-Z]{2}|[A-Z][a-z]+)$/i, "").trim();
+  let normalizedCity = foldLocationDiacritics(strippedSuffix || "unknown");
+  const cleanedAliasKey = normalizedCity.replace(/[.,]/g, " ").replace(/\s+/g, " ").trim();
+
   if (
     normalizedCity === "washington" ||
-    normalizedCity === "washington dc" ||
-    normalizedCity === "washington, dc" ||
-    normalizedCity === "washington, d.c." ||
-    normalizedCity === "washington d.c." ||
-    normalizedCity === "district of columbia"
+    cleanedAliasKey === "washington dc" ||
+    cleanedAliasKey === "washington d c" ||
+    cleanedAliasKey === "district of columbia"
   ) {
     normalizedCity = "washington-d-c";
-  } else if (normalizedCity === "reykjavík") {
+  } else if (normalizedCity === "reykjavik") {
     normalizedCity = "reykjavik";
-  } else if (normalizedCity === "keflavík") {
+  } else if (normalizedCity === "keflavik") {
     normalizedCity = "keflavik";
-  } else if (normalizedCity === "lod area") {
+  } else if (cleanedAliasKey === "lod area") {
     normalizedCity = "lod";
   } else if (normalizedCity === "wye") {
     normalizedCity = "queenstown";
-  } else if (normalizedCity === "nyc" || normalizedCity === "new york") {
+  } else if (
+    normalizedCity === "nyc" ||
+    cleanedAliasKey === "new york" ||
+    cleanedAliasKey === "new york city"
+  ) {
     normalizedCity = "new-york-city";
+  } else if (normalizedCity === "la" || cleanedAliasKey === "los angeles") {
+    normalizedCity = "los-angeles";
+  } else if (normalizedCity === "westminster" || cleanedAliasKey === "city of westminster") {
+    normalizedCity = "london";
+  } else if (
+    cleanedAliasKey === "the hague" ||
+    normalizedCity === "'s-gravenhage" ||
+    cleanedAliasKey === "s-gravenhage" ||
+    cleanedAliasKey === "den haag"
+  ) {
+    normalizedCity = "the-hague";
   }
   return `${countrySlug}-${sanitizePlaceSlug(normalizedCity)}`;
+}
+
+function stripTrailingPostalSuffix(segment: string): string {
+  return segment
+    .replace(/^(.+[a-z.])\s+(?:[a-z]{1,2}\d[a-z\d]?\s*\d[a-z]{2}|\d{5}(?:-\d{4})?)$/i, "$1")
+    .trim();
+}
+
+/**
+ * Compares two street address strings by normalized street identity rather than substring containment,
+ * keeping distinct street numbers (e.g. "10" vs "110", "Bahnhofstrasse 1" vs "Bahnhofstrasse 10") separate
+ * while supporting legacy comma- or postcode-suffixed address records.
+ */
+export function matchesStreetAddressIdentity(
+  candidateAddress?: string | null,
+  targetStreetAddress?: string | null
+): boolean {
+  if (!candidateAddress || !targetStreetAddress) return false;
+  const normCandFull = foldLocationDiacritics(candidateAddress).replace(/\s+/g, " ").trim();
+  const normTargetFull = foldLocationDiacritics(targetStreetAddress).replace(/\s+/g, " ").trim();
+  if (!normCandFull || !normTargetFull) return false;
+
+  const coreCandFull = stripTrailingPostalSuffix(normCandFull);
+  const coreTargetFull = stripTrailingPostalSuffix(normTargetFull);
+  if (coreCandFull === coreTargetFull) return true;
+
+  // Support comma-delimited postal/locality suffixes on candidate (e.g. "10 Downing Street, SW1A 2AA")
+  if (normCandFull.startsWith(`${normTargetFull},`) || coreCandFull.startsWith(`${coreTargetFull},`)) {
+    return true;
+  }
+
+  if (!normTargetFull.includes(",") && normCandFull.includes(",")) {
+    const candFirstSegment = stripTrailingPostalSuffix(normCandFull.split(",")[0].trim());
+    if (candFirstSegment && candFirstSegment === coreTargetFull) {
+      return true;
+    }
+  }
+
+  return false;
 }

@@ -8,6 +8,7 @@ export interface MilestoneSeed {
   description: string;
   metricOrStat: string;
   sourceId?: string;
+  awardIds?: string[];
 }
 
 export const milestonesSeed: MilestoneSeed[] = [
@@ -20,7 +21,8 @@ export const milestonesSeed: MilestoneSeed[] = [
     date: "1972-05-09",
     year: 1972,
     description: "Led Sayeret Matkal assault team storming hijacked aircraft at Lod Airport, sustaining a gunshot wound during the successful rescue of 100 passengers.",
-    metricOrStat: "100 Hostages Rescued"
+    metricOrStat: "100 Hostages Rescued",
+    awardIds: ["awd-netanyahu-1"]
   },
   {
     id: "mlst-netanyahu-1984-un-address",

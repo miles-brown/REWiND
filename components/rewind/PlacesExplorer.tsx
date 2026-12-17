@@ -449,6 +449,10 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
 
     const filterSuffix = filterParts.length > 0 ? ` (${filterParts.join(", ")})` : "";
 
+    if (mapLayout === "map") {
+      return `Full venue map view: showing ${filteredVenues.filter((v) => v.latitude != null && v.longitude != null).length} mapped venues${filterSuffix}.`;
+    }
+
     switch (activeTab) {
       case "tree":
         return `Hierarchy tree view: showing ${filteredTree.length} countries${filterSuffix}.`;
@@ -464,11 +468,12 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
         return `Geographic gazetteer updated${filterSuffix}.`;
     }
   }, [
+    mapLayout,
     activeTab,
     filteredTree.length,
     filteredCountries.length,
     filteredCities.length,
-    filteredVenues.length,
+    filteredVenues,
     filteredAddresses.length,
     selectedCountry,
     selectedCity,
@@ -604,58 +609,64 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
       <div className="places-toolbar">
         {/* Tier Tabs & Map Layout Controls */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
-          <div className="tier-tab-group border-b-0 pb-0" role="tablist" aria-label="Geographic Levels">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "tree"}
-              className={`tier-tab ${activeTab === "tree" ? "active" : ""}`}
-              onClick={() => setActiveTab("tree")}
-            >
-              <Layers size={15} aria-hidden="true" />
-              <span>Tree Hierarchy</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "countries"}
-              className={`tier-tab ${activeTab === "countries" ? "active" : ""}`}
-              onClick={() => setActiveTab("countries")}
-            >
-              <Globe2 size={15} aria-hidden="true" />
-              <span>Countries ({summary.totalCountries})</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "cities"}
-              className={`tier-tab ${activeTab === "cities" ? "active" : ""}`}
-              onClick={() => setActiveTab("cities")}
-            >
-              <Building2 size={15} aria-hidden="true" />
-              <span>Cities ({summary.totalCities})</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "venues"}
-              className={`tier-tab ${activeTab === "venues" ? "active" : ""}`}
-              onClick={() => setActiveTab("venues")}
-            >
-              <Building size={15} aria-hidden="true" />
-              <span>Venues ({summary.totalVenues})</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "addresses"}
-              className={`tier-tab ${activeTab === "addresses" ? "active" : ""}`}
-              onClick={() => setActiveTab("addresses")}
-            >
-              <MapPin size={15} aria-hidden="true" />
-              <span>Street Addresses ({summary.totalAddresses})</span>
-            </button>
-          </div>
+          {mapLayout !== "map" ? (
+            <div className="tier-tab-group border-b-0 pb-0" role="tablist" aria-label="Geographic Levels">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "tree"}
+                className={`tier-tab ${activeTab === "tree" ? "active" : ""}`}
+                onClick={() => setActiveTab("tree")}
+              >
+                <Layers size={15} aria-hidden="true" />
+                <span>Tree Hierarchy</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "countries"}
+                className={`tier-tab ${activeTab === "countries" ? "active" : ""}`}
+                onClick={() => setActiveTab("countries")}
+              >
+                <Globe2 size={15} aria-hidden="true" />
+                <span>Countries ({summary.totalCountries})</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "cities"}
+                className={`tier-tab ${activeTab === "cities" ? "active" : ""}`}
+                onClick={() => setActiveTab("cities")}
+              >
+                <Building2 size={15} aria-hidden="true" />
+                <span>Cities ({summary.totalCities})</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "venues"}
+                className={`tier-tab ${activeTab === "venues" ? "active" : ""}`}
+                onClick={() => setActiveTab("venues")}
+              >
+                <Building size={15} aria-hidden="true" />
+                <span>Venues ({summary.totalVenues})</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "addresses"}
+                className={`tier-tab ${activeTab === "addresses" ? "active" : ""}`}
+                onClick={() => setActiveTab("addresses")}
+              >
+                <MapPin size={15} aria-hidden="true" />
+                <span>Street Addresses ({summary.totalAddresses})</span>
+              </button>
+            </div>
+          ) : (
+            <div className="text-xs font-mono uppercase tracking-wider text-slate-300">
+              Full Venue Map ({mapEvents.length} Mapped Venues)
+            </div>
+          )}
 
           <div className="places-layout-controls" role="group" aria-label="Map Layout Mode">
             <button
@@ -663,8 +674,8 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
               aria-pressed={mapLayout === "split"}
               className={`places-layout-btn ${mapLayout === "split" ? "active" : ""}`}
               onClick={() => setMapLayout("split")}
-              title="Split View: Scroll list while map stays pinned"
-              aria-label="Split View with Sticky Map"
+              title="Split Map: Scroll list while map stays pinned"
+              aria-label="Split Map with sticky map"
             >
               <Columns2 size={14} aria-hidden="true" />
               <span>Split Map</span>
@@ -758,8 +769,8 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
               </select>
             </div>
 
-            {/* Venue Type Filter (for venues and tree) */}
-            {(activeTab === "venues" || activeTab === "tree") && (
+            {/* Venue Type Filter (for venues, tree, and full map) */}
+            {(mapLayout === "map" || activeTab === "venues" || activeTab === "tree") && (
               <div className="filter-select-wrapper">
                 <label htmlFor={venueTypeFilterId} className="sr-only">Filter by Venue Type</label>
                 <select
@@ -870,7 +881,7 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
               <h3 className="text-base font-bold text-slate-100 mt-1">{selectedVenue.name}</h3>
               <p className="text-xs text-slate-400 mt-0.5">📍 {selectedVenue.city}, {selectedVenue.country}</p>
               {selectedVenue.streetAddress && (
-                <p className="text-xs text-slate-500 mt-1 font-mono">Address: {selectedVenue.streetAddress}</p>
+                <p className="venue-preview-address text-xs text-slate-300 mt-1 font-mono">Address: {selectedVenue.streetAddress}</p>
               )}
             </div>
           )}
@@ -971,10 +982,13 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
                                               <span>{city.venues.length} {city.venues.length === 1 ? "Venue" : "Venues"}</span>
                                               <span>·</span>
                                               <span>{city.addresses.length} {city.addresses.length === 1 ? "Address" : "Addresses"}</span>
-                                              {city.latitude && city.longitude && (
+                                              {city.latitude != null && city.longitude != null && (
                                                 <>
                                                   <span>·</span>
-                                                  <span className="coord-text">{city.latitude.toFixed(4)}°, {city.longitude.toFixed(4)}°</span>
+                                                  <span className="coord-text">
+                                                    {Math.abs(city.latitude).toFixed(4)}° {city.latitude >= 0 ? "N" : "S"},{" "}
+                                                    {Math.abs(city.longitude).toFixed(4)}° {city.longitude >= 0 ? "E" : "W"}
+                                                  </span>
                                                 </>
                                               )}
                                             </div>
@@ -1253,10 +1267,13 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
                           </div>
                         </div>
 
-                        {city.latitude && city.longitude && (
+                        {city.latitude != null && city.longitude != null && (
                           <div className="coords-strip">
                             <Compass size={12} />
-                            <span>{city.latitude.toFixed(4)}° N, {city.longitude.toFixed(4)}° E</span>
+                            <span>
+                              {Math.abs(city.latitude).toFixed(4)}° {city.latitude >= 0 ? "N" : "S"},{" "}
+                              {Math.abs(city.longitude).toFixed(4)}° {city.longitude >= 0 ? "E" : "W"}
+                            </span>
                           </div>
                         )}
 
@@ -1346,8 +1363,11 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
                             <div className="venue-street-address-box unlinked">
                               <MapPin size={14} className="address-pin-icon" />
                               <div>
-                                <small>Physical Address:</small>
-                                <p>Central Municipal Jurisdiction, {venue.city}</p>
+                                <small>Physical Street Address:</small>
+                                <p>Street address not documented</p>
+                                {venue.city && venue.city !== "Unknown" && (
+                                  <small className="mt-0.5">Municipality / City: {venue.city}</small>
+                                )}
                               </div>
                             </div>
                           )}
@@ -1526,7 +1546,7 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
                   <h4 className="text-sm font-bold text-slate-100 truncate">{selectedVenue.name}</h4>
                   <p className="text-xs text-slate-400 truncate">📍 {selectedVenue.city}, {selectedVenue.country}</p>
                   {selectedVenue.streetAddress && (
-                    <p className="text-[11px] text-slate-500 truncate">{selectedVenue.streetAddress}</p>
+                    <p className="venue-preview-address text-[11px] text-slate-300 truncate">{selectedVenue.streetAddress}</p>
                   )}
                 </div>
               )}

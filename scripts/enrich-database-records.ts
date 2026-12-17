@@ -112,7 +112,14 @@ async function main() {
   console.log(`   ✅ Events updated: ${evtStats[0].with_venue}/${evtStats[0].total} linked to venues (Null venue: ${evtStats[0].null_venue}).`);
   console.log(`   ✅ Event Descriptions: ${evtStats[0].with_desc}/${evtStats[0].total} populated (Null desc: ${evtStats[0].null_desc}).`);
 
-  // 5. Synchronize People (Demographics, Inclusion Basis, Rationale, Royal Aliases, Statesmen)
+  // 5. Synchronize Coverage Programmes & People (Demographics, Inclusion Basis, Rationale, Royal Aliases, Statesmen)
+  if (sqls.programmesSql.length > 0) {
+    await sql.begin(async (tx) => {
+      for (const stmt of sqls.programmesSql) {
+        await tx.unsafe(stmt);
+      }
+    });
+  }
   console.log(`\n👤 5. Synchronizing ${sqls.peopleSql.length} People demographic & inclusion updates...`);
   await sql.begin(async (tx) => {
     for (const stmt of sqls.peopleSql) {

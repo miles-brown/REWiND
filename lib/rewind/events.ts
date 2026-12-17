@@ -5,7 +5,14 @@ import { sourcesCorpus } from "@/data/seeds/sources-corpus";
 import { mapDatabaseSource } from "./sources";
 import { normalizeIsoDate } from "./dates";
 import { escapePostgrestValue } from "./search";
-import { resolveGazetteerCoordinates } from "./places";
+import {
+  getCountryMatchVariants,
+  getHierarchyCityVariants,
+  isSameHierarchyCity,
+  resolveCanonicalCountryName,
+  resolveGazetteerCoordinates,
+} from "./places";
+import { matchesStreetAddressIdentity } from "./utils";
 import type {
   AttendanceMode,
   Confidence,
@@ -414,18 +421,38 @@ export function getFallbackEventsResult(params: EventFilters = {}): PaginatedRes
     );
   }
 
-  if (params.placeId) {
+  if (params.placeId !== undefined) {
     if (!/^[a-zA-Z0-9_-]+$/.test(params.placeId)) {
       return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
     }
     filtered = filtered.filter((e) => (e as { placeId?: string | null }).placeId === params.placeId);
   }
 
-  if (params.venueId) {
+  if (params.venueId !== undefined) {
     if (!/^[a-zA-Z0-9_-]+$/.test(params.venueId)) {
       return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
     }
     filtered = filtered.filter((e) => (e as { venueId?: string | null }).venueId === params.venueId);
+  }
+
+  if (params.country !== undefined) {
+    const rawCountry = params.country.trim();
+    const canonCountry = resolveCanonicalCountryName(rawCountry);
+    if (!rawCountry || canonCountry === "Unknown") {
+      return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
+    }
+    const targetCountryNorm = canonCountry.toLowerCase();
+    filtered = filtered.filter(
+      (e) => resolveCanonicalCountryName(e.country).toLowerCase() === targetCountryNorm
+    );
+  }
+
+  if (params.city !== undefined) {
+    const rawCity = params.city.trim();
+    if (!rawCity || rawCity === "Unknown") {
+      return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
+    }
+    filtered = filtered.filter((e) => isSameHierarchyCity(e.city, rawCity));
   }
 
   if (params.addressIds) {
@@ -441,16 +468,28 @@ export function getFallbackEventsResult(params: EventFilters = {}): PaginatedRes
   }
 
   if (params.legacyAddressQuery) {
-    const streetTerm = params.legacyAddressQuery.streetAddress.trim().toLowerCase();
-    const cityTerm = (params.legacyAddressQuery.city || "").trim().toLowerCase();
+    const streetTerm = params.legacyAddressQuery.streetAddress.trim();
+    const rawCity = (params.legacyAddressQuery.city || "").trim();
+    const rawCountry = (params.legacyAddressQuery.country || "").trim();
     if (!streetTerm) {
+      return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
+    }
+    const targetCountryNorm = rawCountry
+      ? resolveCanonicalCountryName(rawCountry).toLowerCase()
+      : "";
+    if (rawCountry && targetCountryNorm === "unknown") {
       return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
     }
     filtered = filtered.filter((e) => {
       if ((e as { addressId?: string | null }).addressId) return false;
-      if (!e.address || !e.address.toLowerCase().includes(streetTerm)) return false;
-      if (cityTerm && cityTerm !== "unknown") {
-        return Boolean(e.city && e.city.toLowerCase() === cityTerm);
+      if (!matchesStreetAddressIdentity(e.address, streetTerm)) return false;
+      if (rawCountry) {
+        if (resolveCanonicalCountryName(e.country).toLowerCase() !== targetCountryNorm) {
+          return false;
+        }
+      }
+      if (rawCity && rawCity.toLowerCase() !== "unknown") {
+        return isSameHierarchyCity(e.city, rawCity);
       }
       return true;
     });
@@ -543,10 +582,30 @@ export function mapDatabaseEvent(
   const placeId = row.place_id ? String(row.place_id) : "";
   const venueId = row.venue_id ? String(row.venue_id) : "";
   const addressId = row.address_id ? String(row.address_id) : "";
-  const place = (placeId && placesMap.get(placeId)) || (venueId && placesMap.get(venueId)) || (addressId && placesMap.get(addressId)) || {};
+  const rawPlace =
+    (placeId && placesMap.get(placeId)) ||
+    (venueId && placesMap.get(venueId)) ||
+    (addressId && placesMap.get(addressId)) ||
+    {};
+  const place = rawPlace as {
+    venue?: string;
+    city?: string;
+    country?: string;
+    streetAddress?: string | null;
+    isAddressFallback?: boolean;
+    latitude?: number | null;
+    longitude?: number | null;
+  };
   const participants = participantsMap.get(id) || [];
   const sourceIds = sourcesMap.get(id) || [];
-  const rowVenue = typeof row.venue === "string" && row.venue.trim() ? row.venue.trim() : undefined;
+  const rowVenue =
+    typeof row.venue_name === "string" && row.venue_name.trim()
+      ? row.venue_name.trim()
+      : typeof row.venue === "string" && row.venue.trim()
+        ? row.venue.trim()
+        : undefined;
+  const rowAddress =
+    typeof row.address === "string" && row.address.trim() ? row.address.trim() : null;
   const rowCity = typeof row.city === "string" && row.city.trim() ? row.city.trim() : undefined;
   const rowCountry = typeof row.country === "string" && row.country.trim() ? row.country.trim() : undefined;
   const directLat = typeof place.latitude === "number" ? place.latitude : typeof row.latitude === "number" ? row.latitude : null;
@@ -601,8 +660,12 @@ export function mapDatabaseEvent(
     locationPrecision,
     city: place.city || rowCity || "Unknown",
     country: place.country || rowCountry || "Unknown",
-    venueName: place.venue || rowVenue || undefined,
+    venueName: place.isAddressFallback
+      ? (rowVenue || place.venue || undefined)
+      : (place.venue || rowVenue || undefined),
     subvenue: row.subvenue ? String(row.subvenue) : undefined,
+    address: rowAddress || (addressId ? (place.streetAddress ?? null) : null),
+    addressId: addressId || undefined,
     latitude: finalLat,
     longitude: finalLng,
     summary: String(row.summary || ""),
@@ -648,7 +711,18 @@ async function hydrateEventRows(
   const directAddressIds = Array.from(new Set(eventRows.map((e) => e.address_id ? String(e.address_id) : "").filter(Boolean)));
 
   // Fetch places with chunking
-  const placesMap = new Map<string, { venue?: string; city?: string; country?: string; latitude?: number | null; longitude?: number | null }>();
+  const placesMap = new Map<
+    string,
+    {
+      venue?: string;
+      city?: string;
+      country?: string;
+      streetAddress?: string | null;
+      isAddressFallback?: boolean;
+      latitude?: number | null;
+      longitude?: number | null;
+    }
+  >();
   if (placeIds.length > 0) {
     const chunkSize = 500;
     for (let i = 0; i < placeIds.length; i += chunkSize) {
@@ -701,9 +775,11 @@ async function hydrateEventRows(
         throw addressError;
       } else if (addressRows) {
         addressRows.forEach((a) => {
+          const rawCode = (a as { country_code?: string | null }).country_code || null;
+          const resolvedCountry = rawCode ? resolveCanonicalCountryName(rawCode) : null;
           addressesMap.set(a.id, {
             ...a,
-            country: (a as { country_code?: string | null }).country_code || null,
+            country: resolvedCountry && resolvedCountry !== "Unknown" ? resolvedCountry : rawCode,
           });
         });
       }
@@ -717,6 +793,7 @@ async function hydrateEventRows(
       venue: v.name,
       city: addr?.city || "Unknown",
       country: addr?.country || "Unknown",
+      streetAddress: addr?.formatted_english || null,
       latitude: typeof v.latitude === "number" ? v.latitude : (typeof addr?.latitude === "number" ? addr.latitude : null),
       longitude: typeof v.longitude === "number" ? v.longitude : (typeof addr?.longitude === "number" ? addr.longitude : null),
     });
@@ -725,7 +802,9 @@ async function hydrateEventRows(
   addressesMap.forEach((a) => {
     if (!placesMap.has(a.id)) {
       placesMap.set(a.id, {
-        venue: a.descriptive_location || a.formatted_english || undefined,
+        venue: a.descriptive_location || undefined,
+        streetAddress: a.formatted_english || null,
+        isAddressFallback: true,
         city: a.city || "Unknown",
         country: a.country || "Unknown",
         latitude: typeof a.latitude === "number" ? a.latitude : null,
@@ -1087,18 +1166,56 @@ export async function getEvents(
       query = query.eq("event_people.person_id", personData.id);
     }
 
-    if (params.placeId) {
+    if (params.placeId !== undefined) {
       if (!/^[a-zA-Z0-9_-]+$/.test(params.placeId)) {
         return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
       }
       query = query.eq("place_id", params.placeId);
     }
 
-    if (params.venueId) {
+    if (params.venueId !== undefined) {
       if (!/^[a-zA-Z0-9_-]+$/.test(params.venueId)) {
         return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
       }
       query = query.eq("venue_id", params.venueId);
+    }
+
+    if (params.country !== undefined) {
+      const rawCountry = params.country.trim();
+      const countryVariants = getCountryMatchVariants(rawCountry);
+      if (!rawCountry || countryVariants.length === 0) {
+        return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
+      }
+      if (countryVariants.length === 1) {
+        query = query.eq("country", countryVariants[0]);
+      } else if (typeof query.in === "function") {
+        query = query.in("country", countryVariants);
+      } else if (typeof query.or === "function") {
+        query = query.or(
+          countryVariants.map((c) => `country.eq."${escapePostgrestValue(c)}"`).join(",")
+        );
+      } else {
+        query = query.eq("country", countryVariants[0]);
+      }
+    }
+
+    if (params.city !== undefined) {
+      const rawCity = params.city.trim();
+      const cityVariants = getHierarchyCityVariants(rawCity);
+      if (!rawCity || cityVariants.length === 0) {
+        return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
+      }
+      if (cityVariants.length > 1 && typeof query.or === "function") {
+        query = query.or(
+          cityVariants.map((c) => `city.ilike."${escapePostgrestValue(c)}"`).join(",")
+        );
+      } else if (cityVariants.length > 1 && typeof query.in === "function") {
+        query = query.in("city", cityVariants);
+      } else if (typeof query.ilike === "function") {
+        query = query.ilike("city", escapePostgrestValue(cityVariants[0]));
+      } else {
+        query = query.eq("city", cityVariants[0]);
+      }
     }
 
     if (params.addressIds) {
@@ -1120,19 +1237,47 @@ export async function getEvents(
       if (!street) {
         return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
       }
+      const rawCountry = (params.legacyAddressQuery.country || "").trim();
+      const countryVariants = rawCountry ? getCountryMatchVariants(rawCountry) : [];
+      if (rawCountry && countryVariants.length === 0) {
+        return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
+      }
       query = typeof query.is === "function" ? query.is("address_id", null) : query.eq("address_id", null);
       const escapedStreet = escapePostgrestValue(street);
-      query =
-        typeof query.ilike === "function"
-          ? query.ilike("address", `%${escapedStreet}%`)
-          : query.eq("address", street);
+      if (typeof query.or === "function") {
+        query = query.or(
+          `address.ilike."${escapedStreet}",address.ilike."${escapedStreet},%",address.ilike."${escapedStreet} %"`
+        );
+      } else if (typeof query.ilike === "function") {
+        query = query.ilike("address", escapedStreet);
+      } else {
+        query = query.eq("address", street);
+      }
       const rawCity = (params.legacyAddressQuery.city || "").trim();
       if (rawCity && rawCity !== "Unknown") {
-        const escapedCity = escapePostgrestValue(rawCity);
-        query =
-          typeof query.ilike === "function"
-            ? query.ilike("city", `%${escapedCity}%`)
-            : query.eq("city", rawCity);
+        const cityVariants = getHierarchyCityVariants(rawCity);
+        if (cityVariants.length > 1 && typeof query.or === "function") {
+          query = query.or(
+            cityVariants.map((c) => `city.ilike."${escapePostgrestValue(c)}"`).join(",")
+          );
+        } else if (typeof query.ilike === "function") {
+          query = query.ilike("city", escapePostgrestValue(rawCity));
+        } else {
+          query = query.eq("city", rawCity);
+        }
+      }
+      if (rawCountry && countryVariants.length > 0) {
+        if (countryVariants.length === 1) {
+          query = query.eq("country", countryVariants[0]);
+        } else if (typeof query.in === "function") {
+          query = query.in("country", countryVariants);
+        } else if (typeof query.or === "function") {
+          query = query.or(
+            countryVariants.map((c) => `country.eq."${escapePostgrestValue(c)}"`).join(",")
+          );
+        } else {
+          query = query.eq("country", countryVariants[0]);
+        }
       }
     }
 
@@ -1213,8 +1358,60 @@ export async function getEvents(
       };
     }
 
-    if (!eventRows || eventRows.length === 0) {
-      const total = count || 0;
+    let filteredEventRows = (eventRows || []) as unknown as Record<string, unknown>[];
+    let removedByExactGuard = 0;
+
+    if (filteredEventRows.length > 0 && params.legacyAddressQuery) {
+      const streetTerm = params.legacyAddressQuery.streetAddress.trim();
+      const rawCity = (params.legacyAddressQuery.city || "").trim();
+      const rawCountry = (params.legacyAddressQuery.country || "").trim();
+      const targetCountryNorm = rawCountry
+        ? resolveCanonicalCountryName(rawCountry).toLowerCase()
+        : "";
+      const beforeLen = filteredEventRows.length;
+      filteredEventRows = filteredEventRows.filter((r) => {
+        if (r.address_id) return false;
+        if (!matchesStreetAddressIdentity(typeof r.address === "string" ? r.address : null, streetTerm)) {
+          return false;
+        }
+        if (rawCountry) {
+          const rowCountryNorm = resolveCanonicalCountryName(
+            typeof r.country === "string" ? r.country : null
+          ).toLowerCase();
+          if (rowCountryNorm !== targetCountryNorm) return false;
+        }
+        if (rawCity && rawCity.toLowerCase() !== "unknown") {
+          if (!isSameHierarchyCity(typeof r.city === "string" ? r.city : null, rawCity)) {
+            return false;
+          }
+        }
+        return true;
+      });
+      removedByExactGuard += beforeLen - filteredEventRows.length;
+    }
+
+    if (filteredEventRows.length > 0 && params.city !== undefined) {
+      const rawCity = params.city.trim();
+      const beforeLen = filteredEventRows.length;
+      filteredEventRows = filteredEventRows.filter((r) =>
+        isSameHierarchyCity(typeof r.city === "string" ? r.city : null, rawCity)
+      );
+      removedByExactGuard += beforeLen - filteredEventRows.length;
+    }
+
+    if (filteredEventRows.length > 0 && params.country !== undefined) {
+      const targetCountryNorm = resolveCanonicalCountryName(params.country).toLowerCase();
+      const beforeLen = filteredEventRows.length;
+      filteredEventRows = filteredEventRows.filter(
+        (r) =>
+          resolveCanonicalCountryName(typeof r.country === "string" ? r.country : null).toLowerCase() ===
+          targetCountryNorm
+      );
+      removedByExactGuard += beforeLen - filteredEventRows.length;
+    }
+
+    if (filteredEventRows.length === 0) {
+      const total = Math.max(0, (count || 0) - removedByExactGuard);
       return {
         data: [],
         count: total,
@@ -1226,8 +1423,8 @@ export async function getEvents(
     }
 
     try {
-      const events = await hydrateEventRows(supabase, eventRows as unknown as Record<string, unknown>[]);
-      const total = count || 0;
+      const events = await hydrateEventRows(supabase, filteredEventRows);
+      const total = Math.max(events.length, (count || 0) - removedByExactGuard);
 
       return {
         data: events,

@@ -747,8 +747,8 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     isLiving: true,
     monitoringPriority: "normal",
     publicationStatus: "published",
-    wikidataId: "Q29388836",
-    viafId: "109315574",
+    wikidataId: "Q26036628",
+    viafId: null,
     avatarUrl: null,
     summary:
       "Nasser Bourita is a Moroccan diplomat who has served as Minister of Foreign Affairs since 2017. He was the primary Moroccan negotiator and signatory of the December 2020 trilateral normalization agreement between Morocco, the United States, and Israel.",
@@ -796,8 +796,8 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     isLiving: true,
     monitoringPriority: "normal",
     publicationStatus: "published",
-    wikidataId: "Q6898748",
-    viafId: "109315575",
+    wikidataId: "Q12242560",
+    viafId: null,
     avatarUrl: null,
     summary:
       "Dr. Musaad bin Mohammed Al-Aiban is a Saudi politician and diplomat serving as Minister of State and National Security Advisor. On March 10, 2023, he signed the Beijing Agreement restoring bilateral relations with Iran.",
@@ -1082,7 +1082,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     inclusionRationale:
       "Served as Prime Minister of France and later Foreign Minister; represented France in concluding the 2015 JCPOA nuclear deal in Vienna and presided over the adoption of the historic COP21 Paris Agreement in 2015.",
     culturalImpactSummary:
-      "Youngest Prime Minister of the French Fifth Republic (at age 37) and subsequent President of the Constitutional Council of France since 2016.",
+      "Became the youngest Prime Minister of the French Fifth Republic when appointed in 1984 at age 37, and subsequently served as President of the Constitutional Council of France from 2016.",
     achievements: [
       { milestone: "Represented France in concluding the 2015 JCPOA in Vienna", year: 2015 },
       { milestone: "Presided over the adoption of the Paris Climate Agreement (COP21)", year: 2015 },
@@ -1221,12 +1221,12 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     primaryFigureCategory: "politician",
     notabilityBasis: "45th Vice President of the United States, 2000 Democratic presidential nominee, and Nobel laureate",
     inclusionBasis: [
-      "head-of-state-or-government",
+      "parliamentary-leader",
       "central-nexus-to-historical-events",
       "substantial-independent-coverage",
     ],
     inclusionRationale:
-      "Served eight years as the 45th Vice President of the United States under President Bill Clinton, co-presiding over Joint Sessions of Congress including foreign leader addresses and state ceremonies.",
+      "Served eight years as the 45th Vice President of the United States and constitutional President of the Senate under President Bill Clinton, co-presiding over Joint Sessions of Congress including foreign leader addresses and state ceremonies.",
     culturalImpactSummary:
       "Global environmental advocate awarded the 2007 Nobel Peace Prize for climate change awareness, author of 'An Inconvenient Truth', and central figure in the 2000 presidential election.",
     achievements: [
@@ -1234,7 +1234,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
       { milestone: "Served two terms as 45th Vice President of the United States", year: 2001 },
       { milestone: "Democratic Nominee for President of the United States", year: 2000 },
     ],
-    programmeId: "prog-heads-of-state",
+    programmeId: "prog-parliamentary-and-constitutional-leaders",
     isLiving: true,
     monitoringPriority: "normal",
     publicationStatus: "published",
@@ -1269,12 +1269,12 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     primaryFigureCategory: "politician",
     notabilityBasis: "48th Vice President of the United States and President of the Senate during the Abraham Accords and 2020 election certification",
     inclusionBasis: [
-      "head-of-state-or-government",
+      "parliamentary-leader",
       "central-nexus-to-historical-events",
       "substantial-independent-coverage",
     ],
     inclusionRationale:
-      "Served as 48th Vice President of the United States; participated in the September 15, 2020, Abraham Accords signing ceremony and presided over Joint Sessions of Congress.",
+      "Served as 48th Vice President of the United States and constitutional President of the Senate; participated in the September 15, 2020, Abraham Accords signing ceremony and presided over Joint Sessions of Congress.",
     culturalImpactSummary:
       "Prominent conservative leader who served as Governor of Indiana, Member of the US House of Representatives, and played a constitutional role on January 6, 2021.",
     achievements: [
@@ -1282,7 +1282,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
       { milestone: "Participated in the Abraham Accords signing at the White House", year: 2020 },
       { milestone: "Presided over the constitutional certification of the 2020 presidential election", year: 2021 },
     ],
-    programmeId: "prog-heads-of-state",
+    programmeId: "prog-parliamentary-and-constitutional-leaders",
     isLiving: true,
     monitoringPriority: "intensive",
     publicationStatus: "published",
@@ -1330,7 +1330,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
       { milestone: "Served as 53rd Speaker of the US House of Representatives", year: 2015 },
       { milestone: "Hosted Pope Francis for the first papal address to a Joint Meeting of Congress", year: 2015 },
     ],
-    programmeId: "prog-heads-of-government",
+    programmeId: "prog-parliamentary-and-constitutional-leaders",
     isLiving: true,
     monitoringPriority: "normal",
     publicationStatus: "published",
@@ -1378,7 +1378,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
       { milestone: "Authored the Contract with America and led the 1994 Republican Revolution", year: 1994 },
       { milestone: "Named Time Person of the Year", year: 1995 },
     ],
-    programmeId: "prog-heads-of-government",
+    programmeId: "prog-parliamentary-and-constitutional-leaders",
     isLiving: true,
     monitoringPriority: "normal",
     publicationStatus: "published",
@@ -1426,7 +1426,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
       { milestone: "Longest-serving Republican Senator in US history (1977–2019)", year: 2019 },
       { milestone: "Awarded the Presidential Medal of Freedom", year: 2018 },
     ],
-    programmeId: "prog-heads-of-government",
+    programmeId: "prog-parliamentary-and-constitutional-leaders",
     isLiving: false,
     monitoringPriority: "historical-only",
     publicationStatus: "published",
@@ -1473,7 +1473,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
       { milestone: "Convened and presided over the July 2024 Joint Address of Benjamin Netanyahu to Congress", year: 2024 },
       { milestone: "Elected 56th Speaker of the United States House of Representatives", year: 2023 },
     ],
-    programmeId: "prog-heads-of-government",
+    programmeId: "prog-parliamentary-and-constitutional-leaders",
     isLiving: true,
     monitoringPriority: "intensive",
     publicationStatus: "published",
@@ -1521,7 +1521,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
       { milestone: "Author and lead sponsor of the Global Magnitsky Human Rights Accountability Act", year: 2016 },
       { milestone: "Chairman of the Senate Foreign Relations Committee", year: 2023 },
     ],
-    programmeId: "prog-senior-diplomats",
+    programmeId: "prog-parliamentary-and-constitutional-leaders",
     isLiving: true,
     monitoringPriority: "normal",
     publicationStatus: "published",
@@ -1816,7 +1816,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     monitoringPriority: "historical-only",
     publicationStatus: "published",
     wikidataId: "Q659792",
-    viafId: "109315581",
+    viafId: "284209932",
     avatarUrl: null,
     summary:
       "Shi Jiuyong was a Chinese jurist who served as President of the International Court of Justice from 2003 to 2006. He presided over the ICJ bench during the landmark 2004 Wall Advisory Opinion.",
