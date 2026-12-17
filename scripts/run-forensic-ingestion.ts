@@ -1,6 +1,8 @@
 import { getDb } from "@/lib/db/client";
 import * as schema from "@/db/schema";
 import { processCandidateEvent } from "@/lib/ingestion/pipeline";
+import { fetchSourceLocator } from "@/lib/ingestion/source-verification";
+import type { RawEvidenceItem } from "@/lib/ingestion/types";
 import { people, sources, events } from "../archive/legacy-data/rewind";
 
 if (typeof (process as unknown as { loadEnvFile?: (path?: string) => void }).loadEnvFile === "function") {
@@ -129,6 +131,7 @@ async function runIngestion() {
 
   // 3. Process Events through Ingestion Pipeline
   console.log(`\n🚀 3. Processing ${events.length} Historical Events through Forensic Ingestion Pipeline...`);
+  const shouldFetchSources = process.argv.includes("--fetch-sources");
   const sourcesMap = new Map(sources.map((s) => [s.id, s]));
 
   let publishedCount = 0;
@@ -174,13 +177,15 @@ async function runIngestion() {
       "retrospective": "wire-report",
     };
 
-    const rawEvidence = {
+    const fetchResult = shouldFetchSources && src.url ? await fetchSourceLocator(src.url) : null;
+    const rawEvidence: RawEvidenceItem = {
       sourceId: src.id,
       sourceTitle: src.title,
       publisher: src.publisher,
       sourceType: sourceTypeMapping[src.sourceType] || "official-transcript",
       sourceTier,
       url: src.url || undefined,
+      ...(fetchResult ? { fetchResult } : {}),
     };
 
     // Map Event Types

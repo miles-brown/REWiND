@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import { createClient } from "@supabase/supabase-js";
 
 if (typeof process.loadEnvFile === "function") {
@@ -48,7 +49,29 @@ function isEligibleDelegationPlaceholder(p) {
   return isSyntheticName && hasNonPersonClassification && hasPlaceholderPrimaryRole && lacksBiographicalIdentifiers;
 }
 
+function parseConfirmedPlaceholderIds(argv) {
+  const confirmed = new Set();
+  for (const arg of argv) {
+    if (arg.startsWith("--confirm-ids=")) {
+      const raw = arg.slice("--confirm-ids=".length);
+      for (const id of raw.split(",").map((s) => s.trim()).filter(Boolean)) {
+        confirmed.add(id);
+      }
+    } else if (arg.startsWith("--confirm-file=")) {
+      const filePath = arg.slice("--confirm-file=".length).trim();
+      if (filePath) {
+        const contents = fs.readFileSync(filePath, "utf8");
+        for (const line of contents.split(/[\r\n,]+/).map((s) => s.trim()).filter(Boolean)) {
+          if (!line.startsWith("#")) confirmed.add(line);
+        }
+      }
+    }
+  }
+  return confirmed;
+}
+
 async function run() {
+  const confirmedIds = parseConfirmedPlaceholderIds(process.argv.slice(2));
   console.log("Querying placeholder people via Supabase REST API...");
   const rawPeople = [];
   let from = 0;
@@ -87,8 +110,6 @@ async function run() {
   if (people.length > 10) {
     console.log(`  ... and ${people.length - 10} more.`);
   }
-
-  const personIds = people.map((p) => p.id);
 
   // In accordance with AGENTS.md Section 5.6 Permanent Addition & Non-Deletion Rule:
   // "Once an entity has been added to the REWiND Evidence Atlas, it must NEVER be deleted.
@@ -181,13 +202,29 @@ async function run() {
     `Audited evidence to preserve intact: ${attachedQuotesCount} quotes, ${attachedClaimsCount} claims, ${attachedEventsCount} event participations.`
   );
 
-  console.log("Applying audited archival updates to placeholder people records (preserving all evidence)...");
+  if (confirmedIds.size === 0) {
+    console.log(
+      "Dry-run audit complete: no records were archived. Re-run with --confirm-ids=<id1,id2,...> or --confirm-file=<path> after per-record editorial review to archive confirmed synthetic placeholders."
+    );
+    return;
+  }
+
+  const confirmedPeople = people.filter((p) => confirmedIds.has(p.id));
+  const confirmedPersonIds = confirmedPeople.map((p) => p.id);
+  if (confirmedPeople.length === 0) {
+    console.log("No eligible placeholder records matched the explicitly confirmed IDs; zero records modified.");
+    return;
+  }
+
+  console.log(
+    `Applying audited archival updates to ${confirmedPeople.length} editorially confirmed placeholder records (skipping ${people.length - confirmedPeople.length} unconfirmed candidates)...`
+  );
   let totalUpdatedPeople = 0;
   const archivedPersonIds = new Set();
   const skippedCorrectedIds = new Set();
 
-  for (let i = 0; i < people.length; i += 50) {
-    const chunk = people.slice(i, i + 50);
+  for (let i = 0; i < confirmedPeople.length; i += 50) {
+    const chunk = confirmedPeople.slice(i, i + 50);
     for (const p of chunk) {
       let currentRecord = p;
       let currentSummary = p.summary;
@@ -331,9 +368,9 @@ async function run() {
 
   console.log(`Successfully updated and archived ${totalUpdatedPeople} delegation placeholder records (skipped ${skippedCorrectedIds.size} concurrently corrected records).`);
 
-  // Verification: Ensure zero deletions occurred and all still-eligible placeholder records have publication_status = 'archived'
-  for (let i = 0; i < personIds.length; i += 50) {
-    const chunk = personIds.slice(i, i + 50);
+  // Verification: Ensure zero deletions occurred and all still-eligible confirmed placeholder records have publication_status = 'archived'
+  for (let i = 0; i < confirmedPersonIds.length; i += 50) {
+    const chunk = confirmedPersonIds.slice(i, i + 50);
     const { data: verified, error: vErr } = await supabase
       .from("people")
       .select("id, canonical_name, slug, publication_status, classification, primary_role, birth_date, wikidata_id")

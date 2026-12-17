@@ -92,7 +92,13 @@ export function getDb() {
 }
 
 export type RelationalEventRecord = typeof schema.events.$inferSelect & {
-  participants?: Array<{ personId?: string | null; name?: string; role?: string; presenceMode?: string }>;
+  participants?: Array<{
+    personId?: string | null;
+    name?: string;
+    role?: string;
+    presenceMode?: string;
+    fromMismatchedMerge?: boolean;
+  }>;
 };
 
 export type MemoryPersonRoleRecord = typeof schema.personRoles.$inferSelect & {

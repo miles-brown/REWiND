@@ -330,6 +330,7 @@ export const sourceFetches = pgTable("source_fetches", {
   httpStatus: integer("http_status"),
   rawContent: text("raw_content"),
   contentType: text("content_type"),
+  fetchProvenance: text("fetch_provenance").default("legacy-unverified").notNull(),
   fetchedAt: timestamp("fetched_at").defaultNow().notNull(),
 });
 

@@ -448,6 +448,7 @@ export interface EventRecord {
   pointType?: "event" | "catalog-venue";
   eventCount?: number;
   supplementalLocationUnavailable?: boolean;
+  locationIsFallback?: boolean;
 }
 
 export type TravelInferenceType =

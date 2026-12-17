@@ -2874,6 +2874,85 @@ function normalizeGazetteerKey(str: string): string {
     .replace(/ß/g, "ss");
 }
 
+const GAZETTEER_CITY_COUNTRIES: Record<string, string> = {
+  jerusalem: "Israel",
+  "tel aviv": "Israel",
+  "lod area": "Israel",
+  lod: "Israel",
+  rehovot: "Israel",
+  erez: "Israel",
+  gaza: "State of Palestine",
+  "maale adumim": "Israel",
+  haifa: "Israel",
+  beersheba: "Israel",
+  ramallah: "State of Palestine",
+  "sde boker": "Israel",
+  "new york": "United States",
+  brooklyn: "United States",
+  washington: "United States",
+  "washington dc": "United States",
+  "washington, d.c.": "United States",
+  annapolis: "United States",
+  "palm beach": "United States",
+  thurmont: "United States",
+  queenstown: "United States",
+  wye: "United States",
+  london: "United Kingdom",
+  windsor: "United Kingdom",
+  paris: "France",
+  versailles: "France",
+  "saint-laurent-sur-mer": "France",
+  madrid: "Spain",
+  cairo: "Egypt",
+  tokyo: "Japan",
+  moscow: "Russia",
+  "saint petersburg": "Russia",
+  bucharest: "Romania",
+  "curtea de arges": "Romania",
+  "mexico city": "Mexico",
+  rome: "Italy",
+  berlin: "Germany",
+  nuremberg: "Germany",
+  geneva: "Switzerland",
+  brussels: "Belgium",
+  vienna: "Austria",
+  amsterdam: "Netherlands",
+  "the hague": "Netherlands",
+  copenhagen: "Denmark",
+  stockholm: "Sweden",
+  oslo: "Norway",
+  reykjavik: "Iceland",
+  "monaco-ville": "Monaco",
+  vaduz: "Liechtenstein",
+  "luxembourg city": "Luxembourg",
+  athens: "Greece",
+  mafra: "Portugal",
+  belgrade: "Serbia",
+  riyadh: "Saudi Arabia",
+  doha: "Qatar",
+  "abu dhabi": "United Arab Emirates",
+  dubai: "United Arab Emirates",
+  amman: "Jordan",
+  aqaba: "Jordan",
+  beirut: "Lebanon",
+  ankara: "Turkey",
+  istanbul: "Turkey",
+  beijing: "China",
+  singapore: "Singapore",
+  seoul: "South Korea",
+  ottawa: "Canada",
+  canberra: "Australia",
+  sydney: "Australia",
+  oxford: "United Kingdom",
+  hackensack: "United States",
+  englewood: "United States",
+  akureyri: "Iceland",
+  florence: "Italy",
+  ferrara: "Italy",
+  "east rutherford": "United States",
+  "miami beach": "United States",
+};
+
 export function resolveGazetteerCoordinates(location: {
   venue?: string | null;
   city?: string | null;
@@ -2899,13 +2978,36 @@ export function resolveGazetteerCoordinates(location: {
   if (typeof location.city === "string" && location.city.trim()) {
     const cityNorm = location.city.trim().toLowerCase();
     const cityClean = normalizeGazetteerKey(location.city);
-    if (Object.prototype.hasOwnProperty.call(GLOBAL_GAZETTEER_COORDINATES, cityNorm)) {
+    const rawCountry = typeof location.country === "string" ? location.country.trim() : "";
+    const reqCountry = rawCountry ? resolveCanonicalCountryName(rawCountry).toLowerCase() : "";
+    const hasCountryConstraint = Boolean(reqCountry && reqCountry !== "unknown" && reqCountry !== "international");
+
+    const isCityCountryCompatible = (cityKey: string): boolean => {
+      if (!hasCountryConstraint) return true;
+      let expectedCountry = GAZETTEER_CITY_COUNTRIES[cityKey];
+      if (!expectedCountry) {
+        const metaMatch = Object.values(GLOBAL_GAZETTEER_METADATA).find(
+          (m) => normalizeGazetteerKey(m.city) === normalizeGazetteerKey(cityKey)
+        );
+        expectedCountry = metaMatch?.country || "";
+      }
+      if (!expectedCountry) return false;
+      return resolveCanonicalCountryName(expectedCountry).toLowerCase() === reqCountry;
+    };
+
+    if (
+      Object.prototype.hasOwnProperty.call(GLOBAL_GAZETTEER_COORDINATES, cityNorm) &&
+      isCityCountryCompatible(cityNorm)
+    ) {
       const coords = GLOBAL_GAZETTEER_COORDINATES[cityNorm];
       if (Array.isArray(coords) && typeof coords[0] === "number" && typeof coords[1] === "number") {
         return { latitude: coords[0], longitude: coords[1], source: "city" };
       }
     }
-    if (Object.prototype.hasOwnProperty.call(GLOBAL_GAZETTEER_COORDINATES, cityClean)) {
+    if (
+      Object.prototype.hasOwnProperty.call(GLOBAL_GAZETTEER_COORDINATES, cityClean) &&
+      isCityCountryCompatible(cityClean)
+    ) {
       const coords = GLOBAL_GAZETTEER_COORDINATES[cityClean];
       if (Array.isArray(coords) && typeof coords[0] === "number" && typeof coords[1] === "number") {
         return { latitude: coords[0], longitude: coords[1], source: "city" };

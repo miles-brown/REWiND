@@ -39,7 +39,10 @@ export async function GET(
     .digest("hex");
 
   const exportedAt = new Date().toISOString();
-  const location = formatEventLocation(event);
+  const baseLocation = formatEventLocation(event);
+  const location = event.locationIsFallback
+    ? `${baseLocation} (Fallback location — explicit address unavailable)`
+    : baseLocation;
 
   const url = new URL(request.url);
   const autoPrint = url.searchParams.get("print") === "true" || url.searchParams.get("auto") === "true";

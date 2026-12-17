@@ -28,8 +28,11 @@ import {
 } from "./deduplicate";
 import { evaluatePublicationPolicy } from "./policy-evaluator";
 import {
+  candidateDescribesTargetEvent,
+  FETCH_PROVENANCE_VERIFIED_HTTP,
   isQualifyingPrimaryVerificationSource,
   normalizeHttpLocator,
+  SHA256_HEX_RE,
 } from "./source-verification";
 import {
   recordAuditEvent,
@@ -44,25 +47,34 @@ interface VerifiedFetchPayload {
   httpStatus: number;
   rawContent: string | null;
   contentType: string;
+  fetchProvenance: string;
   fetchedAt: Date;
 }
 
 /**
  * Builds a source_fetches row strictly from an explicit HTTP fetch result.
- * Manual excerpts supplied via `rawText` / `manualExcerpt` without `fetchResult`
- * never synthesize a 2xx fetch record.
+ * Manual excerpts supplied via `rawText` / `manualExcerpt` never serve as the
+ * HTTP response body or hash input and never synthesize a fetch record.
  */
 function buildVerifiedFetchRecord(source: RawEvidenceItem): VerifiedFetchPayload | null {
   const fetchRes = source.fetchResult;
   if (!fetchRes) return null;
   const locator = normalizeHttpLocator(fetchRes.url);
   if (!locator) return null;
-  const rawContent = fetchRes.rawContent ?? source.rawText ?? null;
-  const sha256 = fetchRes.sha256?.trim()
-    ? fetchRes.sha256.trim()
-    : rawContent
-      ? createHash("sha256").update(rawContent).digest("hex")
-      : "";
+  const rawContent = typeof fetchRes.rawContent === "string" ? fetchRes.rawContent : null;
+  let sha256 = "";
+  if (rawContent !== null) {
+    const computed = createHash("sha256").update(rawContent).digest("hex");
+    if (fetchRes.sha256) {
+      const supplied = fetchRes.sha256.trim().toLowerCase();
+      if (!SHA256_HEX_RE.test(supplied) || supplied !== computed) {
+        return null;
+      }
+    }
+    sha256 = computed;
+  } else if (fetchRes.sha256 && SHA256_HEX_RE.test(fetchRes.sha256.trim())) {
+    sha256 = fetchRes.sha256.trim().toLowerCase();
+  }
   if (!sha256) return null;
   const fetchedAtRaw = fetchRes.fetchedAt || source.fetchedAt;
   const parsedDate = fetchedAtRaw ? new Date(fetchedAtRaw) : new Date();
@@ -73,6 +85,7 @@ function buildVerifiedFetchRecord(source: RawEvidenceItem): VerifiedFetchPayload
     httpStatus: fetchRes.httpStatus,
     rawContent,
     contentType: fetchRes.contentType || "text/plain",
+    fetchProvenance: FETCH_PROVENANCE_VERIFIED_HTTP,
     fetchedAt: Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate,
   };
 }
@@ -185,7 +198,12 @@ export function processCandidateEvent(
       store.sourceFetches = [];
     }
     const alreadyFetched = store.sourceFetches.some(
-      (f) => f.sourceId === verifiedFetchRecord.sourceId && f.sha256 === verifiedFetchRecord.sha256
+      (f) =>
+        f.sourceId === verifiedFetchRecord.sourceId &&
+        (normalizeHttpLocator(f.url) || f.url) === verifiedFetchRecord.url &&
+        f.httpStatus === verifiedFetchRecord.httpStatus &&
+        f.sha256 === verifiedFetchRecord.sha256 &&
+        f.fetchProvenance === verifiedFetchRecord.fetchProvenance
     );
     if (!alreadyFetched) {
       store.sourceFetches.push({
@@ -196,6 +214,7 @@ export function processCandidateEvent(
         httpStatus: verifiedFetchRecord.httpStatus,
         rawContent: verifiedFetchRecord.rawContent,
         contentType: verifiedFetchRecord.contentType,
+        fetchProvenance: verifiedFetchRecord.fetchProvenance,
         fetchedAt: verifiedFetchRecord.fetchedAt,
       });
     }
@@ -250,7 +269,27 @@ export function processCandidateEvent(
         if (targetEvent) {
           if (targetEvent.verificationStatus === "provisional") {
             const memFetches = (store.sourceFetches || []).filter((f) => f.sourceId === source.sourceId);
-            if (isQualifyingPrimaryVerificationSource(existingSource, memFetches)) {
+            const targetPlace = targetEvent.placeId
+              ? store.places.find((p) => p.id === targetEvent.placeId)
+              : undefined;
+            const describesTarget = candidateDescribesTargetEvent({
+              candidate: {
+                suggestedTitle: candidate.title,
+                suggestedDate: candidate.startDate,
+                suggestedPlace: `${candidate.venue}, ${candidate.city}, ${candidate.country}`,
+              },
+              data: candidate as unknown as Record<string, unknown>,
+              targetEvent,
+              targetCity: targetPlace?.city || null,
+              targetCountry: targetPlace?.country || null,
+              targetVenue: targetPlace?.venue || null,
+              candidateCity: candidate.city,
+              candidateCountry: candidate.country,
+              candidateVenue: candidate.venue,
+              targetParticipants: (targetEvent.participants || []).filter((ep) => !ep.fromMismatchedMerge),
+              strictAutoPromotion: true,
+            });
+            if (describesTarget && isQualifyingPrimaryVerificationSource(existingSource, memFetches)) {
               targetEvent.verificationStatus = "verified";
               targetEvent.confidenceScore = Math.max(targetEvent.confidenceScore ?? 0, 0.98);
               targetEvent.updatedAt = new Date();
@@ -582,6 +621,7 @@ export function processCandidateEvent(
 
     let finalLiveSourceTier = effectiveLiveSourceTier;
     let livePersistedClaimsAdded = candidate.claims.length;
+    let livePromotedTarget: { eventId: string; confidenceScore: number } | null = null;
 
     await db.transaction(async (tx) => {
       // 1. Ensure Source exists in DB
@@ -622,7 +662,10 @@ export function processCandidateEvent(
           .where(
             and(
               eq(schema.sourceFetches.sourceId, verifiedFetchRecord.sourceId),
-              eq(schema.sourceFetches.sha256, verifiedFetchRecord.sha256)
+              eq(schema.sourceFetches.url, verifiedFetchRecord.url),
+              eq(schema.sourceFetches.httpStatus, verifiedFetchRecord.httpStatus),
+              eq(schema.sourceFetches.sha256, verifiedFetchRecord.sha256),
+              eq(schema.sourceFetches.fetchProvenance, verifiedFetchRecord.fetchProvenance)
             )
           );
         if (!existingFetch) {
@@ -633,6 +676,7 @@ export function processCandidateEvent(
             httpStatus: verifiedFetchRecord.httpStatus,
             rawContent: verifiedFetchRecord.rawContent,
             contentType: verifiedFetchRecord.contentType,
+            fetchProvenance: verifiedFetchRecord.fetchProvenance,
             fetchedAt: verifiedFetchRecord.fetchedAt,
           });
         }
@@ -668,6 +712,12 @@ export function processCandidateEvent(
           // Re-evaluate provisional target events when automatic duplicate merge links qualifying verified fetch evidence
           const [lockedTarget] = await tx
             .select({
+              id: schema.events.id,
+              title: schema.events.title,
+              summary: schema.events.summary,
+              startDate: schema.events.startDate,
+              eventType: schema.events.eventType,
+              placeId: schema.events.placeId,
               verificationStatus: schema.events.verificationStatus,
               confidenceScore: schema.events.confidenceScore,
             })
@@ -690,28 +740,83 @@ export function processCandidateEvent(
                 url: schema.sourceFetches.url,
                 sha256: schema.sourceFetches.sha256,
                 httpStatus: schema.sourceFetches.httpStatus,
+                fetchProvenance: schema.sourceFetches.fetchProvenance,
+                rawContent: schema.sourceFetches.rawContent,
               })
               .from(schema.sourceFetches)
               .where(eq(schema.sourceFetches.sourceId, source.sourceId));
             if (isQualifyingPrimaryVerificationSource(mergedSourceRow, mergedFetchRows)) {
-              const promotedConfidence = Math.max(lockedTarget.confidenceScore ?? 0, 0.98);
-              await tx
-                .update(schema.events)
-                .set({
-                  verificationStatus: "verified",
-                  confidenceScore: promotedConfidence,
-                  updatedAt: new Date(),
+              let targetCity: string | null = null;
+              let targetCountry: string | null = null;
+              let targetVenue: string | null = null;
+              if (lockedTarget.placeId) {
+                const [targetPlace] = await tx
+                  .select({
+                    city: schema.places.city,
+                    country: schema.places.country,
+                    venue: schema.places.venue,
+                  })
+                  .from(schema.places)
+                  .where(eq(schema.places.id, lockedTarget.placeId));
+                targetCity = targetPlace?.city || null;
+                targetCountry = targetPlace?.country || null;
+                targetVenue = targetPlace?.venue || null;
+              }
+              const targetParticipantRows = await tx
+                .select({
+                  personId: schema.eventPeople.personId,
+                  notes: schema.eventPeople.notes,
+                  canonicalName: schema.people.canonicalName,
+                  displayName: schema.people.displayName,
                 })
-                .where(
-                  and(
-                    eq(schema.events.id, targetEventId),
-                    eq(schema.events.verificationStatus, "provisional")
+                .from(schema.eventPeople)
+                .leftJoin(schema.people, eq(schema.eventPeople.personId, schema.people.id))
+                .where(eq(schema.eventPeople.eventId, targetEventId));
+              const establishedTargetParticipants = targetParticipantRows
+                .filter((row) => row.notes !== "merged-candidate-mismatch")
+                .map((row) => ({
+                  personId: row.personId,
+                  names: [row.displayName, row.canonicalName].filter((n): n is string => Boolean(n)),
+                }));
+              const describesTarget = candidateDescribesTargetEvent({
+                candidate: {
+                  suggestedTitle: candidate.title,
+                  suggestedDate: candidate.startDate,
+                  suggestedPlace: `${candidate.venue}, ${candidate.city}, ${candidate.country}`,
+                },
+                data: candidate as unknown as Record<string, unknown>,
+                targetEvent: lockedTarget,
+                targetCity,
+                targetCountry,
+                targetVenue,
+                candidateCity: candidate.city,
+                candidateCountry: candidate.country,
+                candidateVenue: candidate.venue,
+                targetParticipants: establishedTargetParticipants,
+                strictAutoPromotion: true,
+              });
+              if (describesTarget) {
+                const promotedConfidence = Math.max(lockedTarget.confidenceScore ?? 0, 0.98);
+                const updatedRows = await tx
+                  .update(schema.events)
+                  .set({
+                    verificationStatus: "verified",
+                    confidenceScore: promotedConfidence,
+                    updatedAt: new Date(),
+                  })
+                  .where(
+                    and(
+                      eq(schema.events.id, targetEventId),
+                      eq(schema.events.verificationStatus, "provisional")
+                    )
                   )
-                );
-              const memTarget = store.events.find((e) => e.id === targetEventId);
-              if (memTarget && memTarget.verificationStatus === "provisional") {
-                memTarget.verificationStatus = "verified";
-                memTarget.confidenceScore = promotedConfidence;
+                  .returning({ id: schema.events.id });
+                if (updatedRows.length > 0) {
+                  livePromotedTarget = {
+                    eventId: targetEventId,
+                    confidenceScore: promotedConfidence,
+                  };
+                }
               }
             }
           }
@@ -1343,6 +1448,17 @@ export function processCandidateEvent(
         );
       }
     });
+
+    // Synchronize in-memory store ONLY after the database transaction commits
+    if (livePromotedTarget) {
+      const promotedTarget = livePromotedTarget as { eventId: string; confidenceScore: number };
+      const memTarget = store.events.find((e) => e.id === promotedTarget.eventId);
+      if (memTarget && memTarget.verificationStatus === "provisional") {
+        memTarget.verificationStatus = "verified";
+        memTarget.confidenceScore = promotedTarget.confidenceScore;
+        memTarget.updatedAt = new Date();
+      }
+    }
 
     // Authoritative In-Memory Audit Logging for store synchronization
     if (livePolicy.lane === "auto-publish" || livePolicy.lane === "provisional") {

@@ -132,7 +132,10 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
           <div>
             <dt><MapPin size={16} /> Location</dt>
             <dd>{formatEventVenue(event)}</dd>
-            <small>{event.country}</small>
+            <small>
+              {event.country}
+              {event.locationIsFallback ? " (fallback location — explicit address unavailable)" : ""}
+            </small>
           </div>
           <div>
             <dt><UsersRound size={16} /> Participants</dt>
@@ -158,13 +161,21 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
           <section>
             <span className="eyebrow">LOCATION</span>
             <h2>Documented position</h2>
-            <ErrorBoundary sectionName="Map Graphic">
-              <MapGraphic events={[event]} selected={event.id} />
-            </ErrorBoundary>
-            <p className="precision-note">
-              Coordinates represent the {event.locationPrecision || "venue"} supported by the evidence.
-              They are not a claim of exact movement within the surrounding period.
-            </p>
+            {event.locationIsFallback && (event.latitude == null || event.longitude == null) ? (
+              <p className="precision-note" role="status">
+                Fallback location displayed ({formatEventVenue(event)}). Coordinates are withheld because the explicit address record could not be loaded.
+              </p>
+            ) : (
+              <>
+                <ErrorBoundary sectionName="Map Graphic">
+                  <MapGraphic events={[event]} selected={event.id} />
+                </ErrorBoundary>
+                <p className="precision-note">
+                  Coordinates represent the {event.locationPrecision || "venue"} supported by the evidence.
+                  They are not a claim of exact movement within the surrounding period.
+                </p>
+              </>
+            )}
           </section>
 
           <section>

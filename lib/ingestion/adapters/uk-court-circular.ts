@@ -1,4 +1,4 @@
-import type { RawEvidenceItem, ExtractedCandidateEvent } from "../types";
+import type { RawEvidenceItem, ExtractedCandidateEvent, SourceFetchResult } from "../types";
 import { processCandidateEvent } from "../pipeline";
 
 export interface CourtCircularEntry {
@@ -14,6 +14,7 @@ export interface CourtCircularEntry {
   latitude?: number;
   longitude?: number;
   url?: string;
+  fetchResult?: SourceFetchResult;
 }
 
 interface VenueGeocoding {
@@ -201,6 +202,7 @@ export function ingestCourtCircularEntry(entry: CourtCircularEntry) {
     url: entry.url || "https://www.royal.uk/court-circular",
     rawText: entry.text,
     fetchedAt: new Date().toISOString(),
+    ...(entry.fetchResult ? { fetchResult: entry.fetchResult } : {}),
   };
 
   const geocoding = entry.city && entry.country && entry.latitude !== undefined && entry.longitude !== undefined

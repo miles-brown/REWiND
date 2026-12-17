@@ -671,7 +671,7 @@ export function getCanonicalCitySlug(country?: string | null, city?: string | nu
 }
 
 const BARE_UNIT_DESIGNATOR_RE =
-  /^(?:suite|ste|apt|apartment|unit|floor|fl|room|rm|flat|building|bldg|wing|tower|block|lot|no\.?|#)$/i;
+  /^(?:(?:suite|ste|apt|apartment|unit|floor|fl|room|rm|flat|building|bldg|wing|tower|block|lot|no\.?)(?:\s*#)?|#)$/i;
 
 function stripTrailingPostalSuffix(segment: string): string {
   const m = segment.match(/^(.+?)\s+(?:[a-z]{1,2}\d[a-z\d]?\s*\d[a-z]{2}|\d{5}(?:-\d{4})?)$/i);
@@ -684,7 +684,7 @@ function stripTrailingPostalSuffix(segment: string): string {
 }
 
 const SUB_UNIT_DESIGNATOR_RE =
-  /^(?:(?:suite|ste|apt|apartment|unit|floor|fl|room|rm|no)\b\.?|#(?:\s+(?=\S)|\b)|(?:building|bldg|wing|tower|block|flat|lot)\b\.?\s+(?:(?:#\s*)?\d+[a-z0-9-]*|[a-z](?:\d+[a-z0-9-]*)?|[ivx]{1,4}|north|south|east|west|central)(?:\s|$))/i;
+  /^(?:(?:suite|ste|apt|apartment|unit|floor|fl|room|rm|building|bldg|no)\b\.?|#(?:\s+(?=\S)|\b)|(?:wing|tower|block|flat|lot)\b\.?\s+(?:(?:#\s*)?\d+[a-z0-9-]*|[a-z](?:\d+[a-z0-9-]*)?|[ivx]{1,4}|north|south|east|west|central)(?:\s|$))/i;
 
 function splitStreetAndLocalitySegments(normalized: string): {
   core: string;
@@ -725,12 +725,10 @@ export function matchesStreetAddressIdentity(
   const normTargetFull = foldLocationDiacritics(targetStreetAddress).replace(/\s+/g, " ").trim();
   if (!normCandFull || !normTargetFull) return false;
 
-  const coreCandFull = stripTrailingPostalSuffix(normCandFull);
-  const coreTargetFull = stripTrailingPostalSuffix(normTargetFull);
-  if (coreCandFull === coreTargetFull) return true;
+  if (normCandFull === normTargetFull) return true;
 
-  const candParts = splitStreetAndLocalitySegments(coreCandFull);
-  const targetParts = splitStreetAndLocalitySegments(coreTargetFull);
+  const candParts = splitStreetAndLocalitySegments(normCandFull);
+  const targetParts = splitStreetAndLocalitySegments(normTargetFull);
 
   if (!candParts.core || !targetParts.core || candParts.core !== targetParts.core) {
     return false;

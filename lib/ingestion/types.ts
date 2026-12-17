@@ -1,9 +1,11 @@
 import { z } from "zod";
 
+export const SHA256_HEX_RE = /^[a-f0-9]{64}$/i;
+
 export const SourceFetchResultSchema = z.object({
   url: z.string().url(),
   httpStatus: z.number().int().min(100).max(599),
-  sha256: z.string().min(16).optional(),
+  sha256: z.string().regex(SHA256_HEX_RE, "sha256 must be a 64-character hex digest").optional(),
   contentType: z.string().optional(),
   fetchedAt: z.string().optional(),
   rawContent: z.string().optional(),

@@ -7,6 +7,7 @@
 
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1858,6 +1859,7 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     );
     assert.ok(migrationSql.includes("AND birth_date IS NULL") && migrationSql.includes("AND wikidata_id IS NULL"));
 
+    const validHash = crypto.createHash("sha256").update("official-transcript-body").digest("hex");
     assert.equal(
       evidenceMod.isQualifyingPrimaryVerificationSource(
         {
@@ -1870,12 +1872,36 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
           {
             sourceId: "src-tier-a-verified",
             url: "https://example.gov/transcript/1",
-            sha256: "abc123def456",
+            sha256: validHash,
             httpStatus: 200,
+            rawContent: "official-transcript-body",
+            fetchProvenance: "verified-http-fetch",
           },
         ]
       ),
       true
+    );
+    assert.equal(
+      evidenceMod.isQualifyingPrimaryVerificationSource(
+        {
+          id: "src-tier-a-legacy-unverified",
+          tier: "tier-a",
+          sourceType: "official-transcript",
+          url: "https://example.gov/transcript/legacy",
+        },
+        [
+          {
+            sourceId: "src-tier-a-legacy-unverified",
+            url: "https://example.gov/transcript/legacy",
+            sha256: validHash,
+            httpStatus: 200,
+            rawContent: "official-transcript-body",
+            fetchProvenance: "legacy-unverified",
+          },
+        ]
+      ),
+      false,
+      "Legacy-unverified fetch records must not establish locator verification"
     );
     assert.equal(
       evidenceMod.isQualifyingPrimaryVerificationSource({
@@ -1894,7 +1920,14 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
           sourceType: "contemporary-news-report",
           url: "https://example.com/article",
         },
-        [{ url: "https://example.com/article", sha256: "abc", httpStatus: 200 }]
+        [
+          {
+            url: "https://example.com/article",
+            sha256: validHash,
+            httpStatus: 200,
+            fetchProvenance: "verified-http-fetch",
+          },
+        ]
       ),
       false,
       "Tier-B secondary sources must not receive verified status"
@@ -1973,6 +2006,7 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
 
     // 10c. streetPatternClauses whitespace-flexible SQL filter admits internal spaces (including comma-suffixed) & excludes 110 High Street
     let capturedOrExpr = "";
+    let sqlSelectedIds = [];
     const wsCandidateRows = [
       {
         id: "evt-ws-1",
@@ -2029,18 +2063,19 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
               const clauses = Array.from(capturedOrExpr.matchAll(/address\.ilike\."([^"]+)"/g)).map((m) => m[1]);
               const matched = clauses.length
                 ? wsCandidateRows.filter((row) =>
-                    clauses.some((pat) => {
-                      const regexStr =
-                        "^" +
-                        pat
-                          .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-                          .replace(/%/g, ".*")
-                          .replace(/_/g, ".") +
-                        "$";
-                      return new RegExp(regexStr, "i").test(row.address || "");
-                    })
-                  )
+                  clauses.some((pat) => {
+                    const regexStr =
+                      "^" +
+                      pat
+                        .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+                        .replace(/%/g, ".*")
+                        .replace(/_/g, ".") +
+                      "$";
+                    return new RegExp(regexStr, "i").test(row.address || "");
+                  })
+                )
                 : wsCandidateRows;
+              sqlSelectedIds = matched.map((row) => row.id);
               return {
                 data: matched,
                 count: matched.length,
@@ -2067,6 +2102,7 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     );
     assert.ok(capturedOrExpr.includes("10%High%Street"), "SQL pattern must use whitespace-flexible tokens");
     assert.ok(!capturedOrExpr.includes('"%10'), "SQL pattern must not add a leading wildcard");
+    assert.deepEqual(sqlSelectedIds, ["evt-ws-1", "evt-ws-comma"]);
     assert.deepEqual(wsEvents.data.map((e) => e.id), ["evt-ws-1", "evt-ws-comma"]);
 
     // 10d. mapDatabaseEvent & getEventBySlug resolve explicit address geography independently from venue identity
@@ -2101,6 +2137,7 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     assert.equal(evtCountryOnlyOverride.country, "France");
     assert.equal(evtCountryOnlyOverride.city, "Unknown");
     assert.notEqual(evtCountryOnlyOverride.latitude, 51.5034);
+    assert.notEqual(evtCountryOnlyOverride.longitude, -0.1276);
 
     // 10e. getEventBySlug hydrates retained address_id alongside venue_id
     const slugHydrateClient = {
@@ -2404,8 +2441,13 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
       "Enrichment SQL must clear mobile-vessel address_id and preserve curated fixed-venue address_id"
     );
     assert.ok(
-      enrichSql.eventsSql.some((s) => s.includes("SELECT v.address_id FROM public.venues v WHERE v.id =")),
-      "Enrichment SQL event backfill must pull missing address_id from public.venues"
+      enrichSql.eventsSql.some(
+        (s) =>
+          s.includes("CASE WHEN venue_id IS NULL OR venue_id =") &&
+          s.includes("COALESCE(address_id, (SELECT v.address_id FROM public.venues v WHERE v.id =") &&
+          s.includes("ELSE address_id END")
+      ),
+      "Enrichment SQL event backfill must pull missing address_id from public.venues only when venue_id matches or is null"
     );
 
     // 10j. Evidence Review: Tier-A without verified fetch stays provisional; merging verified Tier-A promotes provisional but not disputed
@@ -2466,10 +2508,11 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
       id: 9901,
       sourceId: "src-tier-a-verified-fetch",
       url: "https://example.gov/verified-transcript",
-      sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      sha256: crypto.createHash("sha256").update("Verified official transcript").digest("hex"),
       httpStatus: 200,
       rawContent: "Verified official transcript",
       contentType: "text/plain",
+      fetchProvenance: "verified-http-fetch",
       fetchedAt: new Date(),
     });
     const promoteMergeCandId = `cand-promote-merge-${Date.now()}`;
@@ -2618,6 +2661,7 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     assert.equal(evtExplicitNoCoords.city, "Paris");
     assert.equal(evtExplicitNoCoords.country, "France");
     assert.notEqual(evtExplicitNoCoords.latitude, 51.5034, "Must not inherit London venue latitude when explicit address overrides geography to Paris");
+    assert.notEqual(evtExplicitNoCoords.longitude, -0.1276, "Must not inherit London venue longitude when explicit address overrides geography to Paris");
 
     // 11d. getEventBySlug retains event when place_id is usable and supplemental venue_id lookup fails
     const partialLocClient = {
@@ -2679,24 +2723,36 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     assert.equal(partialLocRes.data?.city, "London");
     assert.equal(partialLocRes.data?.supplementalLocationUnavailable, true);
 
-    // 11e. getEventsByIds paginates across capped SQL responses until empty
+    // 11e. getEventsByIds paginates with keyset cursor (.gt) and does not skip rows when earlier rows become unpublished
     const cappedRows = [
       { id: "evt-cap-1", slug: "evt-cap-1", title: "Cap 1", start_date: "2024-01-03", publication_status: "published", verification_status: "verified" },
       { id: "evt-cap-2", slug: "evt-cap-2", title: "Cap 2", start_date: "2024-01-02", publication_status: "published", verification_status: "verified" },
       { id: "evt-cap-3", slug: "evt-cap-3", title: "Cap 3", start_date: "2024-01-01", publication_status: "published", verification_status: "verified" },
     ];
-    const cappedRangeCalls = [];
+    const cappedGtCalls = [];
     const cappedIdsClient = {
       from(table) {
         if (table === "events") {
+          let currentGt = null;
           const chain = {
             select: () => chain,
             in: () => chain,
             eq: () => chain,
             order: () => chain,
-            range: async (from) => {
-              cappedRangeCalls.push(from);
-              return { data: cappedRows.slice(from, from + 2), error: null };
+            gt: (_col, val) => {
+              currentGt = val;
+              return chain;
+            },
+            limit: async () => {
+              cappedGtCalls.push(currentGt);
+              const page = cappedRows
+                .filter((row) => row.publication_status === "published" && (!currentGt || row.id > currentGt))
+                .slice(0, 2);
+              if (currentGt === null) {
+                // Simulate an earlier row unpublishing before page 2 is queried
+                cappedRows[0].publication_status = "withdrawn";
+              }
+              return { data: page, error: null };
             },
           };
           return chain;
@@ -2706,6 +2762,8 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
           in: () => emptyChain,
           eq: () => emptyChain,
           order: () => emptyChain,
+          gt: () => emptyChain,
+          limit: () => emptyChain,
           range: () => emptyChain,
           then: (resolve) => resolve({ data: [], error: null }),
         };
@@ -2713,7 +2771,7 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
       },
     };
     const cappedEvents = await eventsMod.getEventsByIds(["evt-cap-1", "evt-cap-2", "evt-cap-3"], cappedIdsClient);
-    assert.deepEqual(cappedRangeCalls, [0, 2, 3]);
+    assert.deepEqual(cappedGtCalls, [null, "evt-cap-2"]);
     assert.deepEqual(cappedEvents.map((e) => e.id), ["evt-cap-1", "evt-cap-2", "evt-cap-3"]);
 
     // 11f. Ingestion: manual rawText without fetchResult does NOT record sourceFetches; real fetchResult does & promotes provisional duplicate
@@ -2882,6 +2940,335 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
       store.events.find((e) => e.id === unrelatedProvEvtId)?.verificationStatus,
       "provisional",
       "Manual merge of mismatched candidate must not promote target event to verified"
+    );
+
+    // 12. PR #44 round-3 review & architecture regressions
+    // 12a. Bare # unit suffix, building sub-unit distinction, and non-unit locality exclusion
+    assert.equal(
+      utilsMod.matchesStreetAddressIdentity("10 High Street, Suite # 12345", "10 High Street, Suite # 67890"),
+      false
+    );
+    assert.equal(
+      utilsMod.matchesStreetAddressIdentity("10 High Street, Suite # 12345", "10 High Street, Suite # 12345, London"),
+      true
+    );
+    assert.equal(
+      utilsMod.matchesStreetAddressIdentity("10 High Street, Building Alpha", "10 High Street, Building Beta"),
+      false
+    );
+    assert.equal(
+      utilsMod.matchesStreetAddressIdentity("10 Commercial Street, Tower Hamlets, London", "10 Commercial Street"),
+      true
+    );
+
+    // 12b. Gazetteer enforces country compatibility and leaves country-mismatched city unplotted
+    assert.equal(placesMod.resolveGazetteerCoordinates({ city: "Paris", country: "United States" }), null);
+    const countryMismatchMap = new Map([
+      ["addr-paris-us", { venue: undefined, city: "Paris", country: "United States", streetAddress: "100 Main St", isAddressFallback: true, latitude: null, longitude: null }],
+    ]);
+    const evtMismatchCoords = eventsMod.mapDatabaseEvent(
+      { id: "evt-paris-us", title: "Paris Texas Unplotted", start_date: "2024-05-05", address_id: "addr-paris-us" },
+      countryMismatchMap
+    );
+    assert.equal(evtMismatchCoords.latitude, null);
+    assert.equal(evtMismatchCoords.longitude, null);
+
+    // 12c. getEventBySlug clears recovered address failure and flags failed explicit address fallback
+    let recoveredAddrCall = 0;
+    const recoveredAddrClient = {
+      from(table) {
+        if (table === "events") {
+          const chain = {
+            select: () => chain,
+            eq: () => chain,
+            maybeSingle: async () => ({
+              data: {
+                id: "evt-recovered-addr",
+                slug: "evt-recovered-addr",
+                title: "Recovered Address Event",
+                start_date: "2024-06-01",
+                publication_status: "published",
+                verification_status: "verified",
+                venue_id: "ven-shared-1",
+                address_id: "addr-shared-1",
+              },
+              error: null,
+            }),
+          };
+          return chain;
+        }
+        if (table === "venues") {
+          const chain = {
+            select: () => chain,
+            eq: () => chain,
+            maybeSingle: async () => ({
+              data: { name: "Main Hall", city: "London", country: "United Kingdom", address_id: "addr-shared-1", latitude: 51.5, longitude: -0.12 },
+              error: null,
+            }),
+          };
+          return chain;
+        }
+        if (table === "addresses") {
+          const chain = {
+            select: () => chain,
+            eq: () => chain,
+            maybeSingle: async () => {
+              recoveredAddrCall++;
+              if (recoveredAddrCall === 1) {
+                return { data: null, error: { message: "Transient address read failure" } };
+              }
+              return {
+                data: { formatted_english: "10 Downing Street, London", city: "London", country_code: "GB", latitude: 51.5034, longitude: -0.1276 },
+                error: null,
+              };
+            },
+          };
+          return chain;
+        }
+        const emptyChain = {
+          select: () => emptyChain,
+          eq: () => emptyChain,
+          in: () => emptyChain,
+          or: () => emptyChain,
+          order: () => emptyChain,
+          range: () => emptyChain,
+          then: (resolve) => resolve({ data: [], error: null }),
+        };
+        return emptyChain;
+      },
+    };
+    const recoveredAddrRes = await eventsMod.getEventBySlug("evt-recovered-addr", recoveredAddrClient);
+    assert.equal(recoveredAddrRes.error, null);
+    assert.equal(Boolean(recoveredAddrRes.data?.locationIsFallback), false);
+    assert.equal(Boolean(recoveredAddrRes.data?.supplementalLocationUnavailable), false);
+
+    const failedExplicitAddrClient = {
+      from(table) {
+        if (table === "events") {
+          const chain = {
+            select: () => chain,
+            eq: () => chain,
+            maybeSingle: async () => ({
+              data: {
+                id: "evt-fallback-loc",
+                slug: "evt-fallback-loc",
+                title: "Explicit Address Failed Event",
+                start_date: "2024-06-02",
+                publication_status: "published",
+                verification_status: "verified",
+                place_id: "plc-ok-fallback",
+                address_id: "addr-broken-explicit",
+              },
+              error: null,
+            }),
+          };
+          return chain;
+        }
+        if (table === "places") {
+          const chain = {
+            select: () => chain,
+            eq: () => chain,
+            maybeSingle: async () => ({
+              data: { venue: "Whitehall", city: "London", country: "United Kingdom", latitude: 51.503, longitude: -0.126 },
+              error: null,
+            }),
+          };
+          return chain;
+        }
+        if (table === "addresses") {
+          const chain = {
+            select: () => chain,
+            eq: () => chain,
+            maybeSingle: async () => ({ data: null, error: { message: "Address lookup failed" } }),
+          };
+          return chain;
+        }
+        const emptyChain = {
+          select: () => emptyChain,
+          eq: () => emptyChain,
+          in: () => emptyChain,
+          or: () => emptyChain,
+          order: () => emptyChain,
+          range: () => emptyChain,
+          then: (resolve) => resolve({ data: [], error: null }),
+        };
+        return emptyChain;
+      },
+    };
+    const failedExplicitRes = await eventsMod.getEventBySlug("evt-fallback-loc", failedExplicitAddrClient);
+    assert.equal(failedExplicitRes.error, null);
+    assert.equal(failedExplicitRes.data?.locationIsFallback, true);
+    assert.equal(failedExplicitRes.data?.supplementalLocationUnavailable, true);
+    assert.equal(failedExplicitRes.data?.latitude, null);
+    assert.equal(failedExplicitRes.data?.longitude, null);
+    assert.equal(failedExplicitRes.data?.locationPrecision, "unknown");
+
+    // 12d. SourceFetchResultSchema rejects non-64-hex hashes & 503 -> 200 retry with identical body retains 200 fetch
+    const typesMod = await vite.ssrLoadModule("/lib/ingestion/types.ts");
+    assert.equal(
+      typesMod.SourceFetchResultSchema.safeParse({
+        url: "https://example.gov/doc",
+        httpStatus: 200,
+        sha256: "short-hash",
+      }).success,
+      false,
+      "SourceFetchResultSchema must reject short non-64-hex sha256 values"
+    );
+
+    const retrySrcId = `src-retry-503-200-${Date.now()}`;
+    const retryBody = "Identical error/recovered body payload";
+    const retryHash = crypto.createHash("sha256").update(retryBody).digest("hex");
+    await processCandidateEvent(
+      {
+        title: "Geneva Retry Verification Event",
+        summary: "Retries 503 fetch and succeeds with 200",
+        startDate: "2024-08-20",
+        temporalPrecision: "exact-day",
+        eventType: "speech-plenary",
+        venue: "Palais des Nations",
+        city: "Geneva",
+        country: "Switzerland",
+        participants: [{ name: "Benjamin Netanyahu", role: "principal", presenceMode: "physical" }],
+        claims: [],
+        quotes: [],
+        hasSensitiveLegalMatters: false,
+        involvesLivingPersonPrivateMovement: false,
+        involvesMinors: false,
+      },
+      {
+        sourceId: retrySrcId,
+        sourceTitle: "Retry Official Transcript",
+        publisher: "UN",
+        sourceType: "official-transcript",
+        sourceTier: "tier-a",
+        url: "https://example.gov/retry-transcript",
+        fetchResult: { url: "https://example.gov/retry-transcript", httpStatus: 503, sha256: retryHash, rawContent: retryBody },
+      }
+    );
+    await processCandidateEvent(
+      {
+        title: "Geneva Retry Verification Event",
+        summary: "Retries 503 fetch and succeeds with 200",
+        startDate: "2024-08-20",
+        temporalPrecision: "exact-day",
+        eventType: "speech-plenary",
+        venue: "Palais des Nations",
+        city: "Geneva",
+        country: "Switzerland",
+        participants: [{ name: "Benjamin Netanyahu", role: "principal", presenceMode: "physical" }],
+        claims: [],
+        quotes: [],
+        hasSensitiveLegalMatters: false,
+        involvesLivingPersonPrivateMovement: false,
+        involvesMinors: false,
+      },
+      {
+        sourceId: retrySrcId,
+        sourceTitle: "Retry Official Transcript",
+        publisher: "UN",
+        sourceType: "official-transcript",
+        sourceTier: "tier-a",
+        url: "https://example.gov/retry-transcript",
+        fetchResult: { url: "https://example.gov/retry-transcript", httpStatus: 200, sha256: retryHash, rawContent: retryBody },
+      }
+    );
+    assert.equal(
+      store.sourceFetches.some((f) => f.sourceId === retrySrcId && f.httpStatus === 200 && f.sha256 === retryHash),
+      true,
+      "Retrying after 503 with HTTP 200 and identical body must persist the HTTP 200 fetch record"
+    );
+
+    // 12e. candidateDescribesTargetEvent rejects incompatible event types, ignores mismatched-merge participants, and enforces strictAutoPromotion location checks
+    assert.equal(
+      evidenceMod.candidateDescribesTargetEvent({
+        candidate: {
+          suggestedTitle: "Geneva Plenary Session",
+          suggestedDate: "2024-08-12",
+          suggestedPlace: "Geneva, Switzerland",
+          duplicateMatchId: "evt-type-target",
+          duplicateSimilarity: 0.95,
+        },
+        data: { title: "Geneva Plenary Session", startDate: "2024-08-12", eventType: "parliamentary-debate" },
+        targetEvent: {
+          id: "evt-type-target",
+          title: "Geneva Plenary Session",
+          summary: "Treaty signing in Geneva",
+          startDate: "2024-08-12",
+          eventType: "treaty-signing",
+        },
+        targetCity: "Geneva",
+        targetCountry: "Switzerland",
+      }),
+      false,
+      "Incompatible specific event types must reject promotion even with high similarity"
+    );
+    assert.equal(
+      evidenceMod.candidateDescribesTargetEvent({
+        candidate: {
+          suggestedTitle: "Shared Date Remarks",
+          suggestedDate: "2024-08-12",
+          suggestedParticipants: JSON.stringify(["Benjamin Netanyahu"]),
+        },
+        data: { title: "Shared Date Remarks", startDate: "2024-08-12", eventType: "speech-plenary" },
+        targetEvent: {
+          id: "evt-mismatched-participant-target",
+          title: "Completely Separate Hearing",
+          summary: "Unrelated local committee session",
+          startDate: "2024-08-12",
+          eventType: "speech-plenary",
+        },
+        targetParticipants: [
+          { personId: "benjamin-netanyahu", name: "Benjamin Netanyahu", fromMismatchedMerge: true },
+        ],
+      }),
+      false,
+      "Participants added via fromMismatchedMerge must not corroborate future candidate matches"
+    );
+    assert.equal(
+      evidenceMod.candidateDescribesTargetEvent({
+        candidate: {
+          suggestedTitle: "Diplomatic Statement on Climate",
+          suggestedDate: "2024-08-12",
+          suggestedPlace: "Paris, France",
+          suggestedParticipants: JSON.stringify(["Benjamin Netanyahu"]),
+          duplicateMatchId: "evt-strict-loc",
+          duplicateSimilarity: 0.85,
+        },
+        data: {
+          title: "Diplomatic Statement on Climate",
+          startDate: "2024-08-12",
+          city: "Paris",
+          country: "France",
+          eventType: "speech-plenary",
+        },
+        targetEvent: {
+          id: "evt-strict-loc",
+          title: "Diplomatic Statement on Climate",
+          summary: "Address on climate action",
+          startDate: "2024-08-12",
+          eventType: "speech-plenary",
+        },
+        targetCity: "London",
+        targetCountry: "United Kingdom",
+        targetParticipants: [{ personId: "benjamin-netanyahu", name: "Benjamin Netanyahu" }],
+        strictAutoPromotion: true,
+      }),
+      false,
+      "strictAutoPromotion must reject promotion across conflicting city/country locations"
+    );
+
+    // 12f. Delegation purge confirmation guard & fetch provenance migration default
+    assert.ok(
+      purgeSrc.includes("--confirm-ids="),
+      "Delegation purge script must require explicit --confirm-ids= or --confirm-file= before archiving"
+    );
+    const fetchProvSql = fs.readFileSync(
+      path.join(process.cwd(), "supabase/migrations/20260904130000_source_fetch_provenance.sql"),
+      "utf8"
+    );
+    assert.ok(
+      fetchProvSql.includes("DEFAULT 'legacy-unverified'"),
+      "source_fetches provenance migration must default existing rows to 'legacy-unverified'"
     );
   });
 });
