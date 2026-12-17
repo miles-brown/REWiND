@@ -70,7 +70,7 @@ export function ingestUNDocument(doc: UNDocumentRecord) {
     publisher: "United Nations Digital Library",
     sourceType: "official-transcript",
     sourceTier: "tier-a",
-    url: doc.url,
+    url: doc.url || doc.fetchResult?.requestedUrl || doc.fetchResult?.url,
     rawText: doc.verbatimExcerpt,
     fetchedAt: new Date().toISOString(),
     ...(doc.fetchResult ? { fetchResult: doc.fetchResult } : {}),

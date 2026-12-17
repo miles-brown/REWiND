@@ -76,15 +76,23 @@ export function generateAllEnrichmentSql(): {
         `INSERT INTO public.addresses (id, country_code, building_name, street_name, district, city, formatted_local, formatted_english, latitude, longitude)
          VALUES (${escapeSql(addressId)}, ${escapeSql(meta.countryCode)}, ${escapeSql(meta.canonicalVenue)}, ${escapeSql(meta.streetAddress || null)}, ${escapeSql(meta.district || null)}, ${escapeSql(meta.city)}, ${escapeSql(formatted)}, ${escapeSql(formatted)}, ${escapeSql(meta.latitude)}, ${escapeSql(meta.longitude)})
          ON CONFLICT (id) DO UPDATE SET
-           country_code = EXCLUDED.country_code,
-           building_name = EXCLUDED.building_name,
-           street_name = EXCLUDED.street_name,
-           district = EXCLUDED.district,
-           city = EXCLUDED.city,
-           formatted_local = EXCLUDED.formatted_local,
-           formatted_english = EXCLUDED.formatted_english,
-           latitude = EXCLUDED.latitude,
-           longitude = EXCLUDED.longitude;`
+           country_code = COALESCE(public.addresses.country_code, EXCLUDED.country_code),
+           building_name = COALESCE(public.addresses.building_name, EXCLUDED.building_name),
+           street_name = COALESCE(public.addresses.street_name, EXCLUDED.street_name),
+           district = COALESCE(public.addresses.district, EXCLUDED.district),
+           city = COALESCE(public.addresses.city, EXCLUDED.city),
+           formatted_local = COALESCE(public.addresses.formatted_local, EXCLUDED.formatted_local),
+           formatted_english = COALESCE(public.addresses.formatted_english, EXCLUDED.formatted_english),
+           latitude = CASE
+             WHEN public.addresses.latitude IS NOT NULL AND public.addresses.longitude IS NOT NULL
+               THEN public.addresses.latitude
+             ELSE EXCLUDED.latitude
+           END,
+           longitude = CASE
+             WHEN public.addresses.latitude IS NOT NULL AND public.addresses.longitude IS NOT NULL
+               THEN public.addresses.longitude
+             ELSE EXCLUDED.longitude
+           END;`
       );
     }
 

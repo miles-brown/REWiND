@@ -1,0 +1,8 @@
+node_modules/
+.next/
+dist/
+.vinext/
+.wrangler/
+scratch/
+archive/
+.agents/skills/supabase/

@@ -98,6 +98,7 @@ export interface Participant {
   latitude?: number | null;
   longitude?: number | null;
   coordinatePrecision?: string;
+  fromMismatchedMerge?: boolean;
 }
 
 export const STANDARD_CAPACITIES = [

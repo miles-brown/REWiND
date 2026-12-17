@@ -470,7 +470,15 @@ export function filterDistinctAwards<T extends Partial<PersonAward> & { title?: 
  * Checks whether a participant's attendance record qualifies as verified physical presence.
  * Filters out remote/virtual attendance, written statements, proxy attendance, and disputed presence.
  */
-export function isPhysicalConfirmedParticipant(p: { attendanceMode?: string; presenceConfidence?: string }): boolean {
+export function isPhysicalConfirmedParticipant(p: {
+  attendanceMode?: string;
+  presenceConfidence?: string;
+  fromMismatchedMerge?: boolean;
+  notes?: string | null;
+}): boolean {
+  if (p.fromMismatchedMerge || p.notes === "merged-candidate-mismatch") {
+    return false;
+  }
   const isPhysical = !p.attendanceMode || p.attendanceMode === "physical";
   const isNotDisputed = !p.presenceConfidence || p.presenceConfidence !== "disputed";
   return isPhysical && isNotDisputed;

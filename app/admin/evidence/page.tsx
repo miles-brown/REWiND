@@ -377,8 +377,14 @@ export default function EvidenceControlConsole() {
 
       const data = await res.json();
       if (res.ok && data.success) {
+        const statusDetail =
+          data.verificationStatus === "provisional"
+            ? " (provisional — awaiting verified locator fetch)"
+            : data.verificationStatus === "verified"
+              ? " (verified)"
+              : "";
         const actionLabel = action === "approve" ? "approved & published" : action === "merge" ? "merged into canonical record" : "rejected";
-        setStatusMessage(`Candidate record ${candidateId} successfully ${actionLabel}.`);
+        setStatusMessage(`Candidate record ${candidateId} successfully ${actionLabel}${statusDetail}.`);
         closeRejectionModal();
         fetchConsoleData();
         setTimeout(() => setStatusMessage(null), 5000);

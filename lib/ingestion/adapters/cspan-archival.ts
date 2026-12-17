@@ -58,7 +58,7 @@ export function ingestCSPANRecording(rec: CSPANProgramRecord) {
     publisher: "C-SPAN Video Archive",
     sourceType: "broadcast-video",
     sourceTier: "tier-a",
-    url: rec.url,
+    url: rec.url || rec.fetchResult?.requestedUrl || rec.fetchResult?.url,
     rawText: rec.keyExcerpt,
     fetchedAt: new Date().toISOString(),
     ...(rec.fetchResult ? { fetchResult: rec.fetchResult } : {}),

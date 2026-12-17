@@ -133,6 +133,7 @@ export function findDuplicateEvent(
           similarity: Math.min(1.0, combinedScore),
           matchedEventId: existing.id,
           matchedEventTitle: existing.title,
+          resolvedCandidateParticipants: candidateParticipants,
         };
       }
     }
@@ -269,6 +270,7 @@ export async function findDuplicateEventAsync(
           similarity: Math.min(1.0, combinedScore),
           matchedEventId: existing.id,
           matchedEventTitle: existing.title,
+          resolvedCandidateParticipants: candidateParticipants,
         };
       }
     }

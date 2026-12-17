@@ -48,7 +48,7 @@ export function ingestOfficialGazette(rec: OfficialGazetteRecord) {
     publisher: rec.gazetteName,
     sourceType: "official-transcript",
     sourceTier: "tier-a",
-    url: rec.url || undefined,
+    url: rec.url || rec.fetchResult?.requestedUrl || rec.fetchResult?.url || undefined,
     rawText: rec.text,
     fetchedAt: new Date().toISOString(),
     ...(rec.fetchResult ? { fetchResult: rec.fetchResult } : {}),

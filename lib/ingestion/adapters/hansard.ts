@@ -28,7 +28,7 @@ export function ingestHansardDebate(rec: HansardDebateRecord) {
     publisher: "UK Parliamentary Hansard",
     sourceType: "official-transcript",
     sourceTier: "tier-a",
-    url: rec.url || "https://hansard.parliament.uk",
+    url: rec.url || rec.fetchResult?.requestedUrl || rec.fetchResult?.url || "https://hansard.parliament.uk",
     rawText: rec.text,
     fetchedAt: new Date().toISOString(),
     ...(rec.fetchResult ? { fetchResult: rec.fetchResult } : {}),

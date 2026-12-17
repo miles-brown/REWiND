@@ -910,7 +910,7 @@ async function hydrateEventRows(
       const to = from + batchSize - 1;
       const { data, error } = await supabase
         .from("event_people")
-        .select("id, event_id, person_id, role_label, presence_confidence, capacity_title, attendance_mode, is_central_figure, precedence_order, prominence, remote_location")
+        .select("id, event_id, person_id, role_label, presence_confidence, capacity_title, attendance_mode, is_central_figure, precedence_order, prominence, remote_location, notes")
         .in("event_id", eventIdChunk)
         .order("event_id", { ascending: true })
         .order("person_id", { ascending: true })
@@ -942,6 +942,7 @@ async function hydrateEventRows(
     precedence_order?: number | null;
     prominence?: string;
     remote_location?: RemoteLocation | null;
+    notes?: string | null;
   }[];
 
   const personIds = Array.from(new Set(typedParticipants.map((p) => p.person_id)));
@@ -1016,6 +1017,7 @@ async function hydrateEventRows(
       remoteLocation: normalizedRemote,
       latitude: normalizedRemote?.latitude ?? (allowPrincipalCoords ? principal?.latitude : null) ?? null,
       longitude: normalizedRemote?.longitude ?? (allowPrincipalCoords ? principal?.longitude : null) ?? null,
+      ...(p.notes === "merged-candidate-mismatch" ? { fromMismatchedMerge: true } : {}),
     });
     participantsMap.set(p.event_id, list);
   });
@@ -1932,6 +1934,7 @@ export async function getEventBySlug(
         precedence_order?: number | null;
         prominence?: string | null;
         remote_location?: unknown;
+        notes?: string | null;
       }> = [];
       {
         const batchSize = 1000;
@@ -1942,7 +1945,7 @@ export async function getEventBySlug(
           const to = from + batchSize - 1;
           const { data, error: partError } = await supabase
             .from("event_people")
-            .select("id, person_id, role_label, presence_confidence, capacity_title, attendance_mode, is_central_figure, precedence_order, prominence, remote_location")
+            .select("id, person_id, role_label, presence_confidence, capacity_title, attendance_mode, is_central_figure, precedence_order, prominence, remote_location, notes")
             .eq("event_id", eventId)
             .order("id", { ascending: true })
             .range(from, to);
@@ -2038,6 +2041,7 @@ export async function getEventBySlug(
             latitude: normalizedRemote?.latitude ?? (allowPrincipalCoords ? loc?.latitude : null) ?? null,
             longitude: normalizedRemote?.longitude ?? (allowPrincipalCoords ? loc?.longitude : null) ?? null,
             coordinatePrecision: allowPrincipalCoords ? loc?.coordinate_precision : undefined,
+            ...(p.notes === "merged-candidate-mismatch" ? { fromMismatchedMerge: true } : {}),
           };
         })
       );

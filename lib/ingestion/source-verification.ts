@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { resolveCanonicalCountryName } from "@/lib/rewind/places";
+import { resolveCanonicalCountryName, resolveVenueMetadata } from "@/lib/rewind/places";
 import { tokenSimilarity } from "./deduplicate";
 import { resolveEntity } from "./resolve";
 import { SHA256_HEX_RE, type SourceFetchResult } from "./types";
@@ -40,6 +40,7 @@ export function normalizeHttpLocator(value?: string | null): string | null {
 export interface SourceFetchVerificationRecord {
   sourceId?: string | null;
   url?: string | null;
+  requestedUrl?: string | null;
   sha256?: string | null;
   httpStatus?: number | null;
   fetchProvenance?: string | null;
@@ -100,39 +101,101 @@ export function isQualifyingPrimaryVerificationSource(
       }
     }
     const fetchLocator = normalizeHttpLocator(fetchRec.url);
-    return Boolean(fetchLocator && allowedLocators.has(fetchLocator));
+    if (!fetchLocator) {
+      return false;
+    }
+    if (allowedLocators.has(fetchLocator)) {
+      return true;
+    }
+    const requestedLocator = normalizeHttpLocator(fetchRec.requestedUrl);
+    return Boolean(requestedLocator && allowedLocators.has(requestedLocator));
   });
 }
 
+function decodeUtf8TextSafely(bodyBuf: Buffer, contentType: string): string | undefined {
+  const mime = contentType.split(";")[0].trim().toLowerCase();
+  const isTextCompatible =
+    !mime ||
+    /^text\//i.test(mime) ||
+    /^application\/(?:json|xml|xhtml\+xml|javascript|ecmascript|x-www-form-urlencoded)$/i.test(mime) ||
+    /\+(?:json|xml)$/i.test(mime);
+  if (!isTextCompatible || bodyBuf.includes(0)) {
+    return undefined;
+  }
+  try {
+    const decoded = new TextDecoder("utf-8", { fatal: true }).decode(bodyBuf);
+    return Buffer.from(decoded, "utf8").equals(bodyBuf) ? decoded : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function runWithAbortDeadline<T>(signal: AbortSignal, fn: () => Promise<T>): Promise<T> {
+  if (signal.aborted) {
+    throw new Error("Source fetch deadline exceeded");
+  }
+  let onAbort: (() => void) | undefined;
+  const abortPromise = new Promise<never>((_, reject) => {
+    onAbort = () => reject(new Error("Source fetch deadline exceeded"));
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([fn(), abortPromise]);
+  } finally {
+    if (onAbort) {
+      signal.removeEventListener("abort", onAbort);
+    }
+  }
+}
+
 /**
- * Performs an HTTP GET against a locator and builds a verifiable SourceFetchResult
- * with actual status, final locator URL, SHA-256 digest, and response body.
+ * Performs a deadline-bounded HTTP GET against a locator and builds a verifiable
+ * SourceFetchResult with actual status, requested & final locator URLs, raw-byte
+ * SHA-256 digest, and UTF-8 text body when safely representable.
  */
 export async function fetchSourceLocator(
   url: string,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs = 15_000
 ): Promise<SourceFetchResult | null> {
   const normalizedUrl = normalizeHttpLocator(url);
   if (!normalizedUrl) return null;
+  const controller = new AbortController();
+  const timeoutHandle = setTimeout(() => controller.abort(), timeoutMs);
+  if (typeof (timeoutHandle as { unref?: () => void }).unref === "function") {
+    (timeoutHandle as { unref: () => void }).unref();
+  }
   try {
-    const res = await fetchImpl(normalizedUrl, {
-      method: "GET",
-      redirect: "follow",
+    const res = await runWithAbortDeadline(controller.signal, () =>
+      fetchImpl(normalizedUrl, {
+        method: "GET",
+        redirect: "follow",
+        signal: controller.signal,
+      })
+    );
+    const bodyBuf = await runWithAbortDeadline(controller.signal, async () => {
+      if (typeof res.arrayBuffer === "function") {
+        return Buffer.from(await res.arrayBuffer());
+      }
+      return Buffer.from(await res.text(), "utf8");
     });
-    const rawContent = await res.text();
-    const sha256 = createHash("sha256").update(rawContent).digest("hex");
+    const sha256 = createHash("sha256").update(bodyBuf).digest("hex");
     const finalLocator = normalizeHttpLocator(res.url) || normalizedUrl;
-    const contentType = res.headers.get("content-type") || "text/plain";
+    const contentType = res.headers?.get?.("content-type") || "text/plain";
+    const safeText = decodeUtf8TextSafely(bodyBuf, contentType);
     return {
+      requestedUrl: normalizedUrl,
       url: finalLocator,
       httpStatus: res.status,
       sha256,
       contentType,
       fetchedAt: new Date().toISOString(),
-      rawContent,
+      ...(safeText !== undefined ? { rawContent: safeText } : {}),
     };
   } catch {
     return null;
+  } finally {
+    clearTimeout(timeoutHandle);
   }
 }
 
@@ -193,6 +256,16 @@ function normalizeSpecificVenue(raw?: string | null, cityNorm?: string): string 
   return cleaned;
 }
 
+function resolveCanonicalVenueKey(raw?: string | null, cityNorm?: string): string {
+  const norm = normalizeSpecificVenue(raw, cityNorm);
+  if (!norm) return "";
+  const meta = resolveVenueMetadata(raw);
+  if (meta?.canonicalVenue) {
+    return normalizeSpecificVenue(meta.canonicalVenue).replace(/^the\s+/, "");
+  }
+  return norm.replace(/^the\s+/, "");
+}
+
 /**
  * Verifies that a merged candidate describes the same historical event as the target event
  * before permitting verification-status promotion from "provisional" to "verified".
@@ -217,9 +290,16 @@ export function candidateDescribesTargetEvent(params: {
   targetCity?: string | null;
   targetCountry?: string | null;
   targetVenue?: string | null;
+  targetVenueId?: string | null;
   candidateCity?: string | null;
   candidateCountry?: string | null;
   candidateVenue?: string | null;
+  candidateVenueId?: string | null;
+  candidateParticipants?: Array<{
+    personId?: string | null;
+    names?: string[];
+    name?: string | null;
+  }>;
   targetParticipants?: Array<{
     personId?: string | null;
     names?: string[];
@@ -235,9 +315,12 @@ export function candidateDescribesTargetEvent(params: {
     targetCity,
     targetCountry,
     targetVenue,
+    targetVenueId,
     candidateCity,
     candidateCountry,
     candidateVenue,
+    candidateVenueId,
+    candidateParticipants,
     targetParticipants,
     strictAutoPromotion = false,
   } = params;
@@ -289,46 +372,69 @@ export function candidateDescribesTargetEvent(params: {
     return false;
   }
 
-  const candVenueNorm = normalizeSpecificVenue(
+  const rawCandVenue =
     candidateVenue ??
-      (typeof data?.venue === "string" ? data.venue : extractCandidateVenue(candidate.suggestedPlace)),
-    candCityNorm
-  );
+    (typeof data?.venue === "string" ? data.venue : extractCandidateVenue(candidate.suggestedPlace));
+  const candVenueNorm = normalizeSpecificVenue(rawCandVenue, candCityNorm);
   const targetVenueNorm = normalizeSpecificVenue(targetVenue, targetCityNorm);
-  const venuesMatch = Boolean(
-    candVenueNorm &&
-      targetVenueNorm &&
-      (candVenueNorm === targetVenueNorm ||
-        candVenueNorm.includes(targetVenueNorm) ||
-        targetVenueNorm.includes(candVenueNorm) ||
-        tokenSimilarity(candVenueNorm, targetVenueNorm) > 0)
-  );
-  if (candVenueNorm && targetVenueNorm && !venuesMatch) {
-    return false;
-  }
+  const candVenueIdNorm = (candidateVenueId || "").trim();
+  const targetVenueIdNorm = (targetVenueId || "").trim();
 
-  let parsedSuggestedParticipants: Array<{ name?: string }> = [];
-  if (typeof candidate.suggestedParticipants === "string" && candidate.suggestedParticipants.trim()) {
-    try {
-      const parsed = JSON.parse(candidate.suggestedParticipants);
-      if (Array.isArray(parsed)) parsedSuggestedParticipants = parsed;
-    } catch {
-      parsedSuggestedParticipants = [];
+  let venuesMatch = false;
+  if (candVenueIdNorm && targetVenueIdNorm) {
+    venuesMatch = candVenueIdNorm === targetVenueIdNorm;
+    if (!venuesMatch) {
+      return false;
+    }
+  } else if (candVenueNorm && targetVenueNorm) {
+    const candVenueKey = resolveCanonicalVenueKey(rawCandVenue, candCityNorm);
+    const targetVenueKey = resolveCanonicalVenueKey(targetVenue, targetCityNorm);
+    venuesMatch = Boolean(candVenueKey && targetVenueKey && candVenueKey === targetVenueKey);
+    if (!venuesMatch) {
+      return false;
     }
   }
-  const rawCandParticipants = Array.isArray(data?.participants)
-    ? (data.participants as Array<{ name?: string }>)
-    : parsedSuggestedParticipants;
-  const candIdentities = rawCandParticipants
-    .filter((p) => p && typeof p.name === "string" && p.name.trim())
-    .map((p) => {
-      const res = resolveEntity(p.name!);
-      const normName = normalizeCandidateParticipantName(p.name);
-      return {
-        personId: res.personId || null,
-        names: normName ? [normName] : [],
-      };
-    });
+
+  const candIdentities = Array.isArray(candidateParticipants)
+    ? candidateParticipants
+        .map((p) => {
+          const names = new Set<string>(
+            (p.names || []).map((n) => normalizeCandidateParticipantName(n)).filter(Boolean)
+          );
+          if (p.name) {
+            const norm = normalizeCandidateParticipantName(p.name);
+            if (norm) names.add(norm);
+          }
+          return {
+            personId: p.personId || null,
+            names: Array.from(names),
+          };
+        })
+        .filter((p) => p.personId || p.names.length > 0)
+    : (() => {
+        let parsedSuggestedParticipants: Array<{ personId?: string | null; name?: string }> = [];
+        if (typeof candidate.suggestedParticipants === "string" && candidate.suggestedParticipants.trim()) {
+          try {
+            const parsed = JSON.parse(candidate.suggestedParticipants);
+            if (Array.isArray(parsed)) parsedSuggestedParticipants = parsed;
+          } catch {
+            parsedSuggestedParticipants = [];
+          }
+        }
+        const rawCandParticipants = Array.isArray(data?.participants)
+          ? (data.participants as Array<{ personId?: string | null; name?: string }>)
+          : parsedSuggestedParticipants;
+        return rawCandParticipants
+          .filter((p) => p && typeof p.name === "string" && p.name.trim())
+          .map((p) => {
+            const resolvedId = p.personId || resolveEntity(p.name!).personId || null;
+            const normName = normalizeCandidateParticipantName(p.name);
+            return {
+              personId: resolvedId,
+              names: normName ? [normName] : [],
+            };
+          });
+      })();
   const targetIdentities = (targetParticipants || [])
     .filter((p) => !p.fromMismatchedMerge)
     .map((p) => {

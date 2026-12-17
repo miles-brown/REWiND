@@ -3205,24 +3205,66 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     assert.equal(
       evidenceMod.candidateDescribesTargetEvent({
         candidate: {
-          suggestedTitle: "Shared Date Remarks",
+          suggestedTitle: "Geneva Diplomatic Remarks",
           suggestedDate: "2024-08-12",
-          suggestedParticipants: JSON.stringify(["Benjamin Netanyahu"]),
+          suggestedPlace: "Palais des Nations, Geneva, Switzerland",
+          suggestedParticipants: JSON.stringify([{ name: "Benjamin Netanyahu" }]),
         },
-        data: { title: "Shared Date Remarks", startDate: "2024-08-12", eventType: "speech-plenary" },
+        data: {
+          title: "Geneva Diplomatic Remarks",
+          startDate: "2024-08-12",
+          city: "Geneva",
+          country: "Switzerland",
+          eventType: "speech-plenary",
+        },
         targetEvent: {
           id: "evt-mismatched-participant-target",
-          title: "Completely Separate Hearing",
-          summary: "Unrelated local committee session",
+          title: "Geneva Diplomatic Remarks",
+          summary: "Geneva remarks on regional diplomacy",
           startDate: "2024-08-12",
           eventType: "speech-plenary",
         },
+        targetCity: "Geneva",
+        targetCountry: "Switzerland",
         targetParticipants: [
+          { personId: "yitzhak-rabin", name: "Yitzhak Rabin" },
           { personId: "benjamin-netanyahu", name: "Benjamin Netanyahu", fromMismatchedMerge: true },
         ],
       }),
       false,
-      "Participants added via fromMismatchedMerge must not corroborate future candidate matches"
+      "Participants added via fromMismatchedMerge must be excluded from matching future candidates against established participants"
+    );
+    assert.equal(
+      evidenceMod.candidateDescribesTargetEvent({
+        candidate: {
+          suggestedTitle: "Geneva Diplomatic Remarks",
+          suggestedDate: "2024-08-12",
+          suggestedPlace: "Palais des Nations, Geneva, Switzerland",
+          suggestedParticipants: JSON.stringify([{ name: "Benjamin Netanyahu" }]),
+        },
+        data: {
+          title: "Geneva Diplomatic Remarks",
+          startDate: "2024-08-12",
+          city: "Geneva",
+          country: "Switzerland",
+          eventType: "speech-plenary",
+        },
+        targetEvent: {
+          id: "evt-mismatched-participant-target",
+          title: "Geneva Diplomatic Remarks",
+          summary: "Geneva remarks on regional diplomacy",
+          startDate: "2024-08-12",
+          eventType: "speech-plenary",
+        },
+        targetCity: "Geneva",
+        targetCountry: "Switzerland",
+        targetParticipants: [
+          { personId: "yitzhak-rabin", name: "Yitzhak Rabin" },
+          { personId: "benjamin-netanyahu", name: "Benjamin Netanyahu", fromMismatchedMerge: false },
+        ],
+      }),
+      true,
+      "Paired control with identical fields must pass once the same participant is not marked fromMismatchedMerge"
     );
     assert.equal(
       evidenceMod.candidateDescribesTargetEvent({
@@ -3230,7 +3272,7 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
           suggestedTitle: "Diplomatic Statement on Climate",
           suggestedDate: "2024-08-12",
           suggestedPlace: "Paris, France",
-          suggestedParticipants: JSON.stringify(["Benjamin Netanyahu"]),
+          suggestedParticipants: JSON.stringify([{ name: "Benjamin Netanyahu" }]),
           duplicateMatchId: "evt-strict-loc",
           duplicateSimilarity: 0.85,
         },
@@ -3256,6 +3298,64 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
       false,
       "strictAutoPromotion must reject promotion across conflicting city/country locations"
     );
+    assert.equal(
+      evidenceMod.candidateDescribesTargetEvent({
+        candidate: {
+          suggestedTitle: "Diplomatic Statement on Climate",
+          suggestedDate: "2024-08-12",
+          suggestedParticipants: JSON.stringify([{ name: "Benjamin Netanyahu" }]),
+          duplicateMatchId: "evt-missing-city",
+          duplicateSimilarity: 0.85,
+        },
+        data: {
+          title: "Diplomatic Statement on Climate",
+          startDate: "2024-08-12",
+          eventType: "speech-plenary",
+        },
+        targetEvent: {
+          id: "evt-missing-city",
+          title: "Diplomatic Statement on Climate",
+          summary: "Address on climate action",
+          startDate: "2024-08-12",
+          eventType: "speech-plenary",
+        },
+        targetCity: "London",
+        targetCountry: "United Kingdom",
+        targetParticipants: [{ personId: "benjamin-netanyahu", name: "Benjamin Netanyahu" }],
+        strictAutoPromotion: true,
+      }),
+      false,
+      "strictAutoPromotion must reject when candidate city is missing"
+    );
+    assert.equal(
+      evidenceMod.candidateDescribesTargetEvent({
+        candidate: {
+          suggestedTitle: "Diplomatic Statement on Climate",
+          suggestedDate: "2024-08-12",
+          suggestedParticipants: JSON.stringify([{ name: "Benjamin Netanyahu" }]),
+          duplicateMatchId: "evt-missing-city",
+          duplicateSimilarity: 0.85,
+        },
+        data: {
+          title: "Diplomatic Statement on Climate",
+          startDate: "2024-08-12",
+          eventType: "speech-plenary",
+        },
+        targetEvent: {
+          id: "evt-missing-city",
+          title: "Diplomatic Statement on Climate",
+          summary: "Address on climate action",
+          startDate: "2024-08-12",
+          eventType: "speech-plenary",
+        },
+        targetCity: "London",
+        targetCountry: "United Kingdom",
+        targetParticipants: [{ personId: "benjamin-netanyahu", name: "Benjamin Netanyahu" }],
+        strictAutoPromotion: false,
+      }),
+      true,
+      "Manual merge path (strictAutoPromotion: false) must accept missing-city control with matching title and participant"
+    );
 
     // 12f. Delegation purge confirmation guard & fetch provenance migration default
     assert.ok(
@@ -3269,6 +3369,443 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     assert.ok(
       fetchProvSql.includes("DEFAULT 'legacy-unverified'"),
       "source_fetches provenance migration must default existing rows to 'legacy-unverified'"
+    );
+
+    // 13. PR #44 round-4 review & architecture regressions
+    // 13a. mergeCandidate refreshes stale fromMismatchedMerge when an independently matching candidate arrives
+    const refreshTargetEvt = store.events.find((e) => e.id === unrelatedProvEvtId);
+    const secondMismatchCandId = `cand-mismatch-2-${Date.now()}`;
+    store.candidateEvents.push({
+      id: secondMismatchCandId,
+      fingerprint: `fp_mismatch_2_${Date.now()}`,
+      rawExtraction: JSON.stringify({
+        title: "Unrelated Agricultural Fair",
+        summary: "Separate provincial fair",
+        startDate: "2024-11-11",
+        city: "Lyon",
+        eventType: "interview",
+        sourceId: "src-tier-a-verified-fetch",
+        participants: [{ name: "Ariel Sharon", role: "participant" }],
+      }),
+      suggestedTitle: "Unrelated Agricultural Fair",
+      suggestedDate: "2024-11-11",
+      suggestedPlace: "Lyon, France",
+      suggestedParticipants: JSON.stringify([{ name: "Ariel Sharon" }]),
+      primarySourceTier: "tier-a",
+      assignedLane: "human-review",
+      duplicateMatchId: null,
+      duplicateSimilarity: 0,
+      status: "pending",
+      rejectionReason: null,
+      createdAt: new Date(),
+    });
+    await evidenceMod.mergeCandidate(secondMismatchCandId, unrelatedProvEvtId, "Senior Editor");
+    const sharonAfterMismatch = refreshTargetEvt?.participants?.find((p) => p.personId === "ariel-sharon");
+    assert.equal(sharonAfterMismatch?.fromMismatchedMerge, true, "First mismatched merge must flag participant as fromMismatchedMerge");
+
+    const matchingRefreshCandId = `cand-refresh-match-${Date.now()}`;
+    store.candidateEvents.push({
+      id: matchingRefreshCandId,
+      fingerprint: `fp_refresh_match_${Date.now()}`,
+      rawExtraction: JSON.stringify({
+        title: "Oslo Protocol Signing",
+        summary: "Bilateral treaty signing ceremony",
+        startDate: "2024-09-01",
+        city: "Geneva",
+        country: "Switzerland",
+        eventType: "treaty-signing",
+        sourceId: "src-tier-a-verified-fetch",
+        participants: [{ name: "Benjamin Netanyahu", role: "principal" }, { name: "Ariel Sharon", role: "witness" }],
+      }),
+      suggestedTitle: "Oslo Protocol Signing",
+      suggestedDate: "2024-09-01",
+      suggestedPlace: "Palais des Nations, Geneva, Switzerland",
+      suggestedParticipants: JSON.stringify([{ name: "Benjamin Netanyahu" }, { name: "Ariel Sharon" }]),
+      primarySourceTier: "tier-a",
+      assignedLane: "human-review",
+      duplicateMatchId: unrelatedProvEvtId,
+      duplicateSimilarity: 0.95,
+      status: "pending",
+      rejectionReason: null,
+      createdAt: new Date(),
+    });
+    const refreshMatchRes = await evidenceMod.mergeCandidate(matchingRefreshCandId, unrelatedProvEvtId, "Senior Editor");
+    assert.equal(refreshMatchRes.success, true);
+    const sharonAfterMatch = refreshTargetEvt?.participants?.find((p) => p.personId === "ariel-sharon");
+    assert.equal(
+      Boolean(sharonAfterMatch?.fromMismatchedMerge),
+      false,
+      "Independently matching candidate merge must clear stale fromMismatchedMerge marker on existing participant"
+    );
+
+    // 13b. processCandidateEvent promotes provisional -> verified with distinct verified-promoted audit & classifies non-promoting mismatch
+    assert.ok(
+      store.auditLog.some(
+        (a) => a.action === "verified-promoted" && a.ruleId === "REW-VER-AUTO-PROMOTE" && a.eventId === provDupEvtId
+      ),
+      "Automatic provisional -> verified promotion must record a distinct verified-promoted audit entry"
+    );
+
+    // 13c. fetchSourceLocator handles binary payloads, deadline timeouts, and redirect provenance
+    const srcVerMod = await vite.ssrLoadModule("/lib/ingestion/source-verification.ts");
+    const binaryBytes = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x00, 0xff, 0xfe]);
+    const expectedBinaryHash = crypto.createHash("sha256").update(Buffer.from(binaryBytes)).digest("hex");
+    const binaryFetchRes = await srcVerMod.fetchSourceLocator("https://example.gov/doc.pdf", async () => ({
+      status: 200,
+      url: "https://example.gov/doc.pdf",
+      headers: { get: () => "application/pdf" },
+      arrayBuffer: async () => binaryBytes.buffer,
+      text: async () => "should not use text()",
+    }));
+    assert.equal(binaryFetchRes?.sha256, expectedBinaryHash);
+    assert.equal(binaryFetchRes?.rawContent, undefined, "Binary payloads must omit rawContent while preserving byte sha256");
+
+    const timeoutFetchRes = await srcVerMod.fetchSourceLocator(
+      "https://example.gov/hung-body",
+      async (_url, init) => ({
+        status: 200,
+        url: "https://example.gov/hung-body",
+        headers: { get: () => "text/plain" },
+        arrayBuffer: () =>
+          new Promise((_, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+          }),
+        text: async () => "",
+      }),
+      25
+    );
+    assert.equal(timeoutFetchRes, null, "Hung body read past deadline must return null cleanly");
+
+    const redirectFetchRes = await srcVerMod.fetchSourceLocator("https://short.gov/speech-1", async () => ({
+      status: 200,
+      url: "https://archive.gov/transcripts/speech-1-final",
+      headers: { get: () => "text/plain; charset=utf-8" },
+      arrayBuffer: async () => Buffer.from("Redirected transcript body"),
+      text: async () => "Redirected transcript body",
+    }));
+    assert.equal(redirectFetchRes?.requestedUrl, "https://short.gov/speech-1");
+    assert.equal(redirectFetchRes?.url, "https://archive.gov/transcripts/speech-1-final");
+    assert.equal(
+      srcVerMod.isQualifyingPrimaryVerificationSource(
+        {
+          id: "src-redirected",
+          tier: "tier-a",
+          sourceType: "official-transcript",
+          url: "https://short.gov/speech-1",
+        },
+        [
+          {
+            sourceId: "src-redirected",
+            url: redirectFetchRes.url,
+            requestedUrl: redirectFetchRes.requestedUrl,
+            sha256: redirectFetchRes.sha256,
+            httpStatus: redirectFetchRes.httpStatus,
+            fetchProvenance: "verified-http-fetch",
+            rawContent: redirectFetchRes.rawContent,
+          },
+        ]
+      ),
+      true,
+      "Redirected fetch with requestedUrl must verify original source locator"
+    );
+    assert.equal(
+      srcVerMod.isQualifyingPrimaryVerificationSource(
+        {
+          id: "src-unrelated",
+          tier: "tier-a",
+          sourceType: "official-transcript",
+          url: "https://unrelated.example/doc",
+        },
+        [
+          {
+            sourceId: "src-unrelated",
+            url: redirectFetchRes.url,
+            requestedUrl: redirectFetchRes.requestedUrl,
+            sha256: redirectFetchRes.sha256,
+            httpStatus: redirectFetchRes.httpStatus,
+            fetchProvenance: "verified-http-fetch",
+            rawContent: redirectFetchRes.rawContent,
+          },
+        ]
+      ),
+      false,
+      "Unrelated URL must remain rejected even with requestedUrl support"
+    );
+
+    // 13d. Stricter venuesMatch (rejects shared single word) & pre-resolved live candidateParticipants IDs
+    assert.equal(
+      srcVerMod.candidateDescribesTargetEvent({
+        candidate: { suggestedTitle: "Cabinet Press Briefing", suggestedDate: "2024-06-15" },
+        data: { title: "Cabinet Press Briefing", startDate: "2024-06-15", venue: "King David Hotel", city: "Jerusalem", eventType: "press-conference" },
+        targetEvent: { id: "evt-venue-word", title: "Cabinet Press Briefing", startDate: "2024-06-15", eventType: "press-conference" },
+        targetCity: "Jerusalem",
+        targetVenue: "Hilton Hotel",
+        strictAutoPromotion: true,
+      }),
+      false,
+      "Shared word 'Hotel' alone must not match distinct venues even with exact title"
+    );
+    assert.equal(
+      srcVerMod.candidateDescribesTargetEvent({
+        candidate: { suggestedTitle: "White House Briefing", suggestedDate: "2024-06-15" },
+        data: { title: "White House Briefing", startDate: "2024-06-15", venue: "White House", city: "Washington", eventType: "press-conference" },
+        targetEvent: { id: "evt-venue-alias", title: "White House Briefing", startDate: "2024-06-15", eventType: "press-conference" },
+        targetCity: "Washington",
+        targetVenue: "The White House",
+        strictAutoPromotion: true,
+      }),
+      true,
+      "Canonical venue aliases ('White House' vs 'The White House') must match"
+    );
+    assert.equal(
+      srcVerMod.candidateDescribesTargetEvent({
+        candidate: { suggestedTitle: "Special Session", suggestedDate: "2024-06-15" },
+        data: { title: "Special Session", startDate: "2024-06-15", city: "Geneva", eventType: "speech-plenary" },
+        targetEvent: { id: "evt-live-pid", title: "Special Session", startDate: "2024-06-15", eventType: "speech-plenary" },
+        targetCity: "Geneva",
+        candidateParticipants: [{ personId: "live-db-person-42", names: ["Custom Alias"] }],
+        targetParticipants: [{ personId: "live-db-person-42", names: ["Canonical Name"] }],
+      }),
+      true,
+      "Pre-resolved live candidateParticipants IDs must match targetParticipants without seed lookup"
+    );
+
+    // 13e. Gazetteer jurisdiction for Ma'ale Adumim / Maale Adumim aligns with West Bank / PS
+    assert.ok(placesMod.resolveGazetteerCoordinates({ city: "Maale Adumim", country: "West Bank" }));
+    assert.ok(placesMod.resolveGazetteerCoordinates({ city: "Ma'ale Adumim", country: "West Bank" }));
+    assert.ok(placesMod.resolveGazetteerCoordinates({ city: "Ma'ale Adumim", country: "PS" }));
+    assert.equal(placesMod.resolveGazetteerCoordinates({ city: "Maale Adumim", country: "Israel" }), null);
+    assert.equal(placesMod.resolveGazetteerCoordinates({ city: "Ma'ale Adumim", country: "Israel" }), null);
+
+    // 13f. Public co-attendance excludes fromMismatchedMerge / merged-candidate-mismatch rows
+    assert.equal(
+      utilsMod.isPhysicalConfirmedParticipant({
+        attendanceMode: "physical",
+        presenceConfidence: "confirmed",
+        fromMismatchedMerge: true,
+      }),
+      false
+    );
+    assert.equal(
+      utilsMod.isPhysicalConfirmedParticipant({
+        attendanceMode: "physical",
+        presenceConfidence: "confirmed",
+        notes: "merged-candidate-mismatch",
+      }),
+      false
+    );
+    const relMod = await vite.ssrLoadModule("/lib/rewind/relationships.ts");
+    const origNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = "test";
+    const relMockClient = {
+      from(table) {
+        if (table === "people") {
+          let targetPersonSlug = "";
+          const peopleData = [
+            {
+              id: "benjamin-netanyahu",
+              slug: "benjamin-netanyahu",
+              canonical_name: "Benjamin Netanyahu",
+              display_name: "Benjamin Netanyahu",
+              publication_status: "published",
+            },
+            {
+              id: "ariel-sharon",
+              slug: "ariel-sharon",
+              canonical_name: "Ariel Sharon",
+              display_name: "Ariel Sharon",
+              publication_status: "published",
+            },
+          ];
+          const chain = {
+            select: () => chain,
+            eq: (col, val) => {
+              if (col === "slug" || col === "id") {
+                targetPersonSlug = String(val);
+              }
+              return chain;
+            },
+            in: async (_col, vals) => ({
+              data: peopleData.filter((p) => Array.isArray(vals) && (vals.includes(p.id) || vals.includes(p.slug))),
+              error: null,
+            }),
+            maybeSingle: async () => ({
+              data: peopleData.find((p) => p.slug === targetPersonSlug || p.id === targetPersonSlug) || null,
+              error: null,
+            }),
+          };
+          return chain;
+        }
+        if (table === "event_people") {
+          let personFilter = "";
+          let eventIdsFilter = null;
+          let capturedNotesOr = "";
+          const epRows = [
+            { event_id: "evt-shared-clean", person_id: "benjamin-netanyahu", attendance_mode: "physical", presence_confidence: "confirmed", notes: null },
+            { event_id: "evt-shared-clean", person_id: "ariel-sharon", attendance_mode: "physical", presence_confidence: "confirmed", notes: null },
+            { event_id: "evt-shared-mismatch", person_id: "benjamin-netanyahu", attendance_mode: "physical", presence_confidence: "confirmed", notes: null },
+            { event_id: "evt-shared-mismatch", person_id: "ariel-sharon", attendance_mode: "physical", presence_confidence: "limited", notes: "merged-candidate-mismatch" },
+          ];
+          const chain = {
+            select: () => chain,
+            eq: (col, val) => {
+              if (col === "person_id") personFilter = String(val);
+              return chain;
+            },
+            in: (col, vals) => {
+              if (col === "event_id" && Array.isArray(vals)) eventIdsFilter = vals;
+              return chain;
+            },
+            neq: () => chain,
+            or: (expr) => {
+              capturedNotesOr = String(expr || "");
+              return chain;
+            },
+            order: () => chain,
+            range: async () => ({
+              data: epRows.filter((r) => {
+                if (personFilter && r.person_id !== personFilter) return false;
+                if (eventIdsFilter && !eventIdsFilter.includes(r.event_id)) return false;
+                if (capturedNotesOr.includes("merged-candidate-mismatch") && r.notes === "merged-candidate-mismatch") {
+                  return false;
+                }
+                return true;
+              }),
+              error: null,
+            }),
+          };
+          return chain;
+        }
+        if (table === "events") {
+          let requestedIds = null;
+          const allRelEvents = [
+            { id: "evt-shared-clean", slug: "evt-shared-clean", title: "Clean Shared Event", start_date: "2024-01-01", publication_status: "published", verification_status: "verified" },
+            { id: "evt-shared-mismatch", slug: "evt-shared-mismatch", title: "Mismatched Merge Event", start_date: "2024-01-02", publication_status: "published", verification_status: "verified" },
+          ];
+          const chain = {
+            select: () => chain,
+            in: (_col, vals) => {
+              if (Array.isArray(vals)) requestedIds = vals;
+              return chain;
+            },
+            eq: () => chain,
+            order: () => chain,
+            range: async () => ({
+              data: requestedIds ? allRelEvents.filter((e) => requestedIds.includes(e.id)) : allRelEvents,
+              error: null,
+            }),
+          };
+          return chain;
+        }
+        const emptyChain = {
+          select: () => emptyChain,
+          eq: () => emptyChain,
+          in: () => emptyChain,
+          order: () => emptyChain,
+          range: () => emptyChain,
+          then: (resolve) => resolve({ data: [], error: null }),
+        };
+        return emptyChain;
+      },
+    };
+    const relRes = await relMod.getRelationshipBetweenWithStatus("benjamin-netanyahu", "ariel-sharon", relMockClient);
+    process.env.NODE_ENV = origNodeEnv;
+    assert.deepEqual(
+      relRes.data?.sharedEvents.map((e) => e.id),
+      ["evt-shared-clean"],
+      "Live relationship shared events must exclude merged-candidate-mismatch participations"
+    );
+
+    // 13g. approveCandidate returns verificationStatus & verifyEvent promotes once fetch proof arrives
+    assert.equal(unfetchedApprove.verificationStatus, "provisional");
+    const verifyLaterCandId = `cand-verify-later-${Date.now()}`;
+    const verifyLaterSrcId = `src-verify-later-${Date.now()}`;
+    store.sources.push({
+      id: verifyLaterSrcId,
+      title: "Delayed Fetch Official Record",
+      publisher: "State Archive",
+      sourceType: "official-transcript",
+      tier: "tier-a",
+      url: "https://example.gov/delayed-record",
+      classification: "primary",
+      trustScore: 1.0,
+    });
+    store.candidateEvents.push({
+      id: verifyLaterCandId,
+      fingerprint: `fp_delayed_${Date.now()}`,
+      rawExtraction: JSON.stringify({
+        title: "Delayed Fetch Event",
+        summary: "Approved before fetch arrival",
+        startDate: "2024-07-22",
+        eventType: "speech-plenary",
+        sourceId: verifyLaterSrcId,
+      }),
+      suggestedTitle: "Delayed Fetch Event",
+      suggestedDate: "2024-07-22",
+      suggestedPlace: "London, United Kingdom",
+      suggestedParticipants: JSON.stringify([]),
+      primarySourceTier: "tier-a",
+      assignedLane: "human-review",
+      duplicateMatchId: null,
+      duplicateSimilarity: 0,
+      status: "pending",
+      rejectionReason: null,
+      createdAt: new Date(),
+    });
+    const delayedApproveRes = await evidenceMod.approveCandidate(verifyLaterCandId, "Senior Editor");
+    assert.equal(delayedApproveRes.verificationStatus, "provisional");
+    const beforeProofVerify = await evidenceMod.verifyEvent(delayedApproveRes.eventId, "Senior Editor");
+    assert.equal(beforeProofVerify.success, false);
+
+    const delayedBody = "Delayed verified official transcript";
+    store.sourceFetches.push({
+      id: 9998,
+      sourceId: verifyLaterSrcId,
+      url: "https://example.gov/delayed-record",
+      requestedUrl: "https://example.gov/delayed-record",
+      sha256: crypto.createHash("sha256").update(delayedBody).digest("hex"),
+      httpStatus: 200,
+      rawContent: delayedBody,
+      contentType: "text/plain",
+      fetchProvenance: "verified-http-fetch",
+      fetchedAt: new Date(),
+    });
+    const afterProofVerify = await evidenceMod.verifyEvent(delayedApproveRes.eventId, "Senior Editor");
+    assert.equal(afterProofVerify.success, true);
+    assert.equal(afterProofVerify.verificationStatus, "verified");
+    assert.equal(
+      store.events.find((e) => e.id === delayedApproveRes.eventId)?.verificationStatus,
+      "verified"
+    );
+    assert.ok(
+      store.auditLog.some((a) => a.action === "reviewed-verified" && a.eventId === delayedApproveRes.eventId),
+      "verifyEvent must record a reviewed-verified audit entry"
+    );
+
+    // 13h. Maintenance writers preserve curated addresses atomically & run-forensic-ingestion tracks fetch failures separately
+    assert.ok(
+      enrichSql.addressesSql.every(
+        (s) =>
+          s.includes("COALESCE(public.addresses.street_name, EXCLUDED.street_name)") &&
+          s.includes("WHEN public.addresses.latitude IS NOT NULL AND public.addresses.longitude IS NOT NULL")
+      ),
+      "Enrichment SQL address upsert must preserve existing curated columns and atomic coordinate pairs"
+    );
+    assert.match(
+      syncSrc,
+      /COALESCE\(public\.addresses\.street_name,\s*excluded\.street_name\)/,
+      "Corpus sync address upsert must preserve existing curated street_name via COALESCE"
+    );
+    const enrichRunnerSrc = fs.readFileSync(path.join(process.cwd(), "scripts/enrich-database-records.ts"), "utf8");
+    assert.match(
+      enrichRunnerSrc,
+      /await sql\.begin\(async \(tx\) => \{[\s\S]*sqls\.addressesSql[\s\S]*sqls\.venuesSql[\s\S]*sqls\.eventsSql/,
+      "enrich-database-records.ts must synchronize addresses, venues, and events inside one transaction"
+    );
+    const ingestScriptSrc = fs.readFileSync(path.join(process.cwd(), "scripts/run-forensic-ingestion.ts"), "utf8");
+    assert.ok(
+      ingestScriptSrc.includes("sourceFetchFailureCount") && ingestScriptSrc.includes("Source fetches failed / non-2xx"),
+      "run-forensic-ingestion.ts must track and report source-fetch failures separately from failed event writes"
     );
   });
 });

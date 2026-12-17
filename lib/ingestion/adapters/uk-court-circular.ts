@@ -199,7 +199,7 @@ export function ingestCourtCircularEntry(entry: CourtCircularEntry) {
     publisher: "The Royal Household — Court Circular",
     sourceType: "official-transcript",
     sourceTier: "tier-a",
-    url: entry.url || "https://www.royal.uk/court-circular",
+    url: entry.url || entry.fetchResult?.requestedUrl || entry.fetchResult?.url || "https://www.royal.uk/court-circular",
     rawText: entry.text,
     fetchedAt: new Date().toISOString(),
     ...(entry.fetchResult ? { fetchResult: entry.fetchResult } : {}),

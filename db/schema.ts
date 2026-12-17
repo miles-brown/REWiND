@@ -326,6 +326,7 @@ export const sourceFetches = pgTable("source_fetches", {
     .references(() => sources.id, { onDelete: "cascade" })
     .notNull(),
   url: text("url").notNull(),
+  requestedUrl: text("requested_url"),
   sha256: text("sha256").notNull(),
   httpStatus: integer("http_status"),
   rawContent: text("raw_content"),

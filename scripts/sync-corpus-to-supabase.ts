@@ -739,15 +739,15 @@ async function syncCorpus() {
       .onConflictDoUpdate({
         target: schema.addresses.id,
         set: {
-          countryCode: sql`excluded.country_code`,
-          buildingName: sql`excluded.building_name`,
-          streetName: sql`excluded.street_name`,
-          district: sql`excluded.district`,
-          city: sql`excluded.city`,
-          formattedLocal: sql`excluded.formatted_local`,
-          formattedEnglish: sql`excluded.formatted_english`,
-          latitude: sql`excluded.latitude`,
-          longitude: sql`excluded.longitude`,
+          countryCode: sql`COALESCE(public.addresses.country_code, excluded.country_code)`,
+          buildingName: sql`COALESCE(public.addresses.building_name, excluded.building_name)`,
+          streetName: sql`COALESCE(public.addresses.street_name, excluded.street_name)`,
+          district: sql`COALESCE(public.addresses.district, excluded.district)`,
+          city: sql`COALESCE(public.addresses.city, excluded.city)`,
+          formattedLocal: sql`COALESCE(public.addresses.formatted_local, excluded.formatted_local)`,
+          formattedEnglish: sql`COALESCE(public.addresses.formatted_english, excluded.formatted_english)`,
+          latitude: sql`CASE WHEN public.addresses.latitude IS NOT NULL AND public.addresses.longitude IS NOT NULL THEN public.addresses.latitude ELSE excluded.latitude END`,
+          longitude: sql`CASE WHEN public.addresses.latitude IS NOT NULL AND public.addresses.longitude IS NOT NULL THEN public.addresses.longitude ELSE excluded.longitude END`,
         },
       });
   }

@@ -22,7 +22,12 @@
     "db:migrate": "node scripts/apply-all-migrations.mjs",
     "db:seed": "npx tsx scripts/sync-corpus-to-supabase.ts",
     "db:sync": "npx tsx scripts/sync-corpus-to-supabase.ts",
+    "db:audit-gaps": "npx tsx scripts/audit-database-gaps.ts",
+    "db:enrich": "npx tsx scripts/enrich-database-records.ts",
     "db:studio": "drizzle-kit studio",
+    "ingest:run": "npx tsx scripts/run-forensic-ingestion.ts",
+    "geo:verify": "npx tsx scripts/verify-spatial-coordinates.ts",
+    "sources:trust": "npx tsx scripts/calculate-source-trust.ts",
     "review:gemini": "node scripts/gemini-pr-review.mjs",
     "pr:safe-merge": "node scripts/safe-branch-merge.mjs",
     "verify": "node scripts/verify-git-workflow.mjs && npx tsc --noEmit && npm run lint && npm run build:vercel && npm run test:all"

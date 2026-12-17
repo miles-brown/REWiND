@@ -52,54 +52,33 @@ async function main() {
 
   const sqls = generateAllEnrichmentSql();
 
-  // 0. Synchronize Places prerequisites
-  if (sqls.placesSql.length > 0) {
-    console.log(`\n📍 0. Synchronizing ${sqls.placesSql.length} Prerequisite Places...`);
-    await sql.begin(async (tx) => {
-      for (const stmt of sqls.placesSql) {
-        await tx.unsafe(stmt);
-      }
-    });
-    console.log("   ✅ Prerequisite places synchronized.");
-  }
-
-  // 1. Synchronize Addresses
-  console.log(`\n📮 1. Synchronizing ${sqls.addressesSql.length} Physical Addresses...`);
+  // 0–4. Synchronize Prerequisite Places, Addresses, Venues, Venue Areas, and Events atomically
+  console.log(
+    `\n🏛️ Synchronizing Places (${sqls.placesSql.length}), Addresses (${sqls.addressesSql.length}), Venues (${sqls.venuesSql.length}), Venue Areas (${sqls.venueAreasSql.length}), and Events (${sqls.eventsSql.length}) atomically...`
+  );
   await sql.begin(async (tx) => {
+    for (const stmt of sqls.placesSql) {
+      await tx.unsafe(stmt);
+    }
     for (const stmt of sqls.addressesSql) {
+      await tx.unsafe(stmt);
+    }
+    for (const stmt of sqls.venuesSql) {
+      await tx.unsafe(stmt);
+    }
+    for (const stmt of sqls.venueAreasSql) {
+      await tx.unsafe(stmt);
+    }
+    for (const stmt of sqls.eventsSql) {
       await tx.unsafe(stmt);
     }
   });
   const addrCount = await sql`SELECT count(*) FROM public.addresses`;
   console.log(`   ✅ Addresses synchronized: ${addrCount[0].count} total rows in public.addresses.`);
-
-  // 2. Synchronize Venues
-  console.log(`\n🏛️ 2. Synchronizing ${sqls.venuesSql.length} Canonical Venues...`);
-  await sql.begin(async (tx) => {
-    for (const stmt of sqls.venuesSql) {
-      await tx.unsafe(stmt);
-    }
-  });
   const venCount = await sql`SELECT count(*) FROM public.venues`;
   console.log(`   ✅ Venues synchronized: ${venCount[0].count} total rows in public.venues.`);
-
-  // 3. Synchronize Venue Areas
-  console.log(`\n🚪 3. Synchronizing ${sqls.venueAreasSql.length} Venue Sub-Areas...`);
-  await sql.begin(async (tx) => {
-    for (const stmt of sqls.venueAreasSql) {
-      await tx.unsafe(stmt);
-    }
-  });
   const areaCount = await sql`SELECT count(*) FROM public.venue_areas`;
   console.log(`   ✅ Venue Areas synchronized: ${areaCount[0].count} total rows in public.venue_areas.`);
-
-  // 4. Synchronize Events (venue_id, address_id, description)
-  console.log(`\n🗓️ 4. Synchronizing ${sqls.eventsSql.length} Events (venue_id, address_id, description)...`);
-  await sql.begin(async (tx) => {
-    for (const stmt of sqls.eventsSql) {
-      await tx.unsafe(stmt);
-    }
-  });
   const evtStats = await sql`
     SELECT 
       count(*) as total,

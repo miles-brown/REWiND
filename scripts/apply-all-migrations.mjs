@@ -43,6 +43,7 @@ export const migrationFiles = [
   "20260904110000_validate_remote_coords_visibility_check.sql",
   "20260904120000_archive_delegation_placeholder_rpc.sql",
   "20260904130000_source_fetch_provenance.sql",
+  "20260904140000_source_fetch_requested_url.sql",
 ];
 
 export const legacyVersionAliases = new Map([

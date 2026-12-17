@@ -138,6 +138,9 @@ async function runIngestion() {
   let candidateCount = 0;
   let mergedCount = 0;
   let failedCount = 0;
+  let sourceFetchSuccessCount = 0;
+  let sourceFetchFailureCount = 0;
+  const sourceFetchFailures: Array<{ sourceId: string; url: string; reason: string }> = [];
 
   for (let i = 0; i < events.length; i++) {
     const rawEvt = events[i];
@@ -178,6 +181,29 @@ async function runIngestion() {
     };
 
     const fetchResult = shouldFetchSources && src.url ? await fetchSourceLocator(src.url) : null;
+    if (shouldFetchSources && src.url) {
+      if (!fetchResult) {
+        sourceFetchFailureCount++;
+        sourceFetchFailures.push({
+          sourceId: src.id,
+          url: src.url,
+          reason: "connection or read failure / timeout",
+        });
+        console.warn(`⚠️ Source fetch failed for "${src.id}" (${src.url}); continuing ingestion without fetch proof.`);
+      } else if (fetchResult.httpStatus < 200 || fetchResult.httpStatus >= 300) {
+        sourceFetchFailureCount++;
+        sourceFetchFailures.push({
+          sourceId: src.id,
+          url: fetchResult.url,
+          reason: `HTTP ${fetchResult.httpStatus}`,
+        });
+        console.warn(
+          `⚠️ Non-2xx source fetch (${fetchResult.httpStatus}) for "${src.id}" (${fetchResult.url}); retaining fetch observation for audit.`
+        );
+      } else {
+        sourceFetchSuccessCount++;
+      }
+    }
     const rawEvidence: RawEvidenceItem = {
       sourceId: src.id,
       sourceTitle: src.title,
@@ -281,6 +307,15 @@ async function runIngestion() {
   console.log(`- Merged evidence into existing events: ${mergedCount}`);
   console.log(`- Queued for review: ${candidateCount}`);
   console.log(`- Failed: ${failedCount}`);
+  if (shouldFetchSources) {
+    console.log(`- Source fetches succeeded (2xx): ${sourceFetchSuccessCount}`);
+    console.log(`- Source fetches failed / non-2xx: ${sourceFetchFailureCount}`);
+    if (sourceFetchFailures.length > 0) {
+      for (const f of sourceFetchFailures.slice(0, 10)) {
+        console.warn(`  • ${f.sourceId} (${f.url}): ${f.reason}`);
+      }
+    }
+  }
   console.log("=================================================");
 
   // Count current database rows

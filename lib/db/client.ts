@@ -92,6 +92,7 @@ export function getDb() {
 }
 
 export type RelationalEventRecord = typeof schema.events.$inferSelect & {
+  sourceIds?: string[];
   participants?: Array<{
     personId?: string | null;
     name?: string;

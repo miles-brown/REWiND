@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { getRelationalStore, getDb } from "@/lib/db/client";
 import * as schema from "@/db/schema";
-import { eq, and, or, sql, ilike } from "drizzle-orm";
+import { eq, and, or, sql, ilike, isNull } from "drizzle-orm";
 import {
   ExtractedCandidateEventSchema,
   type ExtractedCandidateEvent,
@@ -43,6 +43,7 @@ import {
 interface VerifiedFetchPayload {
   sourceId: string;
   url: string;
+  requestedUrl: string | null;
   sha256: string;
   httpStatus: number;
   rawContent: string | null;
@@ -61,6 +62,7 @@ function buildVerifiedFetchRecord(source: RawEvidenceItem): VerifiedFetchPayload
   if (!fetchRes) return null;
   const locator = normalizeHttpLocator(fetchRes.url);
   if (!locator) return null;
+  const requestedUrl = normalizeHttpLocator(fetchRes.requestedUrl) || null;
   const rawContent = typeof fetchRes.rawContent === "string" ? fetchRes.rawContent : null;
   let sha256 = "";
   if (rawContent !== null) {
@@ -81,6 +83,7 @@ function buildVerifiedFetchRecord(source: RawEvidenceItem): VerifiedFetchPayload
   return {
     sourceId: source.sourceId,
     url: locator,
+    requestedUrl,
     sha256,
     httpStatus: fetchRes.httpStatus,
     rawContent,
@@ -201,6 +204,7 @@ export function processCandidateEvent(
       (f) =>
         f.sourceId === verifiedFetchRecord.sourceId &&
         (normalizeHttpLocator(f.url) || f.url) === verifiedFetchRecord.url &&
+        (normalizeHttpLocator(f.requestedUrl) || null) === verifiedFetchRecord.requestedUrl &&
         f.httpStatus === verifiedFetchRecord.httpStatus &&
         f.sha256 === verifiedFetchRecord.sha256 &&
         f.fetchProvenance === verifiedFetchRecord.fetchProvenance
@@ -210,6 +214,7 @@ export function processCandidateEvent(
         id: store.sourceFetches.length + 1,
         sourceId: verifiedFetchRecord.sourceId,
         url: verifiedFetchRecord.url,
+        requestedUrl: verifiedFetchRecord.requestedUrl,
         sha256: verifiedFetchRecord.sha256,
         httpStatus: verifiedFetchRecord.httpStatus,
         rawContent: verifiedFetchRecord.rawContent,
@@ -266,47 +271,66 @@ export function processCandidateEvent(
 
         // Merge participant identity into existing in-memory event if present and adopt verified fetch evidence
         const targetEvent = store.events.find((e) => e.id === publishedEventId);
+        let memPromotedConfidence: number | null = null;
         if (targetEvent) {
-          if (targetEvent.verificationStatus === "provisional") {
+          const targetPlace = targetEvent.placeId
+            ? store.places.find((p) => p.id === targetEvent.placeId)
+            : undefined;
+          const memCandidateParticipants =
+            deduplication.resolvedCandidateParticipants ??
+            candidate.participants.map((p, idx) => ({
+              personId: entityResolutions[idx]?.personId ?? null,
+              name: p.name,
+            }));
+          const describesTarget = candidateDescribesTargetEvent({
+            candidate: {
+              suggestedTitle: candidate.title,
+              suggestedDate: candidate.startDate,
+              suggestedPlace: `${candidate.venue}, ${candidate.city}, ${candidate.country}`,
+            },
+            data: candidate as unknown as Record<string, unknown>,
+            targetEvent,
+            targetCity: targetPlace?.city || null,
+            targetCountry: targetPlace?.country || null,
+            targetVenue: targetPlace?.venue || null,
+            targetVenueId: targetEvent.venueId || null,
+            candidateCity: candidate.city,
+            candidateCountry: candidate.country,
+            candidateVenue: candidate.venue,
+            candidateParticipants: memCandidateParticipants,
+            targetParticipants: (targetEvent.participants || []).filter((ep) => !ep.fromMismatchedMerge),
+            strictAutoPromotion: true,
+          });
+          if (targetEvent.verificationStatus === "provisional" && describesTarget) {
             const memFetches = (store.sourceFetches || []).filter((f) => f.sourceId === source.sourceId);
-            const targetPlace = targetEvent.placeId
-              ? store.places.find((p) => p.id === targetEvent.placeId)
-              : undefined;
-            const describesTarget = candidateDescribesTargetEvent({
-              candidate: {
-                suggestedTitle: candidate.title,
-                suggestedDate: candidate.startDate,
-                suggestedPlace: `${candidate.venue}, ${candidate.city}, ${candidate.country}`,
-              },
-              data: candidate as unknown as Record<string, unknown>,
-              targetEvent,
-              targetCity: targetPlace?.city || null,
-              targetCountry: targetPlace?.country || null,
-              targetVenue: targetPlace?.venue || null,
-              candidateCity: candidate.city,
-              candidateCountry: candidate.country,
-              candidateVenue: candidate.venue,
-              targetParticipants: (targetEvent.participants || []).filter((ep) => !ep.fromMismatchedMerge),
-              strictAutoPromotion: true,
-            });
-            if (describesTarget && isQualifyingPrimaryVerificationSource(existingSource, memFetches)) {
+            if (isQualifyingPrimaryVerificationSource(existingSource, memFetches)) {
+              memPromotedConfidence = Math.max(targetEvent.confidenceScore ?? 0, 0.98);
               targetEvent.verificationStatus = "verified";
-              targetEvent.confidenceScore = Math.max(targetEvent.confidenceScore ?? 0, 0.98);
+              targetEvent.confidenceScore = memPromotedConfidence;
               targetEvent.updatedAt = new Date();
             }
+          }
+          if (Array.isArray(targetEvent.sourceIds) && !targetEvent.sourceIds.includes(source.sourceId)) {
+            targetEvent.sourceIds.push(source.sourceId);
           }
           if (!Array.isArray(targetEvent.participants)) {
             targetEvent.participants = [];
           }
           candidate.participants.forEach((p, idx) => {
             const pId = entityResolutions[idx]?.personId || resolveEntity(p.name).personId;
-            if (!targetEvent.participants!.some((ep) => ep.personId === pId || (ep.name && ep.name.toLowerCase() === p.name.toLowerCase()))) {
+            const existingPart = targetEvent.participants!.find(
+              (ep) => ep.personId === pId || (ep.name && ep.name.toLowerCase() === p.name.toLowerCase())
+            );
+            if (!existingPart) {
               targetEvent.participants!.push({
                 personId: pId,
                 name: p.name,
                 role: p.role,
                 presenceMode: p.presenceMode || "physical",
+                ...(describesTarget ? {} : { fromMismatchedMerge: true }),
               });
+            } else if (describesTarget && existingPart.fromMismatchedMerge) {
+              delete existingPart.fromMismatchedMerge;
             }
           });
         }
@@ -324,6 +348,22 @@ export function processCandidateEvent(
           candidateId
         );
         auditPromise.catch(() => {});
+        if (memPromotedConfidence !== null) {
+          const promoteAuditPromise = recordAuditEvent(
+            "verified-promoted",
+            "REW-VER-AUTO-PROMOTE",
+            {
+              matchedEventId: publishedEventId,
+              sourceId: source.sourceId,
+              previousVerificationStatus: "provisional",
+              verificationStatus: "verified",
+              confidenceScore: memPromotedConfidence,
+            },
+            publishedEventId,
+            candidateId
+          );
+          promoteAuditPromise.catch(() => {});
+        }
       } else {
         // NEW EVENT PATH: Create new verified/provisional record
         const resolvedPlaceId =
@@ -422,6 +462,7 @@ export function processCandidateEvent(
           publicationLane: policy.lane,
           significanceScore: 85,
           embedding: null,
+          sourceIds: [source.sourceId],
           participants: candidate.participants.map((p, idx) => ({
             personId: entityResolutions[idx]?.personId || resolveEntity(p.name).personId,
             name: p.name,
@@ -663,6 +704,9 @@ export function processCandidateEvent(
             and(
               eq(schema.sourceFetches.sourceId, verifiedFetchRecord.sourceId),
               eq(schema.sourceFetches.url, verifiedFetchRecord.url),
+              verifiedFetchRecord.requestedUrl
+                ? eq(schema.sourceFetches.requestedUrl, verifiedFetchRecord.requestedUrl)
+                : isNull(schema.sourceFetches.requestedUrl),
               eq(schema.sourceFetches.httpStatus, verifiedFetchRecord.httpStatus),
               eq(schema.sourceFetches.sha256, verifiedFetchRecord.sha256),
               eq(schema.sourceFetches.fetchProvenance, verifiedFetchRecord.fetchProvenance)
@@ -672,6 +716,7 @@ export function processCandidateEvent(
           await tx.insert(schema.sourceFetches).values({
             sourceId: verifiedFetchRecord.sourceId,
             url: verifiedFetchRecord.url,
+            requestedUrl: verifiedFetchRecord.requestedUrl,
             sha256: verifiedFetchRecord.sha256,
             httpStatus: verifiedFetchRecord.httpStatus,
             rawContent: verifiedFetchRecord.rawContent,
@@ -709,7 +754,7 @@ export function processCandidateEvent(
             });
           }
 
-          // Re-evaluate provisional target events when automatic duplicate merge links qualifying verified fetch evidence
+          // Evaluate candidate identity alignment BEFORE promotion or participant classification
           const [lockedTarget] = await tx
             .select({
               id: schema.events.id,
@@ -718,12 +763,82 @@ export function processCandidateEvent(
               startDate: schema.events.startDate,
               eventType: schema.events.eventType,
               placeId: schema.events.placeId,
+              venueId: schema.events.venueId,
               verificationStatus: schema.events.verificationStatus,
               confidenceScore: schema.events.confidenceScore,
             })
             .from(schema.events)
             .where(eq(schema.events.id, targetEventId));
-          if (lockedTarget?.verificationStatus === "provisional") {
+          let describesTargetForLiveMerge = false;
+          if (lockedTarget) {
+            let targetCity: string | null = null;
+            let targetCountry: string | null = null;
+            let targetVenue: string | null = null;
+            if (lockedTarget.placeId) {
+              const [targetPlace] = await tx
+                .select({
+                  city: schema.places.city,
+                  country: schema.places.country,
+                  venue: schema.places.venue,
+                })
+                .from(schema.places)
+                .where(eq(schema.places.id, lockedTarget.placeId));
+              targetCity = targetPlace?.city || null;
+              targetCountry = targetPlace?.country || null;
+              targetVenue = targetPlace?.venue || null;
+            }
+            if (lockedTarget.venueId && !targetVenue) {
+              const [targetVenueRow] = await tx
+                .select({ name: schema.venues.name })
+                .from(schema.venues)
+                .where(eq(schema.venues.id, lockedTarget.venueId));
+              targetVenue = targetVenueRow?.name || null;
+            }
+            const targetParticipantRows = await tx
+              .select({
+                personId: schema.eventPeople.personId,
+                notes: schema.eventPeople.notes,
+                canonicalName: schema.people.canonicalName,
+                displayName: schema.people.displayName,
+              })
+              .from(schema.eventPeople)
+              .leftJoin(schema.people, eq(schema.eventPeople.personId, schema.people.id))
+              .where(eq(schema.eventPeople.eventId, targetEventId));
+            const establishedTargetParticipants = targetParticipantRows
+              .filter((row) => row.notes !== "merged-candidate-mismatch")
+              .map((row) => ({
+                personId: row.personId,
+                names: [row.displayName, row.canonicalName].filter((n): n is string => Boolean(n)),
+              }));
+            const liveCandidateParticipants =
+              liveDeduplication.resolvedCandidateParticipants ??
+              candidate.participants.map((p, idx) => ({
+                personId: liveEntityResolutions[idx]?.personId ?? null,
+                name: p.name,
+              }));
+            describesTargetForLiveMerge = candidateDescribesTargetEvent({
+              candidate: {
+                suggestedTitle: candidate.title,
+                suggestedDate: candidate.startDate,
+                suggestedPlace: `${candidate.venue}, ${candidate.city}, ${candidate.country}`,
+              },
+              data: candidate as unknown as Record<string, unknown>,
+              targetEvent: lockedTarget,
+              targetCity,
+              targetCountry,
+              targetVenue,
+              targetVenueId: lockedTarget.venueId || null,
+              candidateCity: candidate.city,
+              candidateCountry: candidate.country,
+              candidateVenue: candidate.venue,
+              candidateParticipants: liveCandidateParticipants,
+              targetParticipants: establishedTargetParticipants,
+              strictAutoPromotion: true,
+            });
+          }
+
+          // Re-evaluate provisional target events when automatic duplicate merge links qualifying verified fetch evidence
+          if (lockedTarget?.verificationStatus === "provisional" && describesTargetForLiveMerge) {
             const [mergedSourceRow] = await tx
               .select({
                 id: schema.sources.id,
@@ -738,6 +853,7 @@ export function processCandidateEvent(
               .select({
                 sourceId: schema.sourceFetches.sourceId,
                 url: schema.sourceFetches.url,
+                requestedUrl: schema.sourceFetches.requestedUrl,
                 sha256: schema.sourceFetches.sha256,
                 httpStatus: schema.sourceFetches.httpStatus,
                 fetchProvenance: schema.sourceFetches.fetchProvenance,
@@ -746,77 +862,40 @@ export function processCandidateEvent(
               .from(schema.sourceFetches)
               .where(eq(schema.sourceFetches.sourceId, source.sourceId));
             if (isQualifyingPrimaryVerificationSource(mergedSourceRow, mergedFetchRows)) {
-              let targetCity: string | null = null;
-              let targetCountry: string | null = null;
-              let targetVenue: string | null = null;
-              if (lockedTarget.placeId) {
-                const [targetPlace] = await tx
-                  .select({
-                    city: schema.places.city,
-                    country: schema.places.country,
-                    venue: schema.places.venue,
-                  })
-                  .from(schema.places)
-                  .where(eq(schema.places.id, lockedTarget.placeId));
-                targetCity = targetPlace?.city || null;
-                targetCountry = targetPlace?.country || null;
-                targetVenue = targetPlace?.venue || null;
-              }
-              const targetParticipantRows = await tx
-                .select({
-                  personId: schema.eventPeople.personId,
-                  notes: schema.eventPeople.notes,
-                  canonicalName: schema.people.canonicalName,
-                  displayName: schema.people.displayName,
+              const promotedConfidence = Math.max(lockedTarget.confidenceScore ?? 0, 0.98);
+              const updatedRows = await tx
+                .update(schema.events)
+                .set({
+                  verificationStatus: "verified",
+                  confidenceScore: promotedConfidence,
+                  updatedAt: new Date(),
                 })
-                .from(schema.eventPeople)
-                .leftJoin(schema.people, eq(schema.eventPeople.personId, schema.people.id))
-                .where(eq(schema.eventPeople.eventId, targetEventId));
-              const establishedTargetParticipants = targetParticipantRows
-                .filter((row) => row.notes !== "merged-candidate-mismatch")
-                .map((row) => ({
-                  personId: row.personId,
-                  names: [row.displayName, row.canonicalName].filter((n): n is string => Boolean(n)),
-                }));
-              const describesTarget = candidateDescribesTargetEvent({
-                candidate: {
-                  suggestedTitle: candidate.title,
-                  suggestedDate: candidate.startDate,
-                  suggestedPlace: `${candidate.venue}, ${candidate.city}, ${candidate.country}`,
-                },
-                data: candidate as unknown as Record<string, unknown>,
-                targetEvent: lockedTarget,
-                targetCity,
-                targetCountry,
-                targetVenue,
-                candidateCity: candidate.city,
-                candidateCountry: candidate.country,
-                candidateVenue: candidate.venue,
-                targetParticipants: establishedTargetParticipants,
-                strictAutoPromotion: true,
-              });
-              if (describesTarget) {
-                const promotedConfidence = Math.max(lockedTarget.confidenceScore ?? 0, 0.98);
-                const updatedRows = await tx
-                  .update(schema.events)
-                  .set({
+                .where(
+                  and(
+                    eq(schema.events.id, targetEventId),
+                    eq(schema.events.verificationStatus, "provisional")
+                  )
+                )
+                .returning({ id: schema.events.id });
+              if (updatedRows.length > 0) {
+                livePromotedTarget = {
+                  eventId: targetEventId,
+                  confidenceScore: promotedConfidence,
+                };
+                await recordAuditEventInTransaction(
+                  tx,
+                  "verified-promoted",
+                  "REW-VER-AUTO-PROMOTE",
+                  {
+                    matchedEventId: targetEventId,
+                    sourceId: source.sourceId,
+                    previousVerificationStatus: "provisional",
                     verificationStatus: "verified",
                     confidenceScore: promotedConfidence,
-                    updatedAt: new Date(),
-                  })
-                  .where(
-                    and(
-                      eq(schema.events.id, targetEventId),
-                      eq(schema.events.verificationStatus, "provisional")
-                    )
-                  )
-                  .returning({ id: schema.events.id });
-                if (updatedRows.length > 0) {
-                  livePromotedTarget = {
-                    eventId: targetEventId,
-                    confidenceScore: promotedConfidence,
-                  };
-                }
+                  },
+                  targetEventId,
+                  candidateId
+                );
               }
             }
           }
@@ -826,6 +905,7 @@ export function processCandidateEvent(
             livePolicy.lane === "provisional" || finalLiveSourceTier === "tier-c" || finalLiveSourceTier === "tier-d"
               ? "limited"
               : "confirmed";
+          const effectiveParticipantConfidence = describesTargetForLiveMerge ? participantConfidence : "limited";
 
           for (let i = 0; i < candidate.participants.length; i++) {
             const p = candidate.participants[i];
@@ -839,7 +919,10 @@ export function processCandidateEvent(
             });
 
             const [existingEp] = await tx
-              .select({ id: schema.eventPeople.id })
+              .select({
+                id: schema.eventPeople.id,
+                notes: schema.eventPeople.notes,
+              })
               .from(schema.eventPeople)
               .where(
                 and(
@@ -855,10 +938,20 @@ export function processCandidateEvent(
                 personId,
                 involvementType: "attendee",
                 roleLabel: p.role || "participant",
-                presenceConfidence: participantConfidence,
-                roleConfidence: participantConfidence,
+                presenceConfidence: effectiveParticipantConfidence,
+                roleConfidence: effectiveParticipantConfidence,
                 attendanceMode: p.presenceMode || "physical",
+                notes: describesTargetForLiveMerge ? null : "merged-candidate-mismatch",
               });
+            } else if (describesTargetForLiveMerge && existingEp.notes === "merged-candidate-mismatch") {
+              await tx
+                .update(schema.eventPeople)
+                .set({
+                  notes: null,
+                  presenceConfidence: participantConfidence,
+                  roleConfidence: participantConfidence,
+                })
+                .where(eq(schema.eventPeople.id, existingEp.id));
             }
           }
 
@@ -1458,6 +1551,19 @@ export function processCandidateEvent(
         memTarget.confidenceScore = promotedTarget.confidenceScore;
         memTarget.updatedAt = new Date();
       }
+      recordAuditEventStoreOnly(
+        "verified-promoted",
+        "REW-VER-AUTO-PROMOTE",
+        {
+          matchedEventId: promotedTarget.eventId,
+          sourceId: source.sourceId,
+          previousVerificationStatus: "provisional",
+          verificationStatus: "verified",
+          confidenceScore: promotedTarget.confidenceScore,
+        },
+        promotedTarget.eventId,
+        candidateId
+      );
     }
 
     // Authoritative In-Memory Audit Logging for store synchronization
