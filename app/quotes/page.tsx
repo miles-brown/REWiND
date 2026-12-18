@@ -2,6 +2,8 @@ import Link from "next/link";
 import { ArrowRight, MessageSquareQuote, Quote, ShieldAlert } from "lucide-react";
 import { getQuotesWithStatus, getSpeechEventsWithStatus } from "@/lib/rewind";
 
+export const dynamic = "force-dynamic";
+
 export const metadata = {
   title: "Archival Quotes — REWIND Evidence Atlas",
   description: "Attributable speech, plenary addresses, and verified quotations with exact coordinates.",

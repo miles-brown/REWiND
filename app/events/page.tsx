@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { EventExplorer } from "@/components/rewind/EventExplorer";
 import { getAtlasStatistics, getAllEventsWithStatus, type AtlasStatistics } from "@/lib/rewind";
 
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = {
   title: "Documented Events — REWIND Evidence Atlas",
   description: "Chronological registry of documented historical appearances, bilateral summits, and official actions.",

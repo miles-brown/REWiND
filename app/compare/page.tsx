@@ -8,6 +8,8 @@ import {
   findTopCoAttendee,
 } from "@/lib/rewind";
 
+export const dynamic = "force-dynamic";
+
 export const metadata = {
   title: "Compare Historical Chronologies | REWIND Evidence Atlas",
   description: "Cross-timeline intersection analysis and side-by-side chronological comparisons of historical figures.",
