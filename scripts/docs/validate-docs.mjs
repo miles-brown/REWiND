@@ -12,9 +12,25 @@ import {
   loadRegister,
   parseFrontmatter,
   relFromRoot,
+  resolveInsideRepo,
   scanSchemaTables,
   walkMarkdownFiles,
 } from "./lib.mjs";
+
+export function resolveRegisteredRepoPath(rawPath) {
+  if (typeof rawPath !== "string" || !rawPath.trim()) {
+    return { ok: false, error: "Path must be a non-empty string" };
+  }
+  if (rawPath.startsWith("/") || rawPath.includes("\\")) {
+    return { ok: false, error: `Registered path must be relative to repository root: "${rawPath}"` };
+  }
+  try {
+    const absPath = resolveInsideRepo(rawPath);
+    return { ok: true, absPath };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
 
 const DOC_ID_REGEX = /^[A-Z]{2,5}-[A-Z0-9]{2,6}-\d{3}$/;
 const REQ_ID_REGEX = /^[A-Z]{2,5}-[A-Z0-9]{2,6}-\d{3}-R\d{2}$/;
@@ -112,7 +128,12 @@ export function validateDocumentation({ checkGenerated = true } = {}) {
       errors.push(`Invalid implementation_status "${doc.implementation_status}" on ${doc.id}`);
     }
 
-    const absPath = path.join(REPO_ROOT, doc.path || "");
+    const resolvedDocPath = resolveRegisteredRepoPath(doc.path);
+    if (!resolvedDocPath.ok) {
+      errors.push(`Invalid registered path for ${doc.id}: ${resolvedDocPath.error}`);
+      continue;
+    }
+    const absPath = resolvedDocPath.absPath;
     if (!fs.existsSync(absPath)) {
       errors.push(`Registered file does not exist: ${doc.path} (${doc.id})`);
       continue;
@@ -180,19 +201,28 @@ export function validateDocumentation({ checkGenerated = true } = {}) {
         errors.push(`Requirement ${req.id} points to missing anchor "#${req.anchor}" in ${doc.path}`);
       }
       for (const testPath of req.verified_by || []) {
-        if (!fs.existsSync(path.join(REPO_ROOT, testPath))) {
+        const resolvedTest = resolveRegisteredRepoPath(testPath);
+        if (!resolvedTest.ok) {
+          errors.push(`Requirement ${req.id} has invalid test path "${testPath}": ${resolvedTest.error}`);
+        } else if (!fs.existsSync(resolvedTest.absPath)) {
           errors.push(`Requirement ${req.id} references missing test "${testPath}"`);
         }
       }
     }
 
     for (const implPath of doc.implemented_by || []) {
-      if (!fs.existsSync(path.join(REPO_ROOT, implPath))) {
+      const resolvedImpl = resolveRegisteredRepoPath(implPath);
+      if (!resolvedImpl.ok) {
+        errors.push(`${doc.id} implemented_by path escapes repository: ${implPath}`);
+      } else if (!fs.existsSync(resolvedImpl.absPath)) {
         errors.push(`${doc.id} implemented_by path does not exist: ${implPath}`);
       }
     }
     for (const testPath of doc.verified_by || []) {
-      if (!fs.existsSync(path.join(REPO_ROOT, testPath))) {
+      const resolvedTest = resolveRegisteredRepoPath(testPath);
+      if (!resolvedTest.ok) {
+        errors.push(`${doc.id} verified_by path escapes repository: ${testPath}`);
+      } else if (!fs.existsSync(resolvedTest.absPath)) {
         errors.push(`${doc.id} verified_by path does not exist: ${testPath}`);
       }
     }
@@ -279,6 +309,12 @@ export function validateDocumentation({ checkGenerated = true } = {}) {
       const absTarget = cleanPath.startsWith("/")
         ? path.join(REPO_ROOT, cleanPath)
         : path.resolve(dir, cleanPath);
+
+      const relToRepo = path.relative(REPO_ROOT, absTarget);
+      if (relToRepo.startsWith("..") || path.isAbsolute(relToRepo)) {
+        errors.push(`${relPath}:${link.lineNumber} link target escapes repository boundary "${target}"`);
+        continue;
+      }
 
       if (!fs.existsSync(absTarget)) {
         errors.push(`${relPath}:${link.lineNumber} broken link target "${target}"`);

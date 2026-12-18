@@ -18,6 +18,7 @@ import {
 } from "../scripts/docs/resolve-reference.mjs";
 import {
   detectDependencyCycles,
+  resolveRegisteredRepoPath,
   validateDocumentation,
 } from "../scripts/docs/validate-docs.mjs";
 
@@ -198,4 +199,14 @@ test("fence scanners keep nested 3-backtick examples inside 4-backtick fences ig
     links.map((l) => l.target),
     ["docs/INDEX.md"]
   );
+});
+
+test("resolveRegisteredRepoPath enforces repository boundary on registered paths", () => {
+  const valid = resolveRegisteredRepoPath("docs/INDEX.md");
+  assert.equal(valid.ok, true);
+
+  assert.equal(resolveRegisteredRepoPath("../outside.md").ok, false);
+  assert.equal(resolveRegisteredRepoPath("docs/../../outside.md").ok, false);
+  assert.equal(resolveRegisteredRepoPath("/etc/passwd").ok, false);
+  assert.equal(resolveRegisteredRepoPath("").ok, false);
 });
