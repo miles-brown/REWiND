@@ -4,6 +4,7 @@ import fs from "node:fs";
 import {
   extractHeadings,
   extractSection,
+  isDirectCliExecution,
   loadRegister,
   relFromRoot,
   resolveInsideRepo,
@@ -96,6 +97,6 @@ function main() {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isDirectCliExecution(import.meta.url)) {
   main();
 }

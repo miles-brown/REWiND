@@ -2,6 +2,8 @@ import Link from "next/link";
 import { ArrowRight, CheckCircle2, CircleDashed, Database, GitBranch, MapPinned, Quote, Search, Users } from "lucide-react";
 import { getAtlasStatisticsWithStatus, getPeopleWithStatus } from "@/lib/rewind";
 
+export const dynamic = "force-dynamic";
+
 export default async function Home() {
   const [statsRes, peopleRes] = await Promise.all([
     getAtlasStatisticsWithStatus(),

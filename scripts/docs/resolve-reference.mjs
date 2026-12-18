@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { loadRegister, scanSchemaTables } from "./lib.mjs";
+import { isDirectCliExecution, loadRegister, scanSchemaTables } from "./lib.mjs";
 
 export function resolveTable(tableName) {
   const target = tableName.trim().toLowerCase();
@@ -178,6 +178,6 @@ function main() {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isDirectCliExecution(import.meta.url)) {
   main();
 }

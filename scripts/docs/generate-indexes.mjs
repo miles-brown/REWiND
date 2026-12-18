@@ -5,6 +5,7 @@ import path from "node:path";
 import {
   REPO_ROOT,
   extractMarkdownLinks,
+  isDirectCliExecution,
   loadRegister,
   relFromRoot,
   scanApiEndpoints,
@@ -282,7 +283,8 @@ function buildTestCoverageIndex(register) {
       docsByTest.get(t).push(doc);
     }
     for (const req of doc.requirements || []) {
-      for (const t of req.verified_by || doc.verified_by || []) {
+      const reqTests = req.verified_by?.length ? req.verified_by : doc.verified_by || [];
+      for (const t of reqTests) {
         if (!reqsByTest.has(t)) reqsByTest.set(t, []);
         reqsByTest.get(t).push(`${req.id} (${doc.id})`);
       }
@@ -462,6 +464,6 @@ function main() {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isDirectCliExecution(import.meta.url)) {
   main();
 }

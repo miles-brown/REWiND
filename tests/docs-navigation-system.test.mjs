@@ -5,7 +5,11 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { searchRegister } from "../scripts/docs/find.mjs";
-import { extractSection } from "../scripts/docs/lib.mjs";
+import {
+  extractHeadings,
+  extractMarkdownLinks,
+  extractSection,
+} from "../scripts/docs/lib.mjs";
 import { readDocOrSection } from "../scripts/docs/read-section.mjs";
 import {
   resolveCode,
@@ -144,4 +148,54 @@ test("CLI entrypoints execute cleanly with expected JSON and exit codes", () => 
       { cwd: root, stdio: "pipe" }
     );
   });
+});
+
+test("extractHeadings preserves inline code underscores and reserves duplicate anchor suffixes", () => {
+  const md = [
+    "## 5.2 Interior Sub-Venues & Compartments (`venue_areas`)",
+    "## Foo",
+    "## Foo",
+    "## Foo-1",
+  ].join("\n");
+
+  const headings = extractHeadings(md);
+  assert.deepEqual(
+    headings.map((h) => h.anchor),
+    [
+      "52-interior-sub-venues--compartments-venue_areas",
+      "foo",
+      "foo-1",
+      "foo-1-1",
+    ]
+  );
+});
+
+test("fence scanners keep nested 3-backtick examples inside 4-backtick fences ignored", () => {
+  const md = [
+    "# Real Heading",
+    "",
+    "````markdown",
+    "## Example Heading Inside Outer Fence",
+    "```markdown",
+    "[Example Link](nonexistent.md)",
+    "```",
+    "## Still Inside Outer Fence",
+    "[Still Inside](also-nonexistent.md)",
+    "````",
+    "",
+    "## Real Second Heading",
+    "[Valid](docs/INDEX.md)",
+  ].join("\n");
+
+  const headings = extractHeadings(md);
+  assert.deepEqual(
+    headings.map((h) => h.anchor),
+    ["real-heading", "real-second-heading"]
+  );
+
+  const links = extractMarkdownLinks(md);
+  assert.deepEqual(
+    links.map((l) => l.target),
+    ["docs/INDEX.md"]
+  );
 });

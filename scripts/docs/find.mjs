@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { loadRegister } from "./lib.mjs";
+import { isDirectCliExecution, loadRegister } from "./lib.mjs";
 
 export function searchRegister(query, options = {}) {
   const register = loadRegister();
@@ -160,6 +160,6 @@ function main() {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isDirectCliExecution(import.meta.url)) {
   main();
 }

@@ -8,6 +8,7 @@ import {
   estimateTokens,
   extractHeadings,
   extractMarkdownLinks,
+  isDirectCliExecution,
   loadRegister,
   parseFrontmatter,
   relFromRoot,
@@ -149,6 +150,11 @@ export function validateDocumentation({ checkGenerated = true } = {}) {
       }
       if (fm.status && fm.status !== doc.status) {
         errors.push(`Frontmatter status "${fm.status}" does not match register "${doc.status}" in ${doc.path}`);
+      }
+      if (fm.implementation_status && fm.implementation_status !== doc.implementation_status) {
+        errors.push(
+          `Frontmatter implementation_status "${fm.implementation_status}" does not match register "${doc.implementation_status}" in ${doc.path}`
+        );
       }
     }
 
@@ -364,6 +370,6 @@ function main() {
   );
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isDirectCliExecution(import.meta.url)) {
   main();
 }

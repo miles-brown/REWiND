@@ -19,6 +19,13 @@ export const IGNORED_WALK_DIRS = new Set([
   "build",
 ]);
 
+export function isDirectCliExecution(metaUrl) {
+  if (!process.argv[1]) {
+    return false;
+  }
+  return path.resolve(fileURLToPath(metaUrl)) === path.resolve(process.argv[1]);
+}
+
 export function toPosix(filePath) {
   return filePath.split(path.sep).join("/");
 }
@@ -112,27 +119,67 @@ function stripQuotes(value) {
   return value;
 }
 
-export function stripMarkdownFormatting(headingText) {
-  return headingText
-    .replace(/`([^`]*)`/g, "$1")
+function stripEmphasisOutsideCode(segment) {
+  return segment
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/[*_~]+/g, "")
+    .replace(/[*~]+/g, "")
+    .replace(/(?<![\p{L}\p{N}_])_+|_+(?![\p{L}\p{N}_])/gu, "");
+}
+
+export function stripMarkdownFormatting(headingText) {
+  // Preserve literal characters (including underscores) inside inline code spans
+  const parts = headingText.split(/(`[^`]*`)/g);
+  return parts
+    .map((part) => {
+      if (part.startsWith("`") && part.endsWith("`") && part.length >= 2) {
+        return part.slice(1, -1);
+      }
+      return stripEmphasisOutsideCode(part);
+    })
+    .join("")
     .trim();
 }
 
-export function slugifyHeading(text, seenMap = null) {
+export function slugifyHeading(text, usedAnchors = null) {
   const cleaned = stripMarkdownFormatting(text);
-  let slug = cleaned
+  const baseSlug = cleaned
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\s_-]/gu, "")
     .replace(/ /g, "-");
-  if (!seenMap) {
-    return slug;
+  if (!usedAnchors) {
+    return baseSlug;
   }
-  const count = seenMap.get(slug) ?? 0;
-  seenMap.set(slug, count + 1);
-  return count === 0 ? slug : `${slug}-${count}`;
+  let candidate = baseSlug;
+  let suffix = 1;
+  while (usedAnchors.has(candidate)) {
+    candidate = `${baseSlug}-${suffix}`;
+    suffix += 1;
+  }
+  usedAnchors.add(candidate);
+  return candidate;
+}
+
+function updateFenceState(line, fence) {
+  if (!fence) {
+    const openMatch = line.match(/^\s*(`{3,}|~{3,})/);
+    if (!openMatch) {
+      return { fence: null, isFenceLine: false };
+    }
+    const marker = openMatch[1];
+    return {
+      fence: { char: marker[0], length: marker.length },
+      isFenceLine: true,
+    };
+  }
+  const closeMatch = line.match(/^\s*(`{3,}|~{3,})\s*$/);
+  if (closeMatch) {
+    const marker = closeMatch[1];
+    if (marker[0] === fence.char && marker.length >= fence.length) {
+      return { fence: null, isFenceLine: true };
+    }
+  }
+  return { fence, isFenceLine: false };
 }
 
 export function extractHeadings(markdown) {
@@ -149,32 +196,21 @@ export function extractHeadings(markdown) {
   }
 
   const headings = [];
-  const seen = new Map();
-  let inFence = false;
-  let fenceChar = "";
+  const usedAnchors = new Set();
+  let fence = null;
 
   for (let i = startIdx; i < lines.length; i += 1) {
     const line = lines[i];
-    const fenceMatch = line.match(/^\s*(```+|~~~+)/);
-    if (fenceMatch) {
-      const marker = fenceMatch[1][0];
-      if (!inFence) {
-        inFence = true;
-        fenceChar = marker;
-      } else if (marker === fenceChar) {
-        inFence = false;
-        fenceChar = "";
-      }
-      continue;
-    }
-    if (inFence) {
+    const fenceStep = updateFenceState(line, fence);
+    fence = fenceStep.fence;
+    if (fenceStep.isFenceLine || fence) {
       continue;
     }
     const headingMatch = line.match(/^(#{1,6})\s+(.+?)\s*#*$/);
     if (headingMatch) {
       const level = headingMatch[1].length;
       const text = stripMarkdownFormatting(headingMatch[2]);
-      const anchor = slugifyHeading(text, seen);
+      const anchor = slugifyHeading(headingMatch[2], usedAnchors);
       headings.push({
         level,
         text,
@@ -218,25 +254,14 @@ export function extractSection(markdown, targetAnchor) {
 export function extractMarkdownLinks(markdown) {
   const normalized = markdown.replace(/\r\n/g, "\n");
   const lines = normalized.split("\n");
-  let inFence = false;
-  let fenceChar = "";
+  let fence = null;
   const links = [];
 
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
-    const fenceMatch = line.match(/^\s*(```+|~~~+)/);
-    if (fenceMatch) {
-      const marker = fenceMatch[1][0];
-      if (!inFence) {
-        inFence = true;
-        fenceChar = marker;
-      } else if (marker === fenceChar) {
-        inFence = false;
-        fenceChar = "";
-      }
-      continue;
-    }
-    if (inFence) {
+    const fenceStep = updateFenceState(line, fence);
+    fence = fenceStep.fence;
+    if (fenceStep.isFenceLine || fence) {
       continue;
     }
     // Strip inline code spans before scanning for markdown links
