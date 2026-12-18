@@ -813,7 +813,7 @@ export interface PersonRecord {
   inclusionBasis?: string[];
   inclusionRationale?: string;
   culturalImpactSummary?: string;
-  achievements?: { milestone: string; year?: number; evidence?: string }[];
+  achievements?: { id?: string; awardIds?: string[]; milestone: string; year?: number; evidence?: string }[];
   avatarUrl?: string;
   eventCount?: number;
   education?: PersonEducation[];

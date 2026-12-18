@@ -7,7 +7,9 @@ import { people, sources, events } from "../archive/legacy-data/rewind";
 
 export function createSourceFetchCoordinator(
   fetchFn: (url: string) => Promise<SourceFetchResult | null> = (url) => fetchSourceLocator(url),
-  maxAttemptsPerLocator = 2
+  maxAttemptsPerLocator = 2,
+  maxRetainedEntryBodyBytes = 256 * 1024,
+  maxTotalRetainedBodyBytes = 4 * 1024 * 1024
 ) {
   const successBySourceId = new Map<string, SourceFetchResult>();
   const successByLocator = new Map<string, SourceFetchResult>();
@@ -20,6 +22,30 @@ export function createSourceFetchCoordinator(
   let succeededCount = 0;
   let failedCount = 0;
   let cacheHits = 0;
+  let retainedBodyBytes = 0;
+
+  function compactFetchForCache(res: SourceFetchResult, allowBodyRetention: boolean): SourceFetchResult {
+    const compactBase: SourceFetchResult = {
+      requestedUrl: res.requestedUrl,
+      url: res.url,
+      httpStatus: res.httpStatus,
+      sha256: res.sha256,
+      contentType: res.contentType,
+      fetchedAt: res.fetchedAt,
+    };
+    if (!allowBodyRetention || typeof res.rawContent !== "string") {
+      return compactBase;
+    }
+    const bodyBytes = Buffer.byteLength(res.rawContent, "utf8");
+    if (
+      bodyBytes <= maxRetainedEntryBodyBytes &&
+      retainedBodyBytes + bodyBytes <= maxTotalRetainedBodyBytes
+    ) {
+      retainedBodyBytes += bodyBytes;
+      return { ...compactBase, rawContent: res.rawContent };
+    }
+    return compactBase;
+  }
 
   async function acquire(sourceId: string, url: string): Promise<SourceFetchResult | null> {
     const locatorKey = normalizeHttpLocator(url) || url.trim();
@@ -41,8 +67,9 @@ export function createSourceFetchCoordinator(
 
     if (result && result.httpStatus >= 200 && result.httpStatus < 300) {
       succeededCount++;
-      successBySourceId.set(sourceId, result);
-      successByLocator.set(locatorKey, result);
+      const cachedEntry = compactFetchForCache(result, true);
+      successBySourceId.set(sourceId, cachedEntry);
+      successByLocator.set(locatorKey, cachedEntry);
       return result;
     }
 
@@ -58,7 +85,7 @@ export function createSourceFetchCoordinator(
       });
     }
     if (result) {
-      lastNon2xxByLocator.set(locatorKey, result);
+      lastNon2xxByLocator.set(locatorKey, compactFetchForCache(result, false));
       console.warn(
         `⚠️ Non-2xx source fetch (${result.httpStatus}) for "${sourceId}" (${result.url}); retaining fetch observation for audit.`
       );
@@ -75,6 +102,7 @@ export function createSourceFetchCoordinator(
       succeededCount,
       failedCount,
       cacheHits,
+      retainedBodyBytes,
       failures,
     }),
   };

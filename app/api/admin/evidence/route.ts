@@ -5,6 +5,7 @@ import { isLocalDatabaseHost } from "@/lib/db/client";
 import {
   getEvidentiaryStats,
   getCandidateQueue,
+  getProvisionalPublishedEvents,
   approveCandidate,
   mergeCandidate,
   rejectCandidate,
@@ -151,11 +152,13 @@ export async function GET(req: Request) {
     const stats = await getEvidentiaryStats();
     const queue = await getCandidateQueue();
     const audit = await getAuditTrail();
+    const provisionalEvents = await getProvisionalPublishedEvents();
 
     return NextResponse.json({
       stats,
       queue,
       audit,
+      provisionalEvents,
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Internal Server Error";
@@ -222,6 +225,14 @@ export async function POST(req: Request) {
     if (data.action === "verify_event") {
       const res = await verifyEvent(data.eventId, editorActor);
       if (!res.success) {
+        if (res.isInternalError) {
+          const errorBody: ApiErrorResponse = {
+            success: false,
+            error: "Internal Server Error",
+            code: "INTERNAL_SERVER_ERROR",
+          };
+          return NextResponse.json(errorBody, { status: 500 });
+        }
         return NextResponse.json(res, { status: 400 });
       }
       return NextResponse.json(res, { status: 200 });

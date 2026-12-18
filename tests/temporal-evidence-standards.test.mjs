@@ -382,7 +382,11 @@ test("verifies PR #13 round-4 CodeRabbit and Codex review fixes: stats filtering
 
   // 9. Pipeline provisional confidence score, claim confidence, and merge claimsAdded tracking
   const pipelineContent = fs.readFileSync(path.join(root, "lib/ingestion/pipeline.ts"), "utf-8");
-  assert.ok(pipelineContent.includes('confidenceScore: policy.lane === "auto-publish" ? 0.98 : 0.5'), "Pipeline must use 0.5 score for provisional events");
+  assert.ok(
+    pipelineContent.includes("confidenceScore: newEventVerified ? 0.98 : 0.5") &&
+      pipelineContent.includes("confidenceScore: liveNewEventVerified ? 0.98 : 0.5"),
+    "Pipeline must use 0.5 score for provisional events and 0.98 only when verification corroboration passes"
+  );
   assert.ok(!pipelineContent.includes('"reported"'), "Pipeline must not use non-standard 'reported' confidence");
   assert.ok(pipelineContent.includes("claimsAdded: livePersistedClaimsAdded"), "Live pipeline merge audit must use persisted claims insert count");
   assert.ok(pipelineContent.includes("claimsAdded: claimsToInsert.length"), "In-memory pipeline merge audit must use deduplicated claims insert count");

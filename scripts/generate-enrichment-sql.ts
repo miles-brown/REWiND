@@ -1,6 +1,6 @@
 import { GLOBAL_GAZETTEER_METADATA, resolveVenueMetadata, getCanonicalVenueId, isSameCity, resolveCanonicalCountryName } from "../lib/rewind/places";
 import { sanitizePlaceSlug } from "../lib/rewind/utils";
-import { masterPeopleSeed, statesmenAndDiplomatsSeed } from "../data/seeds/index";
+import { masterPeopleSeed, officialRolesSeed, statesmenAndDiplomatsSeed } from "../data/seeds/index";
 import { eventsCorpus } from "../data/seeds/events-corpus";
 
 export function escapeSql(val: unknown): string {
@@ -26,15 +26,115 @@ export function generateAllEnrichmentSql(): {
   peopleSql: string[];
   rolesSql: string[];
 } {
-  const programmesSql: string[] = [
-    `INSERT INTO public.coverage_programmes (id, name, description, criteria, auto_qualify, is_active)
+  const canonicalProgrammes = [
+    {
+      id: "prog-heads-of-government",
+      name: "Heads of Government & Prime Ministers",
+      description: "Official public timeline coverage of recognized national Prime Ministers and Heads of Government.",
+      criteria: "Hold recognized national Head of Government mandate",
+      autoQualify: true,
+      isActive: true,
+    },
+    {
+      id: "prog-heads-of-state",
+      name: "Heads of State & Presidents",
+      description: "Official public timeline coverage of recognized national Presidents and Sovereigns.",
+      criteria: "Hold recognized national Head of State mandate",
+      autoQualify: true,
+      isActive: true,
+    },
+    {
+      id: "prog-parliamentary-and-constitutional-leaders",
+      name: "Constitutional Deputies & Parliamentary Presiding Officers",
+      description: "Official public timeline coverage of constitutional vice presidents, legislative speakers, parliamentary presiding officers, and senior foreign-relations chairs.",
+      criteria: "Hold recognized constitutional vice-presidential mandate, parliamentary presiding office, or senior legislative foreign-relations leadership",
+      autoQualify: true,
+      isActive: true,
+    },
+    {
+      id: "prog-senior-diplomats",
+      name: "Foreign Ministers & Senior Diplomats",
+      description: "Coverage of bilateral treaties, multilateral summits, and diplomatic envoys.",
+      criteria: "Credentialed treaty signatory or special envoy",
+      autoQualify: false,
+      isActive: true,
+    },
+    {
+      id: "prog-diplomats-and-envoys",
+      name: "Diplomatic Corps & Special Envoys",
+      description: "International peace envoys, ambassadors to the UN, and chief negotiators.",
+      criteria: "Accredited envoy or ambassador",
+      autoQualify: false,
+      isActive: true,
+    },
+    {
+      id: "prog-legal-and-intelligence",
+      name: "Judicial & Intelligence Leadership",
+      description: "Coverage of ICJ/ICC judges, national intelligence chiefs, and special counsels.",
+      criteria: "Appointed international judge or intelligence director",
+      autoQualify: false,
+      isActive: true,
+    },
+    {
+      id: "prog-religious-leaders",
+      name: "Major Religious Authorities",
+      description: "Coverage of Chief Rabbis, Papal delegations, and major denominational authorities.",
+      criteria: "Recognized titular leader of major denomination",
+      autoQualify: false,
+      isActive: true,
+    },
+    {
+      id: "prog-global-figures",
+      name: "Global & Cultural Figures",
+      description: "Monitored historical and global cultural actors with significant public footprint.",
+      criteria: "Documented global public footprint in historical records",
+      autoQualify: false,
+      isActive: true,
+    },
+    {
+      id: "prog-middle-east-diplomacy",
+      name: "Middle East Diplomacy & Regional Actors",
+      description: "Diplomatic delegations, foreign ministers, and regional peace process actors.",
+      criteria: "Accredited regional diplomatic delegation participant",
+      autoQualify: false,
+      isActive: true,
+    },
+    {
+      id: "prog-corporate-executives",
+      name: "Corporate & Technology Executives",
+      description: "Technology founders, chief executive officers, and institutional leaders.",
+      criteria: "Chief executive or founder of major institutional enterprise",
+      autoQualify: false,
+      isActive: true,
+    },
+    {
+      id: "prog-journalists",
+      name: "Media Commentators & Broadcast Journalists",
+      description: "Network news anchors, foreign correspondents, and editorial commentators.",
+      criteria: "National broadcast anchor or primary correspondent",
+      autoQualify: false,
+      isActive: true,
+    },
+    {
+      id: "prog-world-royalty",
+      name: "Sovereign Monarchs & Historic Royal Houses",
+      description: "Official public timeline and forensic register of reigning European sovereigns and historic dynastic houses.",
+      criteria: "Hold sovereign monarchical title or hereditary dynastic headship",
+      autoQualify: true,
+      isActive: true,
+    },
+  ];
+
+  const programmesSql: string[] = canonicalProgrammes.map(
+    (prog) =>
+      `INSERT INTO public.coverage_programmes (id, name, description, criteria, auto_qualify, is_active)
      VALUES (
-       'prog-parliamentary-and-constitutional-leaders',
-       'Constitutional Deputies & Parliamentary Presiding Officers',
-       'Official public timeline coverage of constitutional vice presidents, legislative speakers, parliamentary presiding officers, and senior foreign-relations chairs.',
-       'Hold recognized constitutional vice-presidential mandate, parliamentary presiding office, or senior legislative foreign-relations leadership',
-       TRUE,
-       TRUE
+       ${escapeSql(prog.id)},
+       ${escapeSql(prog.name)},
+       ${escapeSql(prog.description)},
+       ${escapeSql(prog.criteria)},
+       ${escapeSql(prog.autoQualify)},
+       ${escapeSql(prog.isActive)}
      )
      ON CONFLICT (id) DO UPDATE SET
        name = EXCLUDED.name,
@@ -42,7 +142,7 @@ export function generateAllEnrichmentSql(): {
        criteria = EXCLUDED.criteria,
        auto_qualify = EXCLUDED.auto_qualify,
        is_active = EXCLUDED.is_active;`
-  ];
+  );
 
   const placesSql: string[] = [
     `INSERT INTO public.places (id, slug, venue, city, country, latitude, longitude, place_type)
@@ -237,6 +337,7 @@ export function generateAllEnrichmentSql(): {
         `UPDATE public.people SET
            birth_date = COALESCE(birth_date, ${escapeSql(canonical.birthDate)}),
            death_date = COALESCE(death_date, ${escapeSql(canonical.deathDate)}),
+           is_living = CASE WHEN COALESCE(death_date, ${escapeSql(canonical.deathDate)}) IS NOT NULL THEN FALSE ELSE is_living END,
            native_name = COALESCE(native_name, ${escapeSql(canonical.nativeName)}),
            full_birth_name = COALESCE(full_birth_name, ${escapeSql(canonical.fullBirthName || null)}),
            nationality = CASE WHEN nationality = 'International' OR nationality IS NULL THEN ${escapeSql(canonical.nationality)} ELSE nationality END,
@@ -554,6 +655,16 @@ export function generateAllEnrichmentSql(): {
   ];
 
   const rolesSql: string[] = [];
+
+  // Advance person_roles sequence past both existing rows and canonical seed IDs so
+  // serial inserts from enrichment never collide with officialRolesSeed IDs.
+  const maxSeedRoleId = (officialRolesSeed || []).reduce(
+    (max, r) => (typeof r.id === "number" && r.id > max ? r.id : max),
+    0
+  );
+  rolesSql.push(
+    `SELECT setval(pg_get_serial_sequence('public.person_roles', 'id'), GREATEST(COALESCE((SELECT MAX(id) FROM public.person_roles), 0), ${maxSeedRoleId}) + 1, false);`
+  );
 
   // Repair continuous interval for Wang Yi if previously written without the 2022-2023 gap
   rolesSql.push(

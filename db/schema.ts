@@ -93,17 +93,23 @@ export const organisations = pgTable("organisations", {
   country: text("country"),
 });
 
-export const personRoles = pgTable("person_roles", {
-  id: serial("id").primaryKey(),
-  personId: text("person_id")
-    .references(() => people.id, { onDelete: "cascade" })
-    .notNull(),
-  title: text("title").notNull(),
-  organisationId: text("organisation_id").references(() => organisations.id),
-  startDate: text("start_date"),
-  endDate: text("end_date"),
-  isCurrent: boolean("is_current").default(false).notNull(),
-});
+export const personRoles = pgTable(
+  "person_roles",
+  {
+    id: serial("id").primaryKey(),
+    personId: text("person_id")
+      .references(() => people.id, { onDelete: "cascade" })
+      .notNull(),
+    title: text("title").notNull(),
+    organisationId: text("organisation_id").references(() => organisations.id),
+    startDate: text("start_date"),
+    endDate: text("end_date"),
+    isCurrent: boolean("is_current").default(false).notNull(),
+  },
+  (t) => [
+    uniqueIndex("idx_person_roles_identity").on(t.personId, t.title, sql`COALESCE(${t.startDate}, '')`),
+  ]
+);
 
 // ==========================================
 // 2. Gazetteer & Places
@@ -344,7 +350,7 @@ export const eventSources = pgTable("event_sources", {
     .references(() => sources.id, { onDelete: "cascade" })
     .notNull(),
   isPrimary: boolean("is_primary").default(true).notNull(),
-  verificationEligible: boolean("verification_eligible").default(true).notNull(),
+  verificationEligible: boolean("verification_eligible").default(false).notNull(),
 });
 
 export const claims = pgTable("claims", {
@@ -470,6 +476,10 @@ export const personMilestones = pgTable(
     description: text("description"),
     metricOrStat: text("metric_or_stat"),
     sourceId: text("source_id").references(() => sources.id),
+    recordStatus: text("record_status").default("active").notNull(),
+    supersededById: integer("superseded_by_id").references((): AnyPgColumn => personMilestones.id),
+    supersededAt: timestamp("superseded_at", { withTimezone: true }),
+    correctionReason: text("correction_reason"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (t) => [

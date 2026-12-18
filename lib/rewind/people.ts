@@ -60,6 +60,8 @@ function mapFallbackPerson(p: CanonicalPersonSeed): PersonRecord {
   const officialMilestones = milestonesSeed
     .filter((m) => m.personId === p.id || m.personId === p.slug)
     .map((m) => ({
+      id: m.id,
+      ...(m.awardIds ? { awardIds: m.awardIds } : {}),
       milestone: m.title,
       year: m.year || (m.date ? parseInt(m.date.slice(0, 4), 10) : undefined),
       evidence: m.description,
@@ -522,10 +524,13 @@ export async function getPersonTimelineWithStatus(
   }
   if (!person) return { data: null, error: null };
 
-  const { data: events, error: eventsError } = await getEventsByPersonWithStatus(slug);
+  const { data: rawEvents, error: eventsError } = await getEventsByPersonWithStatus(slug);
   if (eventsError) {
     return { data: null, error: eventsError };
   }
+
+  // Exclude retracted events consistently across profile coverage and year-filtered views
+  const events = rawEvents.filter((e) => (e.verificationStatus as string) !== "retracted");
 
   const yearsSet = new Set<number>();
   events.forEach((e) => {

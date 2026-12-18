@@ -118,6 +118,65 @@ export async function getEvidentiaryStats(): Promise<EvidenceStats> {
   };
 }
 
+export async function getProvisionalPublishedEvents(limit = 50): Promise<
+  Array<{
+    id: string;
+    slug: string;
+    title: string;
+    startDate: string;
+    verificationStatus: string;
+    publicationLane: string;
+    updatedAt: string | Date;
+  }>
+> {
+  const db = getDb();
+  const store = getRelationalStore();
+
+  if (db) {
+    try {
+      const rows = await db
+        .select({
+          id: schema.events.id,
+          slug: schema.events.slug,
+          title: schema.events.title,
+          startDate: schema.events.startDate,
+          verificationStatus: schema.events.verificationStatus,
+          publicationLane: schema.events.publicationLane,
+          updatedAt: schema.events.updatedAt,
+        })
+        .from(schema.events)
+        .where(
+          and(
+            eq(schema.events.publicationStatus, "published"),
+            eq(schema.events.verificationStatus, "provisional")
+          )
+        )
+        .orderBy(desc(schema.events.updatedAt))
+        .limit(limit);
+      return rows;
+    } catch (err) {
+      if (process.env.NODE_ENV === "production") {
+        throw new Error(`Failed to query provisional events from database: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      console.warn("Failed to query provisional events, falling back to store:", err);
+    }
+  }
+
+  return store.events
+    .filter((e) => e.publicationStatus === "published" && e.verificationStatus === "provisional")
+    .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
+    .slice(0, limit)
+    .map((e) => ({
+      id: e.id,
+      slug: e.slug,
+      title: e.title,
+      startDate: e.startDate,
+      verificationStatus: e.verificationStatus,
+      publicationLane: e.publicationLane,
+      updatedAt: e.updatedAt,
+    }));
+}
+
 export async function getCandidateQueue() {
   const db = getDb();
   const store = getRelationalStore();
@@ -1114,9 +1173,11 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
               title: schema.events.title,
               summary: schema.events.summary,
               startDate: schema.events.startDate,
+              endDate: schema.events.endDate,
               eventType: schema.events.eventType,
               placeId: schema.events.placeId,
               venueId: schema.events.venueId,
+              subvenue: schema.events.subvenue,
               verificationStatus: schema.events.verificationStatus,
               confidenceScore: schema.events.confidenceScore,
             })
@@ -1129,8 +1190,10 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
           const dbCandidateParticipants = await Promise.all(
             dbParticipantInputs.map(async (p) => {
               const resolved = await resolveEntityAsync(p.name!, tx);
+              // Only exact identity (1.0) or unambiguous alias (0.95) may establish participant overlap;
+              // surname-only matches (0.80) stay restricted to editorial review suggestions.
               return {
-                personId: resolved.personId || null,
+                personId: resolved.confidence >= 0.9 ? resolved.personId || null : null,
                 name: p.name!,
               };
             })
@@ -1185,6 +1248,8 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
               targetCountry,
               targetVenue,
               targetVenueId: lockedTarget.venueId || null,
+              targetSubvenue: lockedTarget.subvenue || null,
+              candidateSubvenue: typeof data?.subvenue === "string" ? data.subvenue : null,
               ...(dbCandidateParticipants.length > 0 ? { candidateParticipants: dbCandidateParticipants } : {}),
               targetParticipants: establishedTargetParticipants,
             });
@@ -1537,6 +1602,13 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
               claimsAddedCount: dbResult.persistedClaimIds?.length ?? claimsToInsert.length,
               mergedParticipants,
               similarityScore: candidate.duplicateSimilarity,
+              ...(dbResult.promotedVerification
+                ? {
+                    previousVerificationStatus: "provisional",
+                    resultingVerificationStatus: dbResult.promotedVerification.verificationStatus,
+                    verificationSourceId: sourceId,
+                  }
+                : {}),
               ...(dbResult.promotionSkippedReason ? { promotionSkippedReason: dbResult.promotionSkippedReason } : {}),
             },
             targetEventId,
@@ -1589,6 +1661,8 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
           targetCountry: targetPlace?.country || null,
           targetVenue: targetPlace?.venue || null,
           targetVenueId: memTargetEvent.venueId || null,
+          targetSubvenue: memTargetEvent.subvenue || null,
+          candidateSubvenue: typeof data?.subvenue === "string" ? data.subvenue : null,
           targetParticipants: (memTargetEvent.participants || []).filter((ep) => !ep.fromMismatchedMerge),
         });
       }
@@ -1676,6 +1750,11 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
 
     const actualAddedCount = persistedIds !== null ? persistedIds.length : claimsToInsert.length;
 
+    const resultingStatus = db
+      ? (dbResult.promotedVerification?.verificationStatus || dbResult.targetVerificationStatus || targetEvent.verificationStatus)
+      : (memTargetEvent?.verificationStatus || targetEvent.verificationStatus);
+    const promotedToVerified = db ? Boolean(dbResult.promotedVerification) : promotedInMem;
+
     const recordMergeAudit = db ? recordAuditEventStoreOnly : recordAuditEvent;
     await recordMergeAudit(
       "reviewed-merged",
@@ -1688,16 +1767,18 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
         claimsAddedCount: actualAddedCount,
         mergedParticipants,
         similarityScore: candidate.duplicateSimilarity,
+        ...(promotedToVerified
+          ? {
+              previousVerificationStatus: "provisional",
+              resultingVerificationStatus: resultingStatus,
+              verificationSourceId: sourceId,
+            }
+          : {}),
         ...(promotionSkippedReason ? { promotionSkippedReason } : {}),
       },
       targetEventId,
       candidateId
     );
-
-    const resultingStatus = db
-      ? (dbResult.promotedVerification?.verificationStatus || dbResult.targetVerificationStatus || targetEvent.verificationStatus)
-      : (memTargetEvent?.verificationStatus || targetEvent.verificationStatus);
-    const promotedToVerified = db ? Boolean(dbResult.promotedVerification) : promotedInMem;
     if (syncFallback.success) {
       syncFallback.claimsAddedCount = actualAddedCount;
       syncFallback.verificationStatus = resultingStatus;
@@ -1963,6 +2044,7 @@ export async function verifyEvent(
   verifiedBySourceId?: string;
   confidenceScore?: number;
   alreadyVerified?: boolean;
+  isInternalError?: boolean;
   error?: string;
 }> {
   const store = getRelationalStore();
@@ -1977,6 +2059,7 @@ export async function verifyEvent(
         verifiedBySourceId?: string;
         confidenceScore?: number;
         alreadyVerified?: boolean;
+        isInternalError?: boolean;
         error?: string;
       } = { success: false, error: "Event not found" };
 
@@ -2144,7 +2227,11 @@ export async function verifyEvent(
       return txResult;
     } catch (err) {
       console.error("Live DB transaction failed on verifyEvent:", err);
-      return { success: false, error: err instanceof Error ? err.message : "Database transaction failed" };
+      return {
+        success: false,
+        isInternalError: true,
+        error: err instanceof Error ? err.message : "Database transaction failed",
+      };
     }
   }
 

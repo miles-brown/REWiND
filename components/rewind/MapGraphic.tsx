@@ -261,6 +261,55 @@ function getThemeCameraSettings(
   };
 }
 
+function fitCatalogBounds(
+  map: MapLibreMap,
+  pts: EventRecord[],
+  theme: "geopolitical" | "satellite" | "dark",
+  duration: number
+) {
+  const valid = pts.filter((p) => p.longitude != null && p.latitude != null);
+  if (valid.length === 0) return;
+
+  let minLng = Infinity;
+  let maxLng = -Infinity;
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  for (const p of valid) {
+    const lng = p.longitude as number;
+    const lat = p.latitude as number;
+    if (lng < minLng) minLng = lng;
+    if (lng > maxLng) maxLng = lng;
+    if (lat < minLat) minLat = lat;
+    if (lat > maxLat) maxLat = lat;
+  }
+
+  const maxZoom = theme === "satellite" ? 13.0 : 11.5;
+  try {
+    if (minLng === maxLng && minLat === maxLat) {
+      if (duration === 0) {
+        map.jumpTo({ center: [minLng, minLat], zoom: maxZoom });
+      } else {
+        map.flyTo({ center: [minLng, minLat], zoom: maxZoom, duration });
+      }
+      return;
+    }
+
+    map.fitBounds(
+      [
+        [minLng, minLat],
+        [maxLng, maxLat],
+      ],
+      {
+        padding: 56,
+        maxZoom,
+        duration,
+      }
+    );
+  } catch {
+    // Ignore transient camera errors while map style/layout initializes
+  }
+}
+
 function syncMapTrajectories(
   map: MapLibreMap,
   allPoints: EventRecord[],
@@ -728,13 +777,23 @@ export function MapGraphic({
     [points]
   );
 
+  const isCatalogMode = useMemo(
+    () =>
+      disableJourneys ||
+      (points.length > 0 && points.every((p) => p.pointType === "catalog-venue")),
+    [disableJourneys, points]
+  );
+
   const selectedEvent = useMemo(() => {
     if (selected) {
       const found = points.find((p) => p.id === selected);
       if (found) return found;
     }
+    if (isCatalogMode && points.length > 1) {
+      return null;
+    }
     return chronologicalPoints[chronologicalPoints.length - 1] || points[points.length - 1] || null;
-  }, [points, chronologicalPoints, selected]);
+  }, [points, chronologicalPoints, selected, isCatalogMode]);
 
   const selectedIndex = useMemo(() => {
     if (!chronologicalPoints.length) return -1;
@@ -835,6 +894,7 @@ export function MapGraphic({
   const selectedEventRef = useRef(selectedEvent);
   const activeJourneyRef = useRef(activeJourney);
   const disableJourneysRef = useRef(disableJourneys);
+  const isCatalogModeRef = useRef(isCatalogMode);
 
   const selectedIndexRef = useRef(selectedIndex);
   useEffect(() => {
@@ -844,7 +904,8 @@ export function MapGraphic({
     activeJourneyRef.current = activeJourney;
     selectedIndexRef.current = selectedIndex;
     disableJourneysRef.current = disableJourneys;
-  }, [points, mapTheme, selectedEvent, activeJourney, selectedIndex, disableJourneys]);
+    isCatalogModeRef.current = isCatalogMode;
+  }, [points, mapTheme, selectedEvent, activeJourney, selectedIndex, disableJourneys, isCatalogMode]);
 
   // Escape key collapses expanded map view
   useEffect(() => {
@@ -993,9 +1054,25 @@ export function MapGraphic({
         const { Map } = await import("maplibre-gl");
         if (isCancelled || !mapContainerRef.current) return;
 
+        const validCatalogPoints = pointsRef.current.filter(
+          (p) => p.longitude != null && p.latitude != null
+        );
+        const shouldFitCatalog =
+          !selectedEventRef.current &&
+          isCatalogModeRef.current &&
+          pointsRef.current.length > 1 &&
+          validCatalogPoints.length > 0;
+
         const initialCenter: [number, number] =
           selectedEventRef.current?.longitude != null && selectedEventRef.current?.latitude != null
             ? [selectedEventRef.current.longitude, selectedEventRef.current.latitude]
+            : shouldFitCatalog
+            ? [
+                validCatalogPoints.reduce((sum, p) => sum + (p.longitude as number), 0) /
+                  validCatalogPoints.length,
+                validCatalogPoints.reduce((sum, p) => sum + (p.latitude as number), 0) /
+                  validCatalogPoints.length,
+              ]
             : pointsRef.current.length > 0 &&
               pointsRef.current[pointsRef.current.length - 1].longitude != null &&
               pointsRef.current[pointsRef.current.length - 1].latitude != null
@@ -1017,7 +1094,9 @@ export function MapGraphic({
         const isAir = isAirTransport(activeJourneyRef.current.mode);
         const cam = getThemeCameraSettings(mapThemeRef.current, isAir, activeJourneyRef.current.bearing);
 
-        const initialZoom = selectedEventRef.current?.venueName
+        const initialZoom = shouldFitCatalog
+          ? 2.0
+          : selectedEventRef.current?.venueName
           ? (mapThemeRef.current === "satellite" ? 13.0 : 11.5)
           : (mapThemeRef.current === "satellite" ? 6.5 : 5.0);
 
@@ -1068,6 +1147,9 @@ export function MapGraphic({
             updateActiveLegRoute(map, activeLegRouteRef.current.curvePoints, activeLegRouteRef.current.mode);
           }
           map.resize();
+          if (!selectedEventRef.current && isCatalogModeRef.current && pointsRef.current.length > 1) {
+            fitCatalogBounds(map, pointsRef.current, mapThemeRef.current, 0);
+          }
         };
 
         map.on("load", setupMapLayers);
@@ -1681,7 +1763,13 @@ export function MapGraphic({
 
   // Smooth fly-to camera movement on selection change with high-resolution venue zoom
   useEffect(() => {
-    if (mapMode !== "webgl" || !mapInstanceRef.current || !selectedEvent) return;
+    if (mapMode !== "webgl" || !mapInstanceRef.current) return;
+    if (!selectedEvent) {
+      if (isCatalogMode && points.length > 1) {
+        fitCatalogBounds(mapInstanceRef.current, points, mapTheme, 800);
+      }
+      return;
+    }
     if (selectedEvent.longitude == null || selectedEvent.latitude == null) return;
     if (activeJourney.isJourney) return; // Managed by journey camera framing
 
@@ -1700,7 +1788,7 @@ export function MapGraphic({
       bearing: cam.bearing,
       duration: 1100,
     });
-  }, [selectedEvent, mapMode, mapTheme, activeJourney.isJourney, activeJourney.mode]);
+  }, [selectedEvent, mapMode, mapTheme, activeJourney.isJourney, activeJourney.mode, isCatalogMode, points]);
 
   return (
     <div
@@ -1721,8 +1809,8 @@ export function MapGraphic({
       {/* Live Region for Screen Readers */}
       <div className="sr-only" role="status" aria-live="polite">
         {selected && selectedEvent && selectedEvent.id === selected
-          ? disableJourneys || !selectedEvent.startDate
-            ? `Selected venue: ${selectedEvent.eventName}, ${selectedEvent.city}, ${selectedEvent.country}`
+          ? disableJourneys || selectedEvent.pointType === "catalog-venue" || !selectedEvent.startDate
+            ? `Selected venue: ${selectedEvent.venueName || selectedEvent.eventName}${selectedEvent.city ? `, ${selectedEvent.city}` : ""}${selectedEvent.country ? `, ${selectedEvent.country}` : ""}`
             : `Selected event: ${selectedEvent.eventName}, ${selectedEvent.city}, ${selectedEvent.startDate}`
           : ""}
       </div>

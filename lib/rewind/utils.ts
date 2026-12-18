@@ -6,7 +6,7 @@ const TITLE_HONORIFIC_PREFIX_REGEX =
   /^(King|Queen|Prince|Princess|Duke|Duchess|Grand\s+Duke|Grand\s+Duchess|Count|Countess|Pope|Archbishop|Infanta|Infante|Rabbi|Father|Pastor|Sheikh|Ayatollah|President|Prime\s+Minister|Senator|Governor|Ambassador|General|Admiral|Justice|Judge|Secretary|Director|Sir|Lord|Lady|Dame|Dr|Dr\.)\s+/i;
 
 const REGNAL_ORDINAL_REGEX =
-  /^(I|II|III|IV|V|VI|VII|VIII|IX|X|XI|XII|XIII|XIV|XV|XVI|XVII|XVIII|XIX|XX|1st|2nd|3rd|4th|5th|6th|7th|8th|9th|10th)$/i;
+  /^(?:X{1,3}(?:IX|IV|V?I{0,3})?|IX|IV|VI{0,3}|I{1,3}|1st|2nd|3rd|4th|5th|6th|7th|8th|9th|10th)$/i;
 
 /**
  * Generates a 2-character uppercase monogram for a person or entity name.
@@ -97,6 +97,72 @@ export function formatEventLocation(event: { venueName?: string | null; subvenue
   }
 
   return parts.filter(Boolean).join(", ") || "Recorded Location";
+}
+
+export interface EventDisplayLocation {
+  primaryVenueLabel: string;
+  linkedVenueLabel: string | null;
+  fullLocationLabel: string;
+}
+
+/**
+ * Resolves the primary documented position for an event, separating an explicit
+ * street/formatted address override from the linked venue when they diverge.
+ */
+export function resolveEventDisplayLocation(event: {
+  venueName?: string | null;
+  subvenue?: string | null;
+  address?: string | null;
+  city?: string | null;
+  country?: string | null;
+  locationIsFallback?: boolean;
+}): EventDisplayLocation {
+  const venueLabel = formatEventVenue(event);
+  const explicitAddress = !event.locationIsFallback ? event.address?.trim() || "" : "";
+  const rawVenue = event.venueName?.trim() || "";
+
+  const normalize = (value: string) =>
+    value
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+
+  const normAddr = normalize(explicitAddress);
+  const normVenue = normalize(rawVenue);
+  const hasDistinctExplicitAddress =
+    Boolean(normAddr) &&
+    Boolean(normVenue) &&
+    !normAddr.includes(normVenue) &&
+    !normVenue.includes(normAddr);
+
+  if (hasDistinctExplicitAddress) {
+    const cityStr = event.city?.trim() || "";
+    const countryStr = event.country?.trim() || "";
+    const parts: string[] = [explicitAddress];
+    const lowerAddr = explicitAddress.toLowerCase();
+    if (cityStr && !lowerAddr.includes(cityStr.toLowerCase())) {
+      parts.push(cityStr);
+    }
+    if (
+      countryStr &&
+      countryStr.toLowerCase() !== cityStr.toLowerCase() &&
+      !lowerAddr.includes(countryStr.toLowerCase())
+    ) {
+      parts.push(countryStr);
+    }
+    return {
+      primaryVenueLabel: explicitAddress,
+      linkedVenueLabel: venueLabel,
+      fullLocationLabel: parts.join(", "),
+    };
+  }
+
+  return {
+    primaryVenueLabel: venueLabel,
+    linkedVenueLabel: null,
+    fullLocationLabel: formatEventLocation(event),
+  };
 }
 
 const ROYAL_NAME_OVERRIDES: Record<string, string> = {
@@ -442,11 +508,18 @@ export function filterDistinctAwards<T extends Partial<PersonAward> & { title?: 
             .split(/\s+/)
             .filter((tok) => (tok.length >= 4 || /^\d{2,}$/.test(tok)) && !GENERIC_HONOR_STOPWORDS.has(tok))
         );
+        const uniqueAwardNameTokens = new Set(awardNameTokens);
         let sharedDecorationNameCount = 0;
-        for (const tok of new Set(awardNameTokens)) {
+        for (const tok of uniqueAwardNameTokens) {
           if (mTitleTokenSet.has(tok)) sharedDecorationNameCount++;
         }
-        if (sharedDecorationNameCount >= 2) {
+        // Only treat shared decoration-name tokens as identical when the two titles share the complete
+        // non-stopword decoration identity (prevents "Order of Saint George" matching "Order of Saint Michael and Saint George").
+        if (
+          uniqueAwardNameTokens.size >= 2 &&
+          sharedDecorationNameCount === uniqueAwardNameTokens.size &&
+          mTitleTokenSet.size === uniqueAwardNameTokens.size
+        ) {
           return true;
         }
         let sharedSpecificCount = 0;
@@ -457,7 +530,7 @@ export function filterDistinctAwards<T extends Partial<PersonAward> & { title?: 
             if (/^\d{2,}$/.test(tok)) hasNumericDesignatorMatch = true;
           }
         }
-        if (sharedSpecificCount >= 2 && (sharedDecorationNameCount >= 1 || hasNumericDesignatorMatch)) {
+        if (sharedSpecificCount >= 2 && hasNumericDesignatorMatch) {
           return true;
         }
       }
@@ -692,7 +765,7 @@ function stripTrailingPostalSuffix(segment: string): string {
 }
 
 const SUB_UNIT_DESIGNATOR_RE =
-  /^(?:(?:suite|ste|apt|apartment|unit|floor|fl|room|rm|building|bldg|no)\b\.?|#(?:\s+(?=\S)|\b)|(?:wing|tower|block|flat|lot)\b\.?\s+(?:(?:#\s*)?\d+[a-z0-9-]*|[a-z](?:\d+[a-z0-9-]*)?|[ivx]{1,4}|north|south|east|west|central)(?:\s|$))/i;
+  /^(?:(?:suite|ste|apt|apartment|unit|floor|fl|room|rm|flat|building|bldg|no)\b\.?|#(?:\s+(?=\S)|\b)|(?:wing|tower|block|lot)\b\.?\s+(?:(?:#\s*)?\d+[a-z0-9-]*|[a-z](?:\d+[a-z0-9-]*)?|[ivx]{1,4}|north|south|east|west|central)(?:\s|$))/i;
 
 function splitStreetAndLocalitySegments(normalized: string): {
   core: string;

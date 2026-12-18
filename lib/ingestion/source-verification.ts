@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { resolveCanonicalCountryName, resolveVenueMetadata } from "@/lib/rewind/places";
 import { tokenSimilarity } from "./deduplicate";
-import { resolveEntity } from "./resolve";
+import { isStrictIdentityResolution, resolveEntity } from "./resolve";
 import { SHA256_HEX_RE, type SourceFetchResult } from "./types";
 
 export { SHA256_HEX_RE };
@@ -22,6 +22,9 @@ export const QUALIFYING_PRIMARY_SOURCE_TYPES = new Set([
   "broadcast-audio",
 ]);
 
+export const EMPTY_BODY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+export const EMPTY_SHA256_HEX = EMPTY_BODY_SHA256;
+
 export function normalizeHttpLocator(value?: string | null): string | null {
   if (!value || typeof value !== "string") return null;
   const trimmed = value.trim();
@@ -31,6 +34,23 @@ export function normalizeHttpLocator(value?: string | null): string | null {
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
       return null;
     }
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
+export function normalizeHttpResourceLocator(value?: string | null): string | null {
+  if (!value || typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null;
+    }
+    // Strip URL fragments so citation anchors (#section-2) match fragment-free Response.url
+    parsed.hash = "";
     return parsed.href;
   } catch {
     return null;
@@ -64,12 +84,12 @@ function addMappedDestinations(
 ) {
   if (!value) return;
   if (typeof value === "string") {
-    const norm = normalizeHttpLocator(value);
+    const norm = normalizeHttpResourceLocator(value);
     if (norm) target.add(norm);
     return;
   }
   for (const item of value) {
-    const norm = normalizeHttpLocator(item);
+    const norm = normalizeHttpResourceLocator(item);
     if (norm) target.add(norm);
   }
 }
@@ -79,20 +99,35 @@ export function isValidatedLocatorRedirect(
   finalUrl: string,
   extraMappings?: LocatorRedirectMappings
 ): boolean {
-  const normReq = normalizeHttpLocator(requestedUrl);
-  const normFinal = normalizeHttpLocator(finalUrl);
+  const normReq = normalizeHttpResourceLocator(requestedUrl);
+  const normFinal = normalizeHttpResourceLocator(finalUrl);
   if (!normReq || !normFinal) return false;
 
   const allowedDestinations = new Set<string>(VALIDATED_LOCATOR_REDIRECT_MAPPINGS.get(normReq) || []);
+  for (const [k, dests] of VALIDATED_LOCATOR_REDIRECT_MAPPINGS.entries()) {
+    if (normalizeHttpResourceLocator(k) === normReq) {
+      addMappedDestinations(allowedDestinations, dests);
+    }
+  }
   if (extraMappings) {
     if (extraMappings instanceof Map || typeof (extraMappings as ReadonlyMap<string, unknown>).get === "function") {
       const map = extraMappings as ReadonlyMap<string, string | readonly string[] | ReadonlySet<string>>;
       addMappedDestinations(allowedDestinations, map.get(normReq));
       addMappedDestinations(allowedDestinations, map.get(requestedUrl));
+      for (const [k, dests] of map.entries()) {
+        if (normalizeHttpResourceLocator(k) === normReq) {
+          addMappedDestinations(allowedDestinations, dests);
+        }
+      }
     } else {
       const rec = extraMappings as Record<string, string | readonly string[]>;
       addMappedDestinations(allowedDestinations, rec[normReq]);
       addMappedDestinations(allowedDestinations, rec[requestedUrl]);
+      for (const [k, dests] of Object.entries(rec)) {
+        if (normalizeHttpResourceLocator(k) === normReq) {
+          addMappedDestinations(allowedDestinations, dests);
+        }
+      }
     }
   }
 
@@ -123,7 +158,7 @@ export function isQualifyingPrimaryVerificationSource(
   if (!QUALIFYING_PRIMARY_SOURCE_TYPES.has(sourceType)) return false;
 
   const allowedLocators = new Set(
-    [normalizeHttpLocator(source.url), normalizeHttpLocator(source.archiveUrl)].filter(
+    [normalizeHttpResourceLocator(source.url), normalizeHttpResourceLocator(source.archiveUrl)].filter(
       (loc): loc is string => Boolean(loc)
     )
   );
@@ -140,27 +175,30 @@ export function isQualifyingPrimaryVerificationSource(
       return false;
     }
     const status = fetchRec.httpStatus;
-    if (typeof status !== "number" || status < 200 || status >= 300) {
+    if (typeof status !== "number" || status < 200 || status >= 300 || status === 204 || status === 205) {
       return false;
     }
-    const hash = typeof fetchRec.sha256 === "string" ? fetchRec.sha256.trim() : "";
-    if (!SHA256_HEX_RE.test(hash)) {
+    const hash = typeof fetchRec.sha256 === "string" ? fetchRec.sha256.trim().toLowerCase() : "";
+    if (!SHA256_HEX_RE.test(hash) || hash === EMPTY_BODY_SHA256) {
       return false;
     }
     if (typeof fetchRec.rawContent === "string") {
+      if (fetchRec.rawContent.trim().length === 0) {
+        return false;
+      }
       const computed = createHash("sha256").update(fetchRec.rawContent).digest("hex");
-      if (computed !== hash.toLowerCase()) {
+      if (computed !== hash) {
         return false;
       }
     }
-    const fetchLocator = normalizeHttpLocator(fetchRec.url);
+    const fetchLocator = normalizeHttpResourceLocator(fetchRec.url);
     if (!fetchLocator) {
       return false;
     }
     if (allowedLocators.has(fetchLocator)) {
       return true;
     }
-    const requestedLocator = normalizeHttpLocator(fetchRec.requestedUrl);
+    const requestedLocator = normalizeHttpResourceLocator(fetchRec.requestedUrl);
     if (requestedLocator && allowedLocators.has(requestedLocator) && requestedLocator !== fetchLocator) {
       return isValidatedLocatorRedirect(requestedLocator, fetchLocator, validatedRedirectMappings);
     }
@@ -215,7 +253,8 @@ export async function fetchSourceLocator(
   timeoutMs = 15_000
 ): Promise<SourceFetchResult | null> {
   const normalizedUrl = normalizeHttpLocator(url);
-  if (!normalizedUrl) return null;
+  const resourceUrl = normalizeHttpResourceLocator(url);
+  if (!normalizedUrl || !resourceUrl) return null;
   const controller = new AbortController();
   const timeoutHandle = setTimeout(() => controller.abort(), timeoutMs);
   if (typeof (timeoutHandle as { unref?: () => void }).unref === "function") {
@@ -223,7 +262,7 @@ export async function fetchSourceLocator(
   }
   try {
     const res = await runWithAbortDeadline(controller.signal, () =>
-      fetchImpl(normalizedUrl, {
+      fetchImpl(resourceUrl, {
         method: "GET",
         redirect: "follow",
         signal: controller.signal,
@@ -236,7 +275,7 @@ export async function fetchSourceLocator(
       return Buffer.from(await res.text(), "utf8");
     });
     const sha256 = createHash("sha256").update(bodyBuf).digest("hex");
-    const finalLocator = normalizeHttpLocator(res.url) || normalizedUrl;
+    const finalLocator = normalizeHttpResourceLocator(res.url) || resourceUrl;
     const contentType = res.headers?.get?.("content-type") || "text/plain";
     const safeText = decodeUtf8TextSafely(bodyBuf, contentType);
     return {
@@ -312,14 +351,381 @@ function normalizeSpecificVenue(raw?: string | null, cityNorm?: string): string 
   return cleaned;
 }
 
-function resolveCanonicalVenueKey(raw?: string | null, cityNorm?: string): string {
-  const norm = normalizeSpecificVenue(raw, cityNorm);
+const GENERIC_SUBVENUE_PLACEHOLDERS = new Set(["", "unknown", "unspecified", "general", "main"]);
+
+function normalizeSubvenueValue(raw?: string | null): string {
+  const norm = (raw || "")
+    .toLowerCase()
+    .replace(/[^\w\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^the\s+/, "");
+  return GENERIC_SUBVENUE_PLACEHOLDERS.has(norm) ? "" : norm;
+}
+
+function canonicalizeSubvenue(
+  subRaw: string | null | undefined,
+  meta: ReturnType<typeof resolveVenueMetadata>
+): string {
+  const norm = normalizeSubvenueValue(subRaw);
   if (!norm) return "";
-  const meta = resolveVenueMetadata(raw);
-  if (meta?.canonicalVenue) {
-    return normalizeSpecificVenue(meta.canonicalVenue).replace(/^the\s+/, "");
+  const areas = meta?.venueAreas || [];
+  let bestAreaId = "";
+  let bestLen = -1;
+  for (const area of areas) {
+    const areaNorm = normalizeSubvenueValue(area.name);
+    if (!areaNorm) continue;
+    if (norm === areaNorm || norm.includes(areaNorm) || areaNorm.includes(norm)) {
+      if (areaNorm.length > bestLen) {
+        bestLen = areaNorm.length;
+        bestAreaId = area.id;
+      }
+    }
   }
-  return norm.replace(/^the\s+/, "");
+  return bestAreaId || norm;
+}
+
+function extractParenthesizedRoomQualifier(
+  raw: string | null | undefined,
+  meta: ReturnType<typeof resolveVenueMetadata>
+): string {
+  if (!raw || typeof raw !== "string") return "";
+  const matches = Array.from(raw.matchAll(/\(([^)]+)\)/g));
+  if (matches.length === 0) return "";
+  const areaNames = new Set((meta?.venueAreas || []).map((a) => normalizeSubvenueValue(a.name)));
+  const canonicalNorm = normalizeSubvenueValue(meta?.canonicalVenue);
+  const kept: string[] = [];
+  for (const m of matches) {
+    const inner = normalizeSubvenueValue(m[1]);
+    if (!inner) continue;
+    if (!areaNames.has(inner) && canonicalNorm && resolveVenueMetadata(m[1])?.canonicalVenue === meta?.canonicalVenue) {
+      continue;
+    }
+    kept.push(canonicalizeSubvenue(m[1], meta));
+  }
+  return kept.filter(Boolean).join(" ");
+}
+
+export function resolveVenueIdentity(
+  rawVenue?: string | null,
+  rawSubvenue?: string | null,
+  cityNorm?: string
+): { venueKey: string; subvenueKey: string; meta: ReturnType<typeof resolveVenueMetadata> } {
+  const raw = (rawVenue || "").trim();
+  const norm = normalizeSpecificVenue(raw, cityNorm);
+  let meta: ReturnType<typeof resolveVenueMetadata> = raw ? resolveVenueMetadata(raw) : null;
+  let dashSplitParts: string[] = [];
+  if (raw) {
+    dashSplitParts = raw.split(/\s+[—–-]\s+/).map((p) => p.trim()).filter(Boolean);
+    if (!meta && dashSplitParts.length >= 2) {
+      for (const part of dashSplitParts) {
+        const partMeta = resolveVenueMetadata(part);
+        if (partMeta) {
+          meta = partMeta;
+          break;
+        }
+      }
+    }
+    if (!meta && raw.includes(",")) {
+      for (const part of raw.split(",").map((p) => p.trim()).filter(Boolean)) {
+        const partMeta = resolveVenueMetadata(part);
+        if (partMeta) {
+          meta = partMeta;
+          break;
+        }
+      }
+    }
+  }
+
+  let venueKey = "";
+  if (meta?.canonicalVenue) {
+    venueKey = normalizeSpecificVenue(meta.canonicalVenue).replace(/^the\s+/, "");
+  } else if (norm) {
+    const strippedParens = raw.replace(/\([^)]*\)/g, " ");
+    const basePart = dashSplitParts.length >= 2 ? dashSplitParts[0] : strippedParens;
+    venueKey = normalizeSpecificVenue(basePart, cityNorm).replace(/^the\s+/, "") || norm.replace(/^the\s+/, "");
+  }
+
+  let subvenueKey = "";
+  const explicitSub = normalizeSubvenueValue(rawSubvenue);
+  if (explicitSub) {
+    subvenueKey = canonicalizeSubvenue(rawSubvenue, meta);
+  } else if (raw) {
+    const rawNorm = normalizeSubvenueValue(raw);
+    const areas = meta?.venueAreas || [];
+    let bestAreaId = "";
+    let bestLen = -1;
+    for (const area of areas) {
+      const areaNorm = normalizeSubvenueValue(area.name);
+      if (areaNorm && rawNorm.includes(areaNorm) && areaNorm.length > bestLen) {
+        bestLen = areaNorm.length;
+        bestAreaId = area.id;
+      }
+    }
+    if (bestAreaId) {
+      subvenueKey = bestAreaId;
+    } else if (dashSplitParts.length >= 2) {
+      const buildingNorm = normalizeSpecificVenue(meta?.canonicalVenue || dashSplitParts[0]).replace(/^the\s+/, "");
+      const candidateParts = dashSplitParts.filter(
+        (p) => normalizeSpecificVenue(p).replace(/^the\s+/, "") !== buildingNorm
+      );
+      if (candidateParts.length > 0) {
+        subvenueKey = canonicalizeSubvenue(candidateParts.join(" "), meta);
+      }
+    } else {
+      subvenueKey = extractParenthesizedRoomQualifier(raw, meta);
+    }
+  }
+
+  return { venueKey, subvenueKey, meta };
+}
+
+interface TemporalBoundsInput {
+  startDate?: string | null;
+  endDate?: string | null;
+  temporalPrecision?: string | null;
+  localStartTime?: string | null;
+  localEndTime?: string | null;
+  utcStartTime?: string | null;
+  utcEndTime?: string | null;
+  utcOffsetSeconds?: number | null;
+}
+
+function parseCalendarSpan(startRaw?: string | null, endRaw?: string | null): {
+  startDay: string;
+  endDay: string;
+  isCoarse: boolean;
+} | null {
+  const s = (startRaw || "").trim();
+  if (!s) return null;
+
+  const parseDateToken = (raw: string, isEnd: boolean): { day: string; coarse: boolean } | null => {
+    const ymd = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (ymd) {
+      return { day: `${ymd[1]}-${ymd[2]}-${ymd[3]}`, coarse: false };
+    }
+    const ym = raw.match(/^(\d{4})-(\d{2})$/);
+    if (ym) {
+      const year = Number(ym[1]);
+      const month = Number(ym[2]);
+      if (month < 1 || month > 12) return null;
+      const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+      return {
+        day: isEnd ? `${ym[1]}-${ym[2]}-${String(lastDay).padStart(2, "0")}` : `${ym[1]}-${ym[2]}-01`,
+        coarse: true,
+      };
+    }
+    const y = raw.match(/^(\d{4})$/);
+    if (y) {
+      return { day: isEnd ? `${y[1]}-12-31` : `${y[1]}-01-01`, coarse: true };
+    }
+    return null;
+  };
+
+  const startParsed = parseDateToken(s, false);
+  if (!startParsed) return null;
+  const endToken = endRaw ? parseDateToken(endRaw.trim(), true) : parseDateToken(s, true);
+  const endDay = endToken && endToken.day >= startParsed.day ? endToken.day : startParsed.day;
+  return {
+    startDay: startParsed.day,
+    endDay,
+    isCoarse: startParsed.coarse || Boolean(endToken?.coarse),
+  };
+}
+
+function hasExplicitTimeOfDay(raw?: string | null): boolean {
+  return typeof raw === "string" && /T\d{2}:\d{2}/.test(raw);
+}
+
+function hasTimezoneDesignator(raw?: string | null): boolean {
+  return typeof raw === "string" && /(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw.trim());
+}
+
+function parseUtcEpochInterval(bounds: TemporalBoundsInput): { startMs: number; endMs: number } | null {
+  const parseTimestampMs = (raw?: string | null, isEnd = false): number | null => {
+    if (!raw || typeof raw !== "string") return null;
+    const trimmed = raw.trim();
+    if (!hasExplicitTimeOfDay(trimmed) || !hasTimezoneDesignator(trimmed)) return null;
+    const ms = Date.parse(trimmed);
+    if (Number.isNaN(ms)) return null;
+    const hasSeconds = /T\d{2}:\d{2}:\d{2}/.test(trimmed);
+    return isEnd && !hasSeconds ? ms + 59_999 : ms;
+  };
+
+  const parseNaiveWithOffset = (dateStr?: string | null, timeStr?: string | null, offsetSec?: number | null, isEnd = false): number | null => {
+    if (typeof offsetSec !== "number" || !Number.isFinite(offsetSec)) return null;
+    const dayMatch = (dateStr || "").trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+    const tStr = (timeStr || "").trim();
+    const hmMatch = tStr.match(/^(?:.*T)?(\d{2}):(\d{2})(?::(\d{2}))?/);
+    if (!dayMatch || !hmMatch) return null;
+    const [, y, mo, d] = dayMatch;
+    const [, h, mi, sec] = hmMatch;
+    const utcGuess = Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), sec ? Number(sec) : 0);
+    const ms = utcGuess - offsetSec * 1000;
+    return isEnd && !sec ? ms + 59_999 : ms;
+  };
+
+  const startMs =
+    parseTimestampMs(bounds.utcStartTime, false) ??
+    parseTimestampMs(bounds.startDate, false) ??
+    parseNaiveWithOffset(bounds.startDate, bounds.localStartTime || bounds.startDate, bounds.utcOffsetSeconds, false);
+  if (startMs === null) return null;
+
+  const endMs =
+    parseTimestampMs(bounds.utcEndTime, true) ??
+    parseTimestampMs(bounds.endDate, true) ??
+    parseNaiveWithOffset(bounds.endDate || bounds.startDate, bounds.localEndTime || bounds.endDate, bounds.utcOffsetSeconds, true);
+
+  return {
+    startMs,
+    endMs: endMs !== null && endMs >= startMs ? endMs : startMs,
+  };
+}
+
+function parseLocalWallClockSeconds(bounds: TemporalBoundsInput): { day: string; startSec: number; endSec: number } | null {
+  const dayMatch = (bounds.startDate || "").trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!dayMatch) return null;
+  const day = `${dayMatch[1]}-${dayMatch[2]}-${dayMatch[3]}`;
+
+  const parseSec = (raw?: string | null, isEnd = false): number | null => {
+    if (!raw || typeof raw !== "string") return null;
+    const trimmed = raw.trim();
+    if (trimmed.includes("T") && hasTimezoneDesignator(trimmed)) return null;
+    const match = trimmed.match(/^(?:.*T)?(\d{2}):(\d{2})(?::(\d{2}))?$/);
+    if (!match) return null;
+    const h = Number(match[1]);
+    const m = Number(match[2]);
+    const s = match[3] ? Number(match[3]) : 0;
+    if (h > 23 || m > 59 || s > 59) return null;
+    const base = h * 3600 + m * 60 + s;
+    return isEnd && !match[3] ? base + 59.999 : base;
+  };
+
+  const startSec = parseSec(bounds.localStartTime, false) ?? parseSec(bounds.startDate, false);
+  if (startSec === null) return null;
+
+  const endDayMatch = (bounds.endDate || "").trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const sameEndDay = !endDayMatch || `${endDayMatch[1]}-${endDayMatch[2]}-${endDayMatch[3]}` === day;
+  const endSec = sameEndDay
+    ? (parseSec(bounds.localEndTime, true) ?? parseSec(bounds.endDate, true))
+    : 86399;
+
+  return {
+    day,
+    startSec,
+    endSec: endSec !== null && endSec >= startSec ? endSec : startSec,
+  };
+}
+
+function intervalsOverlap(aStart: number, aEnd: number, bStart: number, bEnd: number): boolean {
+  if (aEnd > aStart && bEnd > bStart) {
+    return aStart < bEnd && bStart < aEnd;
+  }
+  return aStart <= bEnd && bStart <= aEnd;
+}
+
+export function areEventTemporalBoundsCompatible(
+  candBounds: TemporalBoundsInput,
+  targetBounds: TemporalBoundsInput,
+  strictAutoPromotion = false
+): boolean {
+  const candSpan = parseCalendarSpan(candBounds.startDate, candBounds.endDate);
+  const targetSpan = parseCalendarSpan(targetBounds.startDate, targetBounds.endDate);
+  if (!candSpan || !targetSpan) return false;
+
+  if (strictAutoPromotion && candSpan.isCoarse !== targetSpan.isCoarse) {
+    return false;
+  }
+
+  if (candSpan.startDay > targetSpan.endDay || targetSpan.startDay > candSpan.endDay) {
+    return false;
+  }
+
+  const candUtc = parseUtcEpochInterval(candBounds);
+  const targetUtc = parseUtcEpochInterval(targetBounds);
+  if (candUtc && targetUtc) {
+    return intervalsOverlap(candUtc.startMs, candUtc.endMs, targetUtc.startMs, targetUtc.endMs);
+  }
+
+  const candLocal = parseLocalWallClockSeconds(candBounds);
+  const targetLocal = parseLocalWallClockSeconds(targetBounds);
+  if (candLocal && targetLocal && candLocal.day === targetLocal.day) {
+    return intervalsOverlap(candLocal.startSec, candLocal.endSec, targetLocal.startSec, targetLocal.endSec);
+  }
+
+  return true;
+}
+
+const CORROBORATION_STOPWORDS = new Set([
+  "about", "after", "against", "among", "between", "could", "during", "first",
+  "from", "government", "house", "official", "other", "parliament", "parliamentary",
+  "president", "prime", "minister", "record", "regarding", "report", "secretary",
+  "session", "since", "state", "statement", "statements", "their", "there", "these",
+  "those", "through", "transcript", "under", "united", "where", "which", "while", "would",
+]);
+
+/**
+ * Verifies that a fetched HTTP document body actually corroborates the candidate event's
+ * identifying facts (and supplied rawText excerpt, if any) rather than allowing an
+ * unrelated fetched document paired with caller-supplied candidate metadata to certify an event.
+ */
+export function fetchedDocumentCorroboratesCandidate(
+  fetchRec: SourceFetchVerificationRecord | null | undefined,
+  candidate: {
+    title?: string | null;
+    startDate?: string | null;
+    venue?: string | null;
+    city?: string | null;
+    participants?: Array<{ name?: string | null }>;
+  },
+  rawText?: string | null
+): boolean {
+  if (!fetchRec || typeof fetchRec.rawContent !== "string") {
+    return false;
+  }
+  const normalizedBody = fetchRec.rawContent.toLowerCase().replace(/\s+/g, " ").trim();
+  if (!normalizedBody) {
+    return false;
+  }
+
+  // 1. If the adapter/source supplied a rawText excerpt, the fetched body must align with it
+  const trimmedRawText = typeof rawText === "string" ? rawText.toLowerCase().replace(/\s+/g, " ").trim() : "";
+  if (trimmedRawText.length >= 16) {
+    const prefixSnippet = trimmedRawText.slice(0, Math.min(48, trimmedRawText.length));
+    const matchesSnippet = normalizedBody.includes(prefixSnippet);
+    if (!matchesSnippet && tokenSimilarity(trimmedRawText, normalizedBody) < 0.35) {
+      return false;
+    }
+  }
+
+  // 2. If the fetched document cites explicit 4-digit years, the candidate's year must be present
+  const candYear = (candidate.startDate || "").trim().slice(0, 4);
+  if (/^\d{4}$/.test(candYear)) {
+    const mentionedYears = normalizedBody.match(/\b(?:18|19|20)\d{2}\b/g);
+    if (mentionedYears && mentionedYears.length > 0 && !mentionedYears.includes(candYear)) {
+      return false;
+    }
+  }
+
+  // 3. Require at least one concrete participant anchor or >= 2 significant title/venue tokens
+  const bodyWords = new Set(normalizedBody.split(/[^a-z0-9]+/).filter(Boolean));
+  const participantTokens = (candidate.participants || [])
+    .flatMap((p) => (p.name || "").toLowerCase().split(/[^a-z0-9]+/))
+    .filter((tok) => tok.length >= 4 && !CORROBORATION_STOPWORDS.has(tok));
+  if (participantTokens.some((tok) => bodyWords.has(tok))) {
+    return true;
+  }
+
+  const titleVenueTokens = `${candidate.title || ""} ${candidate.venue || ""} ${candidate.city || ""}`
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((tok) => tok.length >= 4 && !CORROBORATION_STOPWORDS.has(tok));
+  const uniqueTitleVenueTokens = Array.from(new Set(titleVenueTokens));
+  const matchedTitleTokens = uniqueTitleVenueTokens.filter((tok) => bodyWords.has(tok));
+  if (uniqueTitleVenueTokens.length >= 2) {
+    return matchedTitleTokens.length >= 2;
+  }
+  return matchedTitleTokens.length >= 1;
 }
 
 /**
@@ -341,16 +747,26 @@ export function candidateDescribesTargetEvent(params: {
     title?: string | null;
     summary?: string | null;
     startDate?: string | null;
+    endDate?: string | null;
+    temporalPrecision?: string | null;
+    localStartTime?: string | null;
+    localEndTime?: string | null;
+    utcStartTime?: string | null;
+    utcEndTime?: string | null;
+    utcOffsetSeconds?: number | null;
     eventType?: string | null;
+    subvenue?: string | null;
   };
   targetCity?: string | null;
   targetCountry?: string | null;
   targetVenue?: string | null;
   targetVenueId?: string | null;
+  targetSubvenue?: string | null;
   candidateCity?: string | null;
   candidateCountry?: string | null;
   candidateVenue?: string | null;
   candidateVenueId?: string | null;
+  candidateSubvenue?: string | null;
   candidateParticipants?: Array<{
     personId?: string | null;
     names?: string[];
@@ -372,10 +788,12 @@ export function candidateDescribesTargetEvent(params: {
     targetCountry,
     targetVenue,
     targetVenueId,
+    targetSubvenue,
     candidateCity,
     candidateCountry,
     candidateVenue,
     candidateVenueId,
+    candidateSubvenue,
     candidateParticipants,
     targetParticipants,
     strictAutoPromotion = false,
@@ -384,9 +802,31 @@ export function candidateDescribesTargetEvent(params: {
   const candDateRaw =
     (typeof data?.startDate === "string" && data.startDate.trim()) ||
     (candidate.suggestedDate || "").trim();
-  const candDate = candDateRaw.slice(0, 10);
-  const targetDate = (targetEvent.startDate || "").trim().slice(0, 10);
-  if (!candDate || !targetDate || candDate !== targetDate) {
+  const targetDateRaw = (targetEvent.startDate || "").trim();
+  const temporalCompatible = areEventTemporalBoundsCompatible(
+    {
+      startDate: candDateRaw,
+      endDate: typeof data?.endDate === "string" ? data.endDate.trim() : null,
+      temporalPrecision: typeof data?.temporalPrecision === "string" ? data.temporalPrecision : null,
+      localStartTime: typeof data?.localStartTime === "string" ? data.localStartTime : null,
+      localEndTime: typeof data?.localEndTime === "string" ? data.localEndTime : null,
+      utcStartTime: typeof data?.utcStartTime === "string" ? data.utcStartTime : null,
+      utcEndTime: typeof data?.utcEndTime === "string" ? data.utcEndTime : null,
+      utcOffsetSeconds: typeof data?.utcOffsetSeconds === "number" ? data.utcOffsetSeconds : null,
+    },
+    {
+      startDate: targetDateRaw,
+      endDate: targetEvent.endDate ?? null,
+      temporalPrecision: targetEvent.temporalPrecision ?? null,
+      localStartTime: targetEvent.localStartTime ?? null,
+      localEndTime: targetEvent.localEndTime ?? null,
+      utcStartTime: targetEvent.utcStartTime ?? null,
+      utcEndTime: targetEvent.utcEndTime ?? null,
+      utcOffsetSeconds: targetEvent.utcOffsetSeconds ?? null,
+    },
+    strictAutoPromotion
+  );
+  if (!temporalCompatible) {
     return false;
   }
 
@@ -431,8 +871,22 @@ export function candidateDescribesTargetEvent(params: {
   const rawCandVenue =
     candidateVenue ??
     (typeof data?.venue === "string" ? data.venue : extractCandidateVenue(candidate.suggestedPlace));
-  const candVenueNorm = normalizeSpecificVenue(rawCandVenue, candCityNorm);
-  const targetVenueNorm = normalizeSpecificVenue(targetVenue, targetCityNorm);
+  const rawCandSubvenue =
+    candidateSubvenue ?? (typeof data?.subvenue === "string" ? data.subvenue : null);
+  const rawTargetSubvenue = targetSubvenue ?? targetEvent.subvenue ?? null;
+
+  const candVenueIdentity = resolveVenueIdentity(rawCandVenue, rawCandSubvenue, candCityNorm);
+  const targetVenueIdentity = resolveVenueIdentity(targetVenue, rawTargetSubvenue, targetCityNorm);
+
+  // Compare subvenue / room identity as a distinct level before venue, participant, or title matching
+  if (
+    candVenueIdentity.subvenueKey &&
+    targetVenueIdentity.subvenueKey &&
+    candVenueIdentity.subvenueKey !== targetVenueIdentity.subvenueKey
+  ) {
+    return false;
+  }
+
   const candVenueIdNorm = (candidateVenueId || "").trim();
   const targetVenueIdNorm = (targetVenueId || "").trim();
 
@@ -442,10 +896,8 @@ export function candidateDescribesTargetEvent(params: {
     if (!venuesMatch) {
       return false;
     }
-  } else if (candVenueNorm && targetVenueNorm) {
-    const candVenueKey = resolveCanonicalVenueKey(rawCandVenue, candCityNorm);
-    const targetVenueKey = resolveCanonicalVenueKey(targetVenue, targetCityNorm);
-    venuesMatch = Boolean(candVenueKey && targetVenueKey && candVenueKey === targetVenueKey);
+  } else if (candVenueIdentity.venueKey && targetVenueIdentity.venueKey) {
+    venuesMatch = candVenueIdentity.venueKey === targetVenueIdentity.venueKey;
     if (!venuesMatch) {
       return false;
     }
@@ -483,7 +935,11 @@ export function candidateDescribesTargetEvent(params: {
         return rawCandParticipants
           .filter((p) => p && typeof p.name === "string" && p.name.trim())
           .map((p) => {
-            const resolvedId = p.personId || resolveEntity(p.name!).personId || null;
+            // Only exact identity or unambiguous alias may establish verification overlap;
+            // surname-only matches stay excluded from automatic participant verification.
+            const resolved = p.personId ? null : resolveEntity(p.name!, { allowSurnameFallback: false });
+            const resolvedId =
+              p.personId || (isStrictIdentityResolution(resolved) ? resolved!.personId : null) || null;
             const normName = normalizeCandidateParticipantName(p.name);
             return {
               personId: resolvedId,

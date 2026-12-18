@@ -564,7 +564,7 @@ export const prominentOfficesSeed: ProminentOffice[] = [
         isCurrent: false,
         party: "Likud",
         era: "1970s–1980s",
-        summary: "First Likud prime minister; concluded the historic 1979 Egypt-Israel Peace Treaty with Anwar Sadat at Camp David, winning the 1978 Nobel Peace Prize, and authorized Operation Opera destroying Iraq's Osirak nuclear reactor.",
+        summary: "First Likud prime minister; negotiated the 1978 Camp David Accords and signed the 1979 Egypt-Israel Peace Treaty with Anwar Sadat at the White House, winning the 1978 Nobel Peace Prize, and authorized Operation Opera destroying Iraq's Osirak nuclear reactor.",
         keyEvents: ["1978 Camp David Accords", "1979 Egypt-Israel Peace Treaty", "1981 Operation Opera Strike"]
       },
       {
@@ -764,7 +764,7 @@ export const prominentOfficesSeed: ProminentOffice[] = [
         party: "Norway",
         era: "1940s–1950s",
         summary: "First elected UN Secretary-General; established the Secretariat structure, supported the creation of Israel, and backed UN intervention in the Korean War before Soviet non-recognition led him to announce his resignation in November 1952, serving until Dag Hammarskjöld assumed office in April 1953.",
-        keyEvents: ["1946 First UN General Assembly Meeting", "1950 UN Security Council Resolution 83 on Korea"]
+        keyEvents: ["1946 Installation as First UN Secretary-General", "1950 UN Security Council Resolution 83 on Korea"]
       },
       {
         ordinal: 2,

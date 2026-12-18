@@ -605,12 +605,25 @@ export function mapDatabaseEvent(
   const placeEntry = placeId ? (placesMap.get(placeId) as MappedPlaceEntry | undefined) : undefined;
   const venueEntry = venueId ? (placesMap.get(venueId) as MappedPlaceEntry | undefined) : undefined;
   const explicitAddressPlace = addressId ? (placesMap.get(addressId) as MappedPlaceEntry | undefined) : undefined;
-  const venuePlace: MappedPlaceEntry = placeEntry || venueEntry || explicitAddressPlace || {};
 
   const isUsableGeoValue = (v?: string | null): boolean => {
     const t = typeof v === "string" ? v.trim() : "";
     return Boolean(t && t !== "Unknown" && t !== "Location not established" && t !== "National Jurisdiction");
   };
+
+  // Explicit venue_id takes priority over a broader place_id (e.g. country/city place) for venue
+  // identity, geography, and coordinates; fill missing fields from placeEntry.
+  const venuePlace: MappedPlaceEntry = venueEntry
+    ? {
+        venue: venueEntry.venue || placeEntry?.venue,
+        city: isUsableGeoValue(venueEntry.city) ? venueEntry.city : placeEntry?.city,
+        country: isUsableGeoValue(venueEntry.country) ? venueEntry.country : placeEntry?.country,
+        streetAddress: venueEntry.streetAddress || placeEntry?.streetAddress || null,
+        isAddressFallback: venueEntry.isAddressFallback ?? placeEntry?.isAddressFallback,
+        latitude: typeof venueEntry.latitude === "number" ? venueEntry.latitude : (placeEntry?.latitude ?? null),
+        longitude: typeof venueEntry.longitude === "number" ? venueEntry.longitude : (placeEntry?.longitude ?? null),
+      }
+    : placeEntry || explicitAddressPlace || {};
   const explicitHasUsableCity = isUsableGeoValue(explicitAddressPlace?.city);
   const explicitHasUsableCountry = isUsableGeoValue(explicitAddressPlace?.country);
   const explicitHasCoords = Boolean(
@@ -711,6 +724,10 @@ export function mapDatabaseEvent(
       : (finalLat == null || finalLng == null) && derivedPrecision === "venue"
         ? "unknown"
         : derivedPrecision;
+  const venueFallbackAddress =
+    !addressId && typeof venuePlace.streetAddress === "string" && venuePlace.streetAddress.trim()
+      ? venuePlace.streetAddress.trim()
+      : null;
   const sources = sourceEntitiesMap
     ? sourceIds.map((sId) => sourceEntitiesMap.get(sId)).filter((s): s is SourceRecord => Boolean(s))
     : [];
@@ -747,7 +764,7 @@ export function mapDatabaseEvent(
     country: resolvedCountry,
     venueName: resolvedVenueName,
     subvenue: row.subvenue ? String(row.subvenue) : undefined,
-    address: explicitAddressText || rowAddress || null,
+    address: explicitAddressText || rowAddress || venueFallbackAddress || null,
     addressId: addressId || undefined,
     latitude: finalLat,
     longitude: finalLng,
@@ -845,14 +862,14 @@ async function hydrateEventRows(
 
   // Fetch Event Model v2 addresses
   const allAddressIds = Array.from(new Set([...directAddressIds, ...venueAddressIds]));
-  const addressesMap = new Map<string, { id: string; city?: string | null; country?: string | null; latitude?: number | null; longitude?: number | null; formatted_english?: string | null; descriptive_location?: string | null }>();
+  const addressesMap = new Map<string, { id: string; city?: string | null; country?: string | null; latitude?: number | null; longitude?: number | null; formatted_english?: string | null; formatted_local?: string | null; descriptive_location?: string | null }>();
   if (allAddressIds.length > 0) {
     const chunkSize = 500;
     for (let i = 0; i < allAddressIds.length; i += chunkSize) {
       const chunk = allAddressIds.slice(i, i + chunkSize);
       const { data: addressRows, error: addressError } = await supabase
         .from("addresses")
-        .select("id, city, country_code, latitude, longitude, formatted_english, descriptive_location")
+        .select("id, city, country_code, latitude, longitude, formatted_english, formatted_local, descriptive_location")
         .in("id", chunk);
       if (addressError) {
         throw addressError;
@@ -872,11 +889,12 @@ async function hydrateEventRows(
   // Synthesize venues and addresses into placesMap for unified location resolution
   venuesMap.forEach((v) => {
     const addr = v.address_id ? addressesMap.get(v.address_id) : undefined;
+    const addrStreet = (addr?.formatted_english || "").trim() || (addr?.formatted_local || "").trim() || null;
     placesMap.set(v.id, {
       venue: v.name,
       city: addr?.city || "Unknown",
       country: addr?.country || "Unknown",
-      streetAddress: addr?.formatted_english || null,
+      streetAddress: addrStreet,
       latitude: typeof v.latitude === "number" ? v.latitude : (typeof addr?.latitude === "number" ? addr.latitude : null),
       longitude: typeof v.longitude === "number" ? v.longitude : (typeof addr?.longitude === "number" ? addr.longitude : null),
     });
@@ -884,9 +902,10 @@ async function hydrateEventRows(
 
   addressesMap.forEach((a) => {
     if (!placesMap.has(a.id)) {
+      const addrStreet = (a.formatted_english || "").trim() || (a.formatted_local || "").trim() || null;
       placesMap.set(a.id, {
         venue: a.descriptive_location || undefined,
-        streetAddress: a.formatted_english || null,
+        streetAddress: addrStreet,
         isAddressFallback: true,
         city: a.city || "Unknown",
         country: a.country || "Unknown",
@@ -1810,6 +1829,7 @@ export async function getEventBySlug(
         latitude?: number | null;
         longitude?: number | null;
         formatted_english?: string | null;
+        formatted_local?: string | null;
         descriptive_location?: string | null;
       } | null = null;
 
@@ -1846,11 +1866,11 @@ export async function getEventBySlug(
             requiredLookupFailed = true;
           }
         } else if (v) {
-          let addr: { city?: string | null; country?: string | null; latitude?: number | null; longitude?: number | null; formatted_english?: string | null } | null = null;
+          let addr: { city?: string | null; country?: string | null; latitude?: number | null; longitude?: number | null; formatted_english?: string | null; formatted_local?: string | null } | null = null;
           if (v.address_id) {
             const { data: a, error: aError } = await supabase
               .from("addresses")
-              .select("id, city, country_code, latitude, longitude, formatted_english, descriptive_location")
+              .select("id, city, country_code, latitude, longitude, formatted_english, formatted_local, descriptive_location")
               .eq("id", v.address_id)
               .maybeSingle();
             if (aError) {
@@ -1867,6 +1887,7 @@ export async function getEventBySlug(
                 latitude: a.latitude,
                 longitude: a.longitude,
                 formatted_english: a.formatted_english,
+                formatted_local: a.formatted_local,
               };
             }
           }
@@ -1874,7 +1895,7 @@ export async function getEventBySlug(
             venue: v.name,
             city: addr?.city || "Unknown",
             country: addr?.country || "Unknown",
-            streetAddress: addr?.formatted_english || null,
+            streetAddress: (addr?.formatted_english || "").trim() || (addr?.formatted_local || "").trim() || null,
             latitude: typeof v.latitude === "number" ? v.latitude : (typeof addr?.latitude === "number" ? addr.latitude : null),
             longitude: typeof v.longitude === "number" ? v.longitude : (typeof addr?.longitude === "number" ? addr.longitude : null),
           });
@@ -1887,7 +1908,7 @@ export async function getEventBySlug(
         if (!addrRow) {
           const { data: a, error: aError } = await supabase
             .from("addresses")
-            .select("city, country_code, latitude, longitude, formatted_english, descriptive_location")
+            .select("city, country_code, latitude, longitude, formatted_english, formatted_local, descriptive_location")
             .eq("id", eventRow.address_id)
             .maybeSingle();
           if (aError) {
@@ -1907,7 +1928,7 @@ export async function getEventBySlug(
           const resolvedCountry = rawCode ? resolveCanonicalCountryName(rawCode) : null;
           placesMap.set(addrIdStr, {
             venue: addrRow.descriptive_location || undefined,
-            streetAddress: addrRow.formatted_english || null,
+            streetAddress: (addrRow.formatted_english || "").trim() || (addrRow.formatted_local || "").trim() || null,
             isAddressFallback: true,
             city: addrRow.city || "Unknown",
             country: (resolvedCountry && resolvedCountry !== "Unknown" ? resolvedCountry : rawCode) || "Unknown",

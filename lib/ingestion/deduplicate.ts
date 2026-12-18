@@ -103,20 +103,24 @@ export function findDuplicateEvent(
     const textSim = Math.max(titleSim, summarySim);
     const textScore = textSim * 0.35;
 
-    // 5. Participants check & similarity
-    const existingParticipants = (
-      (existing as { participants?: Array<{ personId?: string; name?: string }> }).participants || []
-    ).map((participant) => {
-      const normalizedName = normalizeParticipantName(participant.name || "");
-      return {
-        personId: participant.personId || null,
-        names: normalizedName ? [normalizedName] : [],
-      };
-    });
+    // 5. Participants check & similarity (exclude mismatch-marked rows while keeping them for review)
+    const rawExistingParticipants =
+      (existing as {
+        participants?: Array<{ personId?: string; name?: string; fromMismatchedMerge?: boolean; notes?: string | null }>;
+      }).participants || [];
+    const existingParticipants = rawExistingParticipants
+      .filter((participant) => participant.fromMismatchedMerge !== true && participant.notes !== "merged-candidate-mismatch")
+      .map((participant) => {
+        const normalizedName = normalizeParticipantName(participant.name || "");
+        return {
+          personId: participant.personId || null,
+          names: normalizedName ? [normalizedName] : [],
+        };
+      });
 
-    if (candidateParticipants.length > 0 && existingParticipants.length > 0) {
-      if (!participantsOverlap(candidateParticipants, existingParticipants)) {
-        // Disjoint participant sets on same date/city -> distinct events (e.g. separate press conferences)
+    if (candidateParticipants.length > 0 && rawExistingParticipants.length > 0) {
+      if (existingParticipants.length === 0 || !participantsOverlap(candidateParticipants, existingParticipants)) {
+        // Disjoint or unestablished participant sets on same date/city -> distinct events
         continue;
       }
     }
@@ -206,6 +210,7 @@ export async function findDuplicateEventAsync(
         .select({
           eventId: schema.eventPeople.eventId,
           personId: schema.eventPeople.personId,
+          notes: schema.eventPeople.notes,
           canonicalName: schema.people.canonicalName,
           displayName: schema.people.displayName,
         })
@@ -214,9 +219,14 @@ export async function findDuplicateEventAsync(
         .where(inArray(schema.eventPeople.eventId, matchingEventIds))
     : [];
 
+  const eventsWithAnyParticipantRows = new Set<string>();
   const participantsByEvent = new Map<string, ParticipantIdentity[]>();
   for (const row of participantsRows) {
     if (!row.eventId) continue;
+    eventsWithAnyParticipantRows.add(row.eventId);
+    if (row.notes === "merged-candidate-mismatch") {
+      continue;
+    }
     const participants = participantsByEvent.get(row.eventId) || [];
     const names = [row.displayName, row.canonicalName]
       .filter((name): name is string => Boolean(name))
@@ -251,11 +261,11 @@ export async function findDuplicateEventAsync(
     const textSim = Math.max(titleSim, summarySim);
     const textScore = textSim * 0.35;
 
-    // Participant identity check: prevent false merge when candidate and existing event have disjoint participant sets
+    // Participant identity check: prevent false merge when candidate and existing event have disjoint or mismatch-only participant sets
     const existingParticipants = participantsByEvent.get(existing.id) || [];
-    if (candidateParticipants.length > 0 && existingParticipants.length > 0) {
-      if (!participantsOverlap(candidateParticipants, existingParticipants)) {
-        // Disjoint participants -> distinct historical events
+    if (candidateParticipants.length > 0 && eventsWithAnyParticipantRows.has(existing.id)) {
+      if (existingParticipants.length === 0 || !participantsOverlap(candidateParticipants, existingParticipants)) {
+        // Disjoint or mismatch-only participants -> distinct historical events
         continue;
       }
     }

@@ -330,8 +330,8 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     religionStatus: "historical-affiliation-only",
     languages: ["Spanish", "French", "English"],
     primaryRole: "Prime Minister of Spain (1982–1996)",
-    classification: "head-of-state",
-    primaryFigureCategory: "head-of-state",
+    classification: "politician",
+    primaryFigureCategory: "politician",
     notabilityBasis: "Longest-serving democratic Prime Minister of Spain and official host of the 1991 Madrid Peace Conference",
     inclusionBasis: [
       "head-of-state-or-government",
@@ -402,7 +402,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     isLiving: false,
     monitoringPriority: "historical-only",
     publicationStatus: "published",
-    wikidataId: "Q152917",
+    wikidataId: null,
     viafId: "24637776",
     avatarUrl: null,
     summary:
@@ -451,7 +451,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     isLiving: true,
     monitoringPriority: "normal",
     publicationStatus: "published",
-    wikidataId: "Q502692",
+    wikidataId: null,
     viafId: "66579624",
     avatarUrl: null,
     summary:
@@ -501,7 +501,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     isLiving: true,
     monitoringPriority: "normal",
     publicationStatus: "published",
-    wikidataId: "Q948956",
+    wikidataId: null,
     viafId: "8194488",
     avatarUrl: null,
     summary:
@@ -551,7 +551,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     isLiving: false,
     monitoringPriority: "historical-only",
     publicationStatus: "published",
-    wikidataId: "Q381254",
+    wikidataId: null,
     viafId: "48480370",
     avatarUrl: null,
     summary:
@@ -649,7 +649,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     isLiving: true,
     monitoringPriority: "intensive",
     publicationStatus: "published",
-    wikidataId: "Q1118671",
+    wikidataId: null,
     viafId: "109315572",
     avatarUrl: null,
     summary:
@@ -727,20 +727,19 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     primaryRole: "Minister of Foreign Affairs of Morocco (2017–present)",
     classification: "diplomat",
     primaryFigureCategory: "diplomat",
-    notabilityBasis: "Key architect and signatory of the Israel–Morocco normalization agreement (2020)",
+    notabilityBasis: "Foreign Minister overseeing Morocco's diplomatic role in the December 2020 Israel–Morocco normalization accords",
     inclusionBasis: [
       "senior-diplomatic-or-geopolitical",
-      "treaty-signatory",
       "cabinet-minister",
       "central-nexus-to-historical-events",
       "substantial-independent-coverage",
     ],
     inclusionRationale:
-      "Served as Minister of Foreign Affairs, African Cooperation and Moroccan Expatriates; negotiated and signed the Joint Declaration between Morocco, the United States, and Israel in Rabat in December 2020.",
+      "Served as Minister of Foreign Affairs, African Cooperation and Moroccan Expatriates; attended the December 22, 2020 Rabat reception for the Joint Declaration between Morocco, the United States, and Israel (signed for Morocco by Prime Minister Saad Eddine El Otmani) and oversaw bilateral diplomatic implementation.",
     culturalImpactSummary:
       "Career diplomat who transformed Moroccan foreign policy through proactive continental engagement in the African Union and transatlantic accords.",
     achievements: [
-      { milestone: "Signed the Joint Declaration normalizing relations between Morocco and Israel", year: 2020 },
+      { milestone: "Attended the December 2020 Rabat Joint Declaration ceremony and directed Morocco's diplomatic normalization channels with Israel", year: 2020 },
       { milestone: "Co-hosted the Negev Forum working groups in the UAE", year: 2023 },
     ],
     programmeId: "prog-senior-diplomats",
@@ -751,7 +750,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     viafId: null,
     avatarUrl: null,
     summary:
-      "Nasser Bourita is a Moroccan diplomat who has served as Minister of Foreign Affairs since 2017. He was the primary Moroccan negotiator and signatory of the December 2020 trilateral normalization agreement between Morocco, the United States, and Israel.",
+      "Nasser Bourita is a Moroccan diplomat who has served as Minister of Foreign Affairs since 2017. In December 2020, he attended the Rabat Joint Declaration ceremony normalizing diplomatic relations between Morocco and Israel and directed Morocco's subsequent bilateral diplomatic engagement.",
     aliases: ["ناصر بوريطة", "Nasser Bourita"],
   },
   {
@@ -846,7 +845,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     isLiving: true,
     monitoringPriority: "intensive",
     publicationStatus: "published",
-    wikidataId: "Q1255745",
+    wikidataId: null,
     viafId: "109315576",
     avatarUrl: null,
     summary:
@@ -896,7 +895,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     isLiving: true,
     monitoringPriority: "intensive",
     publicationStatus: "published",
-    wikidataId: "Q3318464",
+    wikidataId: null,
     viafId: "24431872",
     avatarUrl: null,
     summary:
@@ -994,7 +993,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     isLiving: true,
     monitoringPriority: "intensive",
     publicationStatus: "published",
-    wikidataId: "Q1188358",
+    wikidataId: null,
     viafId: "109315577",
     avatarUrl: null,
     summary:
@@ -1070,8 +1069,8 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     religionStatus: "historical-affiliation-only",
     languages: ["French", "English"],
     primaryRole: "Prime Minister of France (1984–1986) / Minister of Foreign Affairs (2012–2016)",
-    classification: "head-of-state",
-    primaryFigureCategory: "head-of-state",
+    classification: "politician",
+    primaryFigureCategory: "politician",
     notabilityBasis: "Prime Minister of France, negotiator of the 2015 JCPOA, and President of COP21 Paris Climate Agreement",
     inclusionBasis: [
       "head-of-state-or-government",
@@ -1141,7 +1140,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     isLiving: true,
     monitoringPriority: "normal",
     publicationStatus: "published",
-    wikidataId: "Q333013",
+    wikidataId: null,
     viafId: "109315578",
     avatarUrl: null,
     summary:
@@ -1430,7 +1429,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     isLiving: false,
     monitoringPriority: "historical-only",
     publicationStatus: "published",
-    wikidataId: "Q359489",
+    wikidataId: null,
     viafId: "19830500",
     avatarUrl: null,
     summary:
@@ -1477,7 +1476,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     isLiving: true,
     monitoringPriority: "intensive",
     publicationStatus: "published",
-    wikidataId: "Q27922442",
+    wikidataId: null,
     viafId: "109315580",
     avatarUrl: null,
     summary:
@@ -1525,7 +1524,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     isLiving: true,
     monitoringPriority: "normal",
     publicationStatus: "published",
-    wikidataId: "Q722519",
+    wikidataId: null,
     viafId: "78891515",
     avatarUrl: null,
     summary:
@@ -1574,7 +1573,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     isLiving: true,
     monitoringPriority: "historical-only",
     publicationStatus: "published",
-    wikidataId: "Q327573",
+    wikidataId: null,
     viafId: "41029285",
     avatarUrl: null,
     summary:
@@ -1623,7 +1622,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     isLiving: false,
     monitoringPriority: "historical-only",
     publicationStatus: "published",
-    wikidataId: "Q234914",
+    wikidataId: null,
     viafId: "14838634",
     avatarUrl: null,
     summary:
@@ -1671,7 +1670,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     isLiving: false,
     monitoringPriority: "historical-only",
     publicationStatus: "published",
-    wikidataId: "Q369408",
+    wikidataId: null,
     viafId: "49272304",
     avatarUrl: null,
     summary:
@@ -1719,7 +1718,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     isLiving: false,
     monitoringPriority: "historical-only",
     publicationStatus: "published",
-    wikidataId: "Q1524316",
+    wikidataId: null,
     viafId: "94528189",
     avatarUrl: null,
     summary:
@@ -1767,7 +1766,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     isLiving: false,
     monitoringPriority: "historical-only",
     publicationStatus: "published",
-    wikidataId: "Q607317",
+    wikidataId: null,
     viafId: "14881822",
     avatarUrl: null,
     summary:
@@ -1863,7 +1862,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     isLiving: true,
     monitoringPriority: "normal",
     publicationStatus: "published",
-    wikidataId: "Q263300",
+    wikidataId: null,
     viafId: "108788414",
     avatarUrl: null,
     summary:
@@ -1912,7 +1911,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     isLiving: false,
     monitoringPriority: "historical-only",
     publicationStatus: "published",
-    wikidataId: "Q70365",
+    wikidataId: null,
     viafId: "49303350",
     avatarUrl: null,
     summary:
@@ -2011,7 +2010,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     isLiving: true,
     monitoringPriority: "normal",
     publicationStatus: "published",
-    wikidataId: "Q29113",
+    wikidataId: null,
     viafId: "24431873",
     avatarUrl: null,
     summary:
@@ -2109,7 +2108,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     isLiving: true,
     monitoringPriority: "historical-only",
     publicationStatus: "published",
-    wikidataId: "Q216377",
+    wikidataId: null,
     viafId: "48480372",
     avatarUrl: null,
     summary:
@@ -2158,7 +2157,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     isLiving: false,
     monitoringPriority: "historical-only",
     publicationStatus: "published",
-    wikidataId: "Q1370211",
+    wikidataId: null,
     viafId: "54275066",
     avatarUrl: null,
     summary:

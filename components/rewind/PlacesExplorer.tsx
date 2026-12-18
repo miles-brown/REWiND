@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -182,6 +182,20 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
   const [activeTab, setActiveTab] = useState<HierarchyTab>("tree");
   const [mapLayout, setMapLayout] = useState<PlacesMapLayout>("split");
   const [selectedMapVenueId, setSelectedMapVenueId] = useState<string | null>(null);
+  const splitMapRef = useRef<HTMLElement | null>(null);
+  const handlePinVenueToggle = (venueId: string, currentlySelected: boolean) => {
+    const nextId = currentlySelected ? null : venueId;
+    setSelectedMapVenueId(nextId);
+    if (
+      nextId &&
+      mapLayout === "split" &&
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(max-width: 1180px)").matches
+    ) {
+      splitMapRef.current?.scrollIntoView({ block: "nearest" });
+    }
+  };
   const [query, setQuery] = useState<string>("");
   const [selectedCountry, setSelectedCountry] = useState<string>("all");
   const [selectedCity, setSelectedCity] = useState<string>("all");
@@ -769,8 +783,8 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
               </select>
             </div>
 
-            {/* Venue Type Filter (for venues, tree, and full map) */}
-            {(mapLayout === "map" || activeTab === "venues" || activeTab === "tree") && (
+            {/* Venue Type Filter (for venues, tree, split, and full map) */}
+            {(mapLayout === "map" || mapLayout === "split" || activeTab === "venues" || activeTab === "tree") && (
               <div className="filter-select-wrapper">
                 <label htmlFor={venueTypeFilterId} className="sr-only">Filter by Venue Type</label>
                 <select
@@ -1047,7 +1061,7 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
                                                                 venue={venue}
                                                                 mapLayout={mapLayout}
                                                                 isSelected={isSelected}
-                                                                onToggle={(id) => setSelectedMapVenueId(isSelected ? null : id)}
+                                                                onToggle={(id) => handlePinVenueToggle(id, isSelected)}
                                                                 size="sm"
                                                                 variant="track"
                                                               />
@@ -1323,7 +1337,7 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
                               venue={venue}
                               mapLayout={mapLayout}
                               isSelected={isSelected}
-                              onToggle={(id) => setSelectedMapVenueId(isSelected ? null : id)}
+                              onToggle={(id) => handlePinVenueToggle(id, isSelected)}
                               size="md"
                               variant="pin"
                             />
@@ -1464,7 +1478,7 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
           </div>
 
           {mapLayout === "split" && (
-            <aside className="places-map-sticky-column" aria-label="Geographic Venues Map">
+            <aside ref={splitMapRef} className="places-map-sticky-column" aria-label="Geographic Venues Map">
               <div className="sticky-map-header">
                 <div className="flex items-center gap-2">
                   <MapIcon size={16} className="text-sky-400" />

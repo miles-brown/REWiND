@@ -45,6 +45,8 @@ export const migrationFiles = [
   "20260904130000_source_fetch_provenance.sql",
   "20260904140000_source_fetch_requested_url.sql",
   "20260904150000_event_sources_verification_eligible.sql",
+  "20260904160000_supersede_peres_2014_milestone.sql",
+  "20260904170000_person_roles_natural_identity.sql",
 ];
 
 export const legacyVersionAliases = new Map([

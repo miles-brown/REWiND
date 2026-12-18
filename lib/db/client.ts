@@ -511,6 +511,10 @@ function initializeSeedStore(): MemoryRelationalStore {
     description: m.description,
     metricOrStat: m.metricOrStat,
     sourceId: m.sourceId || null,
+    recordStatus: "active",
+    supersededById: null,
+    supersededAt: null,
+    correctionReason: null,
     createdAt: new Date(),
   }));
 

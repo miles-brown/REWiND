@@ -935,6 +935,7 @@ async function syncCorpus() {
             eventId: evt.id,
             sourceId: sId,
             isPrimary: isPrimarySource,
+            verificationEligible: true,
           });
         isPrimarySource = false;
       }
@@ -1122,45 +1123,116 @@ async function syncCorpus() {
       .onConflictDoNothing();
   }
 
-  const rolesToInsert = (officialRolesSeed || [])
-    .map((role) => {
-      const dbPersonId = resolvedPersonIdMap.get(role.personId);
-      if (!dbPersonId) return null;
-      return {
+  const existingRoleRows = await db
+    .select({
+      id: schema.personRoles.id,
+      personId: schema.personRoles.personId,
+      title: schema.personRoles.title,
+      startDate: schema.personRoles.startDate,
+    })
+    .from(schema.personRoles);
+
+  const buildRoleNaturalKey = (personId: string, title: string, startDate: string | null) =>
+    `${personId}\0${title}\0${startDate ?? ""}`;
+
+  const existingRoleIdByNaturalKey = new Map<string, number>();
+  const occupiedRoleIds = new Set<number>();
+  let maxExistingRoleId = 0;
+
+  for (const existing of existingRoleRows) {
+    occupiedRoleIds.add(existing.id);
+    if (existing.id > maxExistingRoleId) maxExistingRoleId = existing.id;
+    const natKey = buildRoleNaturalKey(existing.personId, existing.title, existing.startDate ?? null);
+    if (!existingRoleIdByNaturalKey.has(natKey)) {
+      existingRoleIdByNaturalKey.set(natKey, existing.id);
+    }
+  }
+
+  const maxSeedRoleId = (officialRolesSeed || []).reduce(
+    (max, r) => (typeof r.id === "number" && r.id > max ? r.id : max),
+    0
+  );
+
+  const rolesToUpdate: Array<{ id: number; endDate: string | null; isCurrent: boolean }> = [];
+  const rolesToInsertWithId: Array<{
+    id: number;
+    personId: string;
+    title: string;
+    startDate: string | null;
+    endDate: string | null;
+    isCurrent: boolean;
+  }> = [];
+  const rolesToInsertSerial: Array<{
+    personId: string;
+    title: string;
+    startDate: string | null;
+    endDate: string | null;
+    isCurrent: boolean;
+  }> = [];
+
+  for (const role of officialRolesSeed || []) {
+    const dbPersonId = resolvedPersonIdMap.get(role.personId);
+    if (!dbPersonId) continue;
+    const natKey = buildRoleNaturalKey(dbPersonId, role.title, role.startDate ?? null);
+    const matchedExistingId = existingRoleIdByNaturalKey.get(natKey);
+    if (matchedExistingId !== undefined) {
+      rolesToUpdate.push({
+        id: matchedExistingId,
+        endDate: role.endDate,
+        isCurrent: role.isCurrent,
+      });
+    } else if (!occupiedRoleIds.has(role.id)) {
+      occupiedRoleIds.add(role.id);
+      rolesToInsertWithId.push({
         id: role.id,
         personId: dbPersonId,
         title: role.title,
         startDate: role.startDate,
         endDate: role.endDate,
         isCurrent: role.isCurrent,
-      };
-    })
-    .filter((r): r is NonNullable<typeof r> => r !== null);
-
-  for (let i = 0; i < rolesToInsert.length; i += 50) {
-    await db
-      .insert(schema.personRoles)
-      .values(rolesToInsert.slice(i, i + 50))
-      .onConflictDoUpdate({
-        target: schema.personRoles.id,
-        set: {
-          personId: sql`excluded.person_id`,
-          title: sql`excluded.title`,
-          startDate: sql`excluded.start_date`,
-          endDate: sql`excluded.end_date`,
-          isCurrent: sql`excluded.is_current`,
-        },
       });
+    } else {
+      // Seed numeric ID is already held by another role (e.g. serial insert from enrichment);
+      // never repurpose that ID—allocate a fresh serial ID instead.
+      rolesToInsertSerial.push({
+        personId: dbPersonId,
+        title: role.title,
+        startDate: role.startDate,
+        endDate: role.endDate,
+        isCurrent: role.isCurrent,
+      });
+    }
   }
 
-  if (!isDryRun && rolesToInsert.length > 0) {
+  for (const upd of rolesToUpdate) {
+    await db
+      .update(schema.personRoles)
+      .set({
+        endDate: upd.endDate,
+        isCurrent: upd.isCurrent,
+      })
+      .where(eq(schema.personRoles.id, upd.id));
+  }
+
+  for (let i = 0; i < rolesToInsertWithId.length; i += 50) {
+    await db
+      .insert(schema.personRoles)
+      .values(rolesToInsertWithId.slice(i, i + 50))
+      .onConflictDoNothing();
+  }
+
+  if (!isDryRun && (rolesToInsertWithId.length > 0 || rolesToInsertSerial.length > 0)) {
     try {
       await db.execute(
-        sql`SELECT setval(pg_get_serial_sequence('public.person_roles', 'id'), COALESCE(max(id), 1) + 1, false) FROM public.person_roles;`
+        sql`SELECT setval(pg_get_serial_sequence('public.person_roles', 'id'), GREATEST(COALESCE((SELECT max(id) FROM public.person_roles), 0), ${maxExistingRoleId}, ${maxSeedRoleId}) + 1, false);`
       );
     } catch {
       // Sequence alignment warning non-blocking if permissions restricted
     }
+  }
+
+  for (let i = 0; i < rolesToInsertSerial.length; i += 50) {
+    await db.insert(schema.personRoles).values(rolesToInsertSerial.slice(i, i + 50));
   }
 
   const milestonesToInsert = (milestonesSeed || [])

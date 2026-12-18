@@ -347,6 +347,7 @@ test("Roles & Succession — Navigation and Viewport Integration", async (t) => 
       { label: "pill button (default)", selectors: [".roles-pill-btn"], parentBg: "#050811" },
       { label: "pill button (hover)", selectors: [".roles-pill-btn", ".roles-pill-btn:hover"], parentBg: "#050811" },
       { label: "pill button (active)", selectors: [".roles-pill-btn", ".roles-pill-btn-active"], parentBg: "#050811" },
+      { label: "pill button (active + hover)", selectors: [".roles-pill-btn", ".roles-pill-btn-active", ".roles-pill-btn:hover", ".roles-pill-btn.roles-pill-btn-active:hover"], parentBg: "#050811" },
       { label: "pill count badge (default)", selectors: [".roles-pill-count"], parentBg: "#f1f5f9" },
       { label: "pill count badge (active)", selectors: [".roles-pill-count", ".roles-pill-btn-active .roles-pill-count"], parentBg: "#e0f2fe" },
       { label: "search input (default)", selectors: [".roles-search-input"], parentBg: "#f1f5f9" },
@@ -1776,12 +1777,21 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     // 7. getPlaceBySlug propagates incomplete hierarchy status instead of returning partial dossier or false 404
     const incompleteClient = {
       from(table) {
+        const emptyQuery = {
+          order: () => emptyQuery,
+          range: async () => ({ data: [], error: null }),
+        };
         const emptyMaybe = {
           or: () => ({ maybeSingle: async () => ({ data: null, error: null }) }),
-          order: () => ({ range: async () => ({ data: [], error: null }) }),
+          order: () => emptyQuery,
           eq: () => ({ order: () => ({ range: async () => ({ data: null, error: new Error("Primary scan failed") }) }) }),
         };
         if (table === "events") {
+          const fallbackQuery = {
+            eq() { return fallbackQuery; },
+            order() { return fallbackQuery; },
+            range: async () => ({ data: null, error: new Error("Fallback scan failed") }),
+          };
           return {
             select: () => ({
               eq: () => ({
@@ -1789,7 +1799,8 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
                   range: async () => ({ data: null, error: new Error("Primary scan failed") }),
                 }),
               }),
-              in: () => ({ order: () => ({ range: async () => ({ data: [], error: null }) }) }),
+              order: () => fallbackQuery,
+              in: () => fallbackQuery,
             }),
           };
         }
@@ -1800,7 +1811,7 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     // Primary scan fails AND fallback events table query fails -> hierarchy.error is set and propagated
     const partialRes = await placesMod.getPlaceBySlug("united-kingdom", incompleteClient);
     assert.equal(partialRes.data, null);
-    assert.ok(partialRes.error, "Incomplete hierarchy scan must propagate an explicit error rather than returning partial or not-found");
+    assert.match(String(partialRes.error), /Fallback scan failed/, "Incomplete hierarchy scan must propagate the fallback events query error rather than failing on a missing .order() method");
 
     // 8. UI checks: PlacesExplorer hides tree actions in Full Map; globals.css uses light contrast on place dossier headings; MapGraphic separates coincident pins
     const placesExplorerSrc = fs.readFileSync(path.join(process.cwd(), "components/rewind/PlacesExplorer.tsx"), "utf8");
@@ -2871,7 +2882,7 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
         fetchResult: {
           url: "https://example.gov/geneva-address",
           httpStatus: 200,
-          rawContent: "Full verbatim UN transcript fetched via HTTP",
+          rawContent: "Full verbatim UN transcript for Benjamin Netanyahu Geneva Diplomatic Address on 2024-08-12 fetched via HTTP",
         },
       }
     );
@@ -4113,6 +4124,199 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     assert.ok(
       auditScriptSrc.includes("to_regclass('public.event_participants')"),
       "audit-database-gaps.ts must guard optional legacy event_participants table queries"
+    );
+  });
+
+  await t.test("regression checks for PR #44 review findings (regnal ordinals, sub-units, awards, display location, source verification, schema defaults)", async () => {
+    const utilsMod = await vite.ssrLoadModule("/lib/rewind/utils.ts");
+    const verifMod = await vite.ssrLoadModule("/lib/ingestion/source-verification.ts");
+
+    // 1. REGNAL_ORDINAL_REGEX: Pope John XXIII preserves "John" rather than treating "XXIII" as surname
+    const popeParts = utilsMod.extractPersonNameParts({ displayName: "Pope John XXIII" });
+    assert.equal(popeParts.lastName, "John", `Expected lastName "John" for Pope John XXIII, got "${popeParts.lastName}"`);
+
+    // 2. SUB_UNIT_DESIGNATOR_RE: Flat Alpha vs Flat Beta stay distinct; Tower Hamlets is not treated as a sub-unit
+    assert.equal(
+      utilsMod.matchesStreetAddressIdentity("10 High St, Flat Alpha", "10 High St, Flat Beta"),
+      false,
+      "Flat Alpha and Flat Beta at the same street address must remain distinct"
+    );
+    assert.equal(
+      utilsMod.matchesStreetAddressIdentity("10 High St, Tower Hamlets", "10 High St"),
+      true,
+      "Borough name Tower Hamlets must not be stripped/matched as a building sub-unit"
+    );
+
+    // 3. filterDistinctAwards: distinct British/European orders sharing two tokens stay distinct
+    const distinctAwards = utilsMod.filterDistinctAwards(
+      [{ title: "Order of Saint George", year: 1990 }],
+      [
+        { title: "Order of Saint George", yearReceived: "1990" },
+        { title: "Order of Saint Michael and Saint George", yearReceived: "1990" },
+      ]
+    );
+    assert.equal(
+      distinctAwards.length,
+      1,
+      "Order of Saint George collapses with its matching milestone while Order of Saint Michael and Saint George stays distinct"
+    );
+    assert.equal(distinctAwards[0].title, "Order of Saint Michael and Saint George");
+
+    // 4. resolveEventDisplayLocation separates distinct explicit addresses from linked venues
+    const divergedLoc = utilsMod.resolveEventDisplayLocation({
+      venueName: "Central Convention Hall",
+      address: "14 Downing Street, London",
+      city: "London",
+      country: "United Kingdom",
+      locationIsFallback: false,
+    });
+    assert.equal(divergedLoc.primaryVenueLabel, "14 Downing Street, London");
+    assert.equal(divergedLoc.linkedVenueLabel, "Central Convention Hall");
+
+    const fallbackLoc = utilsMod.resolveEventDisplayLocation({
+      venueName: "Central Convention Hall",
+      address: "14 Downing Street, London",
+      city: "London",
+      country: "United Kingdom",
+      locationIsFallback: true,
+    });
+    assert.equal(fallbackLoc.primaryVenueLabel, "Central Convention Hall");
+    assert.equal(fallbackLoc.linkedVenueLabel, null);
+
+    const matchingLoc = utilsMod.resolveEventDisplayLocation({
+      venueName: "10 Downing Street",
+      address: "10 Downing Street, London",
+      city: "London",
+      country: "United Kingdom",
+      locationIsFallback: false,
+    });
+    assert.equal(matchingLoc.linkedVenueLabel, null);
+
+    // 5. source-verification: strip URL fragment, reject HTTP 204 & empty body, reject subvenue & exact-time conflicts, reject uncorroborated body
+    assert.equal(
+      verifMod.normalizeHttpResourceLocator("https://hansard.parliament.uk/debates/2024#section-3"),
+      "https://hansard.parliament.uk/debates/2024",
+      "normalizeHttpResourceLocator must strip URL fragments"
+    );
+
+    const sampleSource = {
+      id: "src-pr44-reg",
+      tier: "tier-a",
+      sourceType: "official-transcript",
+      url: "https://example.gov/record",
+    };
+    const emptySha = crypto.createHash("sha256").update("").digest("hex");
+    assert.equal(
+      verifMod.isQualifyingPrimaryVerificationSource(sampleSource, [
+        {
+          sourceId: "src-pr44-reg",
+          method: "verified-http-fetch",
+          url: "https://example.gov/record",
+          httpStatus: 204,
+          sha256: emptySha,
+          rawContent: "",
+        },
+      ]),
+      false,
+      "HTTP 204 / empty-body fetch must not qualify as primary verification evidence"
+    );
+    assert.equal(
+      verifMod.isQualifyingPrimaryVerificationSource(sampleSource, [
+        {
+          sourceId: "src-pr44-reg",
+          method: "verified-http-fetch",
+          url: "https://example.gov/record",
+          httpStatus: 200,
+          sha256: crypto.createHash("sha256").update("Official transcript content").digest("hex"),
+          rawContent: "",
+        },
+      ]),
+      false,
+      "Empty rawContent must not qualify as primary verification evidence"
+    );
+
+    const subvenueConflict = verifMod.candidateDescribesTargetEvent({
+      candidate: {
+        suggestedTitle: "Annual Bilateral Press Conference",
+        suggestedDate: "2024-05-10",
+        suggestedPlace: "The White House",
+        duplicateMatchId: "evt-wh-1",
+        duplicateSimilarity: 0.9,
+      },
+      data: {
+        subvenue: "Rose Garden",
+      },
+      targetEvent: {
+        id: "evt-wh-1",
+        title: "Annual Bilateral Press Conference",
+        startDate: "2024-05-10",
+        subvenue: "East Room",
+      },
+      targetVenue: "The White House",
+      targetSubvenue: "East Room",
+    });
+    assert.equal(subvenueConflict, false, "Distinct subvenues must prevent automatic duplicate merge promotion");
+
+    const timeConflict = verifMod.candidateDescribesTargetEvent({
+      candidate: {
+        suggestedTitle: "Parliamentary Question Time",
+        suggestedDate: "2024-05-10",
+        suggestedPlace: "Palace of Westminster",
+        duplicateMatchId: "evt-uk-1",
+        duplicateSimilarity: 0.92,
+      },
+      data: {
+        utcStartTime: "2024-05-10T10:00:00Z",
+        utcEndTime: "2024-05-10T11:00:00Z",
+      },
+      targetEvent: {
+        id: "evt-uk-1",
+        title: "Parliamentary Question Time",
+        startDate: "2024-05-10",
+        utcStartTime: "2024-05-10T16:00:00Z",
+        utcEndTime: "2024-05-10T17:00:00Z",
+      },
+      targetVenue: "Palace of Westminster",
+    });
+    assert.equal(timeConflict, false, "Non-overlapping exact UTC timestamps must prevent duplicate merge promotion");
+
+    assert.equal(
+      verifMod.fetchedDocumentCorroboratesCandidate(
+        {
+          sourceId: "src-mismatch",
+          method: "verified-http-fetch",
+          url: "https://example.gov/hansard",
+          httpStatus: 200,
+          sha256: crypto.createHash("sha256").update("Unrelated fisheries quota debate from 2019").digest("hex"),
+          rawContent: "Unrelated fisheries quota debate from 2019",
+        },
+        {
+          title: "Geneva Middle East Peace Summit",
+          startDate: "2024-08-12",
+          venue: "Palais des Nations",
+          city: "Geneva",
+          participants: [{ name: "António Guterres" }],
+        }
+      ),
+      false,
+      "Unrelated fetched document body must not corroborate candidate metadata"
+    );
+
+    // 6. event_sources.verification_eligible defaults to false in both schema.ts and migration SQL
+    const schemaSrc = fs.readFileSync(path.join(process.cwd(), "db/schema.ts"), "utf8");
+    assert.match(
+      schemaSrc,
+      /verificationEligible:\s*boolean\("verification_eligible"\)\.default\(false\)\.notNull\(\)/,
+      "db/schema.ts must default verification_eligible to false"
+    );
+    const migSrc = fs.readFileSync(
+      path.join(process.cwd(), "supabase/migrations/20260904150000_event_sources_verification_eligible.sql"),
+      "utf8"
+    );
+    assert.match(
+      migSrc,
+      /verification_eligible\s+boolean\s+not\s+null\s+default\s+false/i,
+      "verification_eligible migration must default to false"
     );
   });
 });

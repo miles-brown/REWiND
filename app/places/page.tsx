@@ -21,7 +21,7 @@ export default async function PlacesPage() {
         <span className="eyebrow">GEOGRAPHY</span>
         <h1>Places</h1>
         <p>
-          Explore documented locations across four spatial tiers — <b>Countries</b>, <b>Cities</b>, <b>Venues</b>, and <b>Street Addresses</b> — with an interactive map that tracks every venue as you browse.
+          Explore documented locations across four spatial tiers — <b>Countries</b>, <b>Cities</b>, <b>Venues</b>, and <b>Street Addresses</b> — with an interactive map that shows venues with documented coordinates as you browse.
         </p>
       </header>
 
