@@ -3,6 +3,8 @@ import type { Metadata } from "next";
 import { ArrowRight, Calendar, Layers, Newspaper } from "lucide-react";
 import { getTopics } from "@/lib/rewind/topics";
 
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = {
   title: "Topics — REWIND Evidence Atlas",
   description: "Chronological timelines for thematic subjects, global conflicts, diplomatic peace processes, and historical investigations.",

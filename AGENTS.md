@@ -140,14 +140,18 @@ To prevent work duplication, PR closing cascades, and merge regressions, all AI 
 │   └── ui/                   # Reusable accessible UI primitives (Radix / Tailwind)
 ├── data/                     # Historical dataset models & seed registers
 ├── db/                       # Drizzle ORM relational PostgreSQL schemas (schema.ts, schema-v2.ts)
-├── docs/                     # Comprehensive documentation suite
+├── docs/                     # Comprehensive modular documentation suite
+│   ├── INDEX.md              # Top-level documentation & CLI entry point
+│   ├── governance/           # Document authority, cross-references & context rules
+│   ├── navigation/           # Canonical DOCUMENT_REGISTER.json, glossary & generated indexes
+│   ├── planning/             # Persistent work packages (DOC-01..DOC-08) & task register
 │   ├── architecture/         # System architecture, design system, Event Model v2, map modes
 │   │   ├── DESIGN_SYSTEM_AND_ALIGNMENT.md
 │   │   ├── EVENT_MODEL_V2.md
 │   │   ├── GEOSPATIAL_AND_MAP_MODES.md
 │   │   ├── REPO_GROWTH_AND_ROADMAP.md
 │   │   └── system-overview.md
-│   ├── guides/               # Getting started, keyboard shortcuts
+│   ├── guides/               # Getting started, keyboard shortcuts, IDE/MCP setup
 │   ├── policy/               # Autopublish, event inclusion, person eligibility, source policy
 │   ├── standards/            # Taxonomy & system functions, biographical, location, temporal, evidence
 │   │   ├── TAXONOMY_AND_SYSTEM_FUNCTIONS.md
@@ -162,7 +166,7 @@ To prevent work duplication, PR closing cascades, and merge regressions, all AI 
 │   ├── DATA_SCHEMA.md        # TypeScript entity contracts
 │   └── METHODOLOGY.md        # Forensic evidence tiers & verification scoring
 ├── lib/                      # Domain engines (rewind/, ingestion/, models/, adapters/, citations.ts)
-├── scripts/                  # Build, environment, safe-merge & verification scripts
+├── scripts/                  # Build, environment, docs CLI (scripts/docs/), safe-merge & verification scripts
 ├── supabase/migrations/      # PostgreSQL SQL migrations & RLS policies
 └── tests/                    # Automated Node.js unit & forensic verification tests
 ```
@@ -204,7 +208,24 @@ All code interacting with the Supabase / PostgreSQL data layer, ingestion pipeli
 
 ---
 
-## 6. Authoritative Query & Task Resolution Router ("Where Everything Is Handled & What to Check")
+## 6. Modular Documentation Navigation & Context Loading
+
+Before reading large specification trees, locate only the governing section, tables, source modules, and verification tests required for the active task:
+
+- **Entry Point & Task Router**: [docs/INDEX.md](docs/INDEX.md) and [docs/navigation/TASK_ROUTER.md](docs/navigation/TASK_ROUTER.md)
+- **Canonical Document Registry**: [docs/navigation/DOCUMENT_REGISTER.json](docs/navigation/DOCUMENT_REGISTER.json)
+- **Authority & Context Rules**: [docs/governance/DOCUMENT_AUTHORITY.md](docs/governance/DOCUMENT_AUTHORITY.md) (`GOV-AUTH-001`) and [docs/governance/CONTEXT_MANAGEMENT.md](docs/governance/CONTEXT_MANAGEMENT.md) (`GOV-CTX-001`)
+- **Selective Retrieval & Validation CLI**:
+  - `npm run docs:find -- "<subject>"` — Search registered specs, tables, routes, and sections
+  - `npm run docs:read -- <DOC-ID>#<anchor>` — Read a single section (omit `#anchor` for outline)
+  - `npm run docs:table -- <table>` — Resolve schema, migrations, governing specs, and tests
+  - `npm run docs:code -- <path>` — Identify specifications and tests governing a file
+  - `npm run docs:tests -- <DOC-ID|REQ-ID>` — Locate verification suites for a spec or requirement
+  - `npm run docs:generate && npm run docs:validate` — Regenerate derived indexes and validate links, anchors, DAG acyclicity, and table coverage
+
+---
+
+## 7. Authoritative Query & Task Resolution Router ("Where Everything Is Handled & What to Check")
 
 Whenever an AI code assistant is asked to inspect, debug, extend, or design any part of the REWiND Evidence Atlas, it MUST consult this routing table to locate the authoritative specification, code module, and verification test suite:
 
@@ -227,7 +248,7 @@ Whenever an AI code assistant is asked to inspect, debug, extend, or design any 
 
 ---
 
-## 7. Autonomous Decision-Making & Escalation Protocol for Complex Tasks
+## 8. Autonomous Decision-Making & Escalation Protocol for Complex Tasks
 
 When an AI code assistant encounters a complex, multi-layered, or underspecified task, it MUST NOT stall or ask the user to micromanage routine architectural or implementation choices. Instead, follow this three-tier decision protocol:
 
@@ -241,12 +262,12 @@ graph TD
     Autonomous --> Verify["Run 4-Stage Verification Pipeline<br/>(tsc, lint, build:vercel, node --test)"]
 ```
 
-### 7.1 Rule of Precedent-Driven Autonomy (Default Operating Mode)
-1. **Consult Documentation First**: Before making any design, schema, styling, or logic decision, check the relevant specification in Section 6 above (`docs/architecture/*`, `docs/standards/*`, `docs/policy/*`).
+### 8.1 Rule of Precedent-Driven Autonomy (Default Operating Mode)
+1. **Consult Documentation First**: Before making any design, schema, styling, or logic decision, check the relevant specification in Section 7 above (`docs/architecture/*`, `docs/standards/*`, `docs/policy/*`).
 2. **Decide & Proceed Autonomously**: If the user's request leaves implementation details open, **make the decision autonomously** by aligning strictly with the architecture, taxonomy, and design standards already established in `docs/`. Do not interrupt the workflow for routine sequential steps or design decisions that have a documented precedent.
 3. **Update Documentation When Introducing New Patterns**: Whenever a complex task introduces a new component, taxonomy value, database column, or UI convention, update the corresponding specification in `docs/` in the same PR so future agents inherit the exact decision.
 
-### 7.2 Deterministic 5-Tier Tie-Breaking Hierarchy
+### 8.2 Deterministic 5-Tier Tie-Breaking Hierarchy
 Whenever two or more technical or design approaches appear viable for a complex problem, resolve the choice using this strict priority order (Tier 1 overrides Tier 2, Tier 2 overrides Tier 3, etc.):
 
 1. **Tier 1 — Forensic Evidentiary Integrity & Non-Fabrication**:
@@ -260,12 +281,11 @@ Whenever two or more technical or design approaches appear viable for a complex 
 5. **Tier 5 — React 19 Performance & Zero-Jank Rendering**:
    - Prefer `useRef` DOM updates for high-frequency (`requestAnimationFrame`) telemetry, `useMemo`/`useCallback` for derived datasets, and keeping collapsible state grids mounted (`hidden={!expanded}`) rather than unmounting and losing state.
 
-### 7.3 Decomposition Strategy for Complex Multi-Subsystem Tasks
+### 8.3 Decomposition Strategy for Complex Multi-Subsystem Tasks
 When executing a large or complicated task spanning multiple layers of the stack:
 1. **Layer 1 (Schema & Types)**: Update `lib/rewind/types.ts`, `lib/models/event-v2.ts`, or `db/schema-v2.ts` first.
 2. **Layer 2 (Domain & Ingestion Logic)**: Implement pure, testable functions in `lib/rewind/*` or `lib/ingestion/*` with fail-closed fallbacks.
 3. **Layer 3 (UI Components & Styling)**: Wire into `components/rewind/*` and `app/globals.css` adhering to [`docs/architecture/DESIGN_SYSTEM_AND_ALIGNMENT.md`](docs/architecture/DESIGN_SYSTEM_AND_ALIGNMENT.md).
 4. **Layer 4 (Verification & Regression Tests)**: Add deterministic assertions in `tests/*.test.mjs` and run all 4 pre-PR verification gates (`npx tsc --noEmit`, `npm run lint`, `npm run build:vercel`, `node --test tests/*.test.mjs`) until all exit with code `0`.
-
 
 

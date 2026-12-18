@@ -2,6 +2,8 @@ import { GitBranch } from "lucide-react";
 import { getRelationshipsWithStatus } from "@/lib/rewind";
 import { RelationshipNetworkGraph } from "@/components/rewind/RelationshipNetworkGraph";
 
+export const dynamic = "force-dynamic";
+
 export const metadata = {
   title: "Relationships — REWIND Evidence Atlas",
   description: "Bilateral meetings and co-appearances generated directly from dated event records.",

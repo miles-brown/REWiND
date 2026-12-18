@@ -5,6 +5,8 @@ import { getPeopleWithStatus } from "@/lib/rewind";
 import { eventsCorpus } from "@/data/seeds/events-corpus";
 import { PeopleDirectory } from "@/components/rewind/PeopleDirectory";
 
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = {
   title: "People — REWIND Evidence Atlas",
   description: "Historical figures, diplomats, sovereigns, and key actors documented across the REWIND forensic evidence corpus.",
