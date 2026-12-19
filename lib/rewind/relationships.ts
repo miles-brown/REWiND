@@ -20,11 +20,14 @@ async function fetchPersonParticipations(
   while (hasMore) {
     let query = supabase
       .from("event_people")
-      .select("event_id, attendance_mode, involvement_type, presence_confidence")
+      .select("event_id, attendance_mode, involvement_type, presence_confidence, notes")
       .eq("person_id", personId);
 
     if (typeof query.neq === "function") {
       query = query.neq("presence_confidence", "disputed");
+    }
+    if (typeof query.or === "function") {
+      query = query.or("notes.is.null,notes.neq.merged-candidate-mismatch");
     }
     if (typeof query.order === "function") {
       query = query.order("event_id", { ascending: true });
@@ -34,9 +37,10 @@ async function fetchPersonParticipations(
     if (error) return { data: null, error };
 
     if (data) {
-      const qualifying = (data as { event_id: string; attendance_mode?: string | null; presence_confidence?: string | null }[]).filter((p) => {
+      const qualifying = (data as { event_id: string; attendance_mode?: string | null; presence_confidence?: string | null; notes?: string | null }[]).filter((p) => {
         if (p.attendance_mode && p.attendance_mode !== "physical") return false;
         if (p.presence_confidence && p.presence_confidence === "disputed") return false;
+        if (p.notes === "merged-candidate-mismatch") return false;
         return true;
       });
       participations.push(...qualifying);
@@ -113,13 +117,19 @@ export async function getRelationshipsWithStatus(): Promise<{ data: Relationship
     let hasMore = true;
 
     while (hasMore) {
-      const { data, error } = await supabase
+      let query = supabase
         .from("event_people")
-        .select("event_id, person_id, role_label, attendance_mode, involvement_type, presence_confidence, events!inner(id, verification_status, publication_status)")
+        .select("event_id, person_id, role_label, attendance_mode, involvement_type, presence_confidence, notes, events!inner(id, verification_status, publication_status)")
         .eq("events.verification_status", "verified")
         .eq("events.publication_status", "published")
         .eq("attendance_mode", "physical")
-        .neq("presence_confidence", "disputed")
+        .neq("presence_confidence", "disputed");
+
+      if (typeof query.or === "function") {
+        query = query.or("notes.is.null,notes.neq.merged-candidate-mismatch");
+      }
+
+      const { data, error } = await query
         .order("event_id", { ascending: true })
         .order("person_id", { ascending: true })
         .range(from, from + pageSize - 1);
@@ -132,7 +142,10 @@ export async function getRelationshipsWithStatus(): Promise<{ data: Relationship
       }
 
       if (data) {
-        participations.push(...(data as typeof participations));
+        const cleanRows = (data as Array<{ event_id: string; person_id: string; role_label: string | null; notes?: string | null }>).filter(
+          (row) => row.notes !== "merged-candidate-mismatch"
+        );
+        participations.push(...cleanRows);
       }
 
       if (!data || data.length < pageSize) {

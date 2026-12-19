@@ -14,6 +14,7 @@ The central REWiND test is:
 Every indexed person profile must satisfy at least one primary criterion and document its `inclusion_basis`:
 
 - [ ] **`head-of-state-or-government`**: Held recognized sovereign constitutional mandate (President, Prime Minister, Monarch).
+- [ ] **`parliamentary-leader`**: Held recognized constitutional deputy mandate (Vice President / President of the Senate), legislative presiding office (Speaker, President pro tempore), or senior parliamentary foreign-affairs chair.
 - [ ] **`senior-diplomatic-or-geopolitical`**: Cabinet minister, ambassador, peace envoy, treaty signatory, high-level diplomatic negotiator.
 - [ ] **`major-religious-authority`**: Head of religious denomination, major pontiff, grand mufti, chief rabbi, recognized theological leader.
 - [ ] **`major-cultural-or-intellectual`**: Internationally influential author, artist, filmmaker, composer, or philosopher with enduring cultural legacy.

@@ -81,7 +81,7 @@ As the atlas expands to encompass hundreds of historical figures and thousands o
 - Interactive 3D arc trajectories tracing diplomatic flights across continents.
 
 ### ⚖️ Epic 4: Automated Ingestion & Verification Pipeline
-- Node.js CLI script (`scripts/ingest-event.ts`) to validate date formats, coordinates, and fetch metadata from archival APIs (UN Digital Library, Knesset records, C-SPAN, Internet Archive).
+- Node.js CLI script (`scripts/run-forensic-ingestion.ts`) to validate date formats, coordinates, and fetch metadata from archival APIs (UN Digital Library, Knesset records, C-SPAN, Internet Archive).
 - Automated link health checker verifying that external source URLs remain active.
 
 ### 📄 Epic 5: Comprehensive Dossier Exporter

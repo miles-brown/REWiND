@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createHash } from "node:crypto";
-import { getEventBySlug, evaluateQueryResult, formatEventLocation } from "@/lib/rewind";
+import { getEventBySlug, evaluateQueryResult } from "@/lib/rewind";
+import { resolveEventDisplayLocation } from "@/lib/rewind/utils";
 
 export async function GET(
   request: Request,
@@ -39,7 +40,10 @@ export async function GET(
     .digest("hex");
 
   const exportedAt = new Date().toISOString();
-  const location = formatEventLocation(event);
+  const displayLocation = resolveEventDisplayLocation(event);
+  const location = event.locationIsFallback
+    ? `${displayLocation.fullLocationLabel} (Fallback location — explicit address unavailable)`
+    : displayLocation.fullLocationLabel;
 
   const url = new URL(request.url);
   const autoPrint = url.searchParams.get("print") === "true" || url.searchParams.get("auto") === "true";
@@ -179,6 +183,7 @@ export async function GET(
       <div class="meta-cell">
         <small>Location</small>
         <b>${escapeHtml(location)}</b>
+        ${displayLocation.linkedVenueLabel ? `<div style="font-size:11px;color:#475569;margin-top:2px;">Linked venue: ${escapeHtml(displayLocation.linkedVenueLabel)}</div>` : ""}
       </div>
       <div class="meta-cell">
         <small>Confidence Tier</small>

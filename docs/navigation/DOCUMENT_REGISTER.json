@@ -25,21 +25,76 @@
       "implementation_status": "verified",
       "scope": "Highest-priority repository invariants, workspace isolation, PR branch workflow, and PostgreSQL safety rules",
       "reviewed_at": "2026-12-17",
-      "keywords": ["agents", "branch isolation", "pr", "rebase", "workspace isolation", "invariants", "naming", "rls"],
+      "keywords": [
+        "agents",
+        "branch isolation",
+        "pr",
+        "rebase",
+        "workspace isolation",
+        "invariants",
+        "naming",
+        "rls"
+      ],
       "governed_by": [],
       "depends_on": [],
-      "related_to": ["GOV-AUTH-001", "GOV-CTX-001", "OPS-CNT-001"],
-      "implemented_by": ["scripts/verify-git-workflow.mjs", "scripts/safe-branch-merge.mjs", ".coderabbit.yaml", ".github/workflows/ai-code-review.yml"],
-      "verified_by": ["tests/git-workflow-rules.test.mjs", "tests/temporal-evidence-standards.test.mjs"],
+      "related_to": [
+        "GOV-AUTH-001",
+        "GOV-CTX-001",
+        "OPS-CNT-001"
+      ],
+      "implemented_by": [
+        "scripts/verify-git-workflow.mjs",
+        "scripts/safe-branch-merge.mjs",
+        ".coderabbit.yaml",
+        ".github/workflows/ai-code-review.yml"
+      ],
+      "verified_by": [
+        "tests/git-workflow-rules.test.mjs",
+        "tests/temporal-evidence-standards.test.mjs"
+      ],
       "tables": [],
       "routes": [],
       "sections": [
-        { "anchor": "1-repository-identity-remote-binding--strict-workspace-isolation", "title": "1. Repository Identity & Workspace Isolation", "summary": "Canonical GitHub remote and strict workspace boundary rules" },
-        { "anchor": "2-mandatory-branch--pull-request-workflow", "title": "2. Mandatory Branch & PR Workflow", "summary": "Branching, 4-stage pre-PR checks, and anti-cascade PR rules" },
-        { "anchor": "3-architecture--data-integrity-standards", "title": "3. Architecture & Data Integrity Standards", "summary": "Evidentiary rigor, WCAG AA, viewport clamping, and biographical naming" },
-        { "anchor": "4-repository-directory-structure", "title": "4. Repository Directory Structure", "summary": "Top-level directory layout and modular documentation entry points" },
-        { "anchor": "5-postgresql-architecture-invariants--forensic-ingestion-systematics", "title": "5. PostgreSQL Invariants & Ingestion Systematics", "summary": "Default limited confidence, deduplication, RLS, fail-closed queries, non-deletion" },
-        { "anchor": "6-modular-documentation-navigation--context-loading", "title": "6. Modular Documentation Navigation & Context Loading", "summary": "Task router, document register, and docs:* CLI retrieval commands" }
+        {
+          "anchor": "1-repository-identity-remote-binding--strict-workspace-isolation",
+          "title": "1. Repository Identity & Workspace Isolation",
+          "summary": "Canonical GitHub remote and strict workspace boundary rules"
+        },
+        {
+          "anchor": "2-mandatory-branch--pull-request-workflow",
+          "title": "2. Mandatory Branch & PR Workflow",
+          "summary": "Branching, 4-stage pre-PR checks, and anti-cascade PR rules"
+        },
+        {
+          "anchor": "3-architecture--data-integrity-standards",
+          "title": "3. Architecture & Data Integrity Standards",
+          "summary": "Evidentiary rigor, WCAG AA, viewport clamping, and biographical naming"
+        },
+        {
+          "anchor": "4-repository-directory-structure",
+          "title": "4. Repository Directory Structure",
+          "summary": "Top-level directory layout and modular documentation entry points"
+        },
+        {
+          "anchor": "5-postgresql-architecture-invariants--forensic-ingestion-systematics",
+          "title": "5. PostgreSQL Invariants & Ingestion Systematics",
+          "summary": "Default limited confidence, deduplication, RLS, fail-closed queries, non-deletion"
+        },
+        {
+          "anchor": "6-modular-documentation-navigation--context-loading",
+          "title": "6. Modular Documentation Navigation & Context Loading",
+          "summary": "Task router, document register, and docs:* CLI retrieval commands"
+        },
+        {
+          "anchor": "7-authoritative-query--task-resolution-router-where-everything-is-handled--what-to-check",
+          "title": "7. Authoritative Query & Task Resolution Router",
+          "summary": "Domain-to-documentation, code module, and verification test routing matrix"
+        },
+        {
+          "anchor": "8-autonomous-decision-making--escalation-protocol-for-complex-tasks",
+          "title": "8. Autonomous Decision-Making & Escalation Protocol",
+          "summary": "Precedent-driven autonomy, 5-tier tie-breaking hierarchy, and 4-layer decomposition"
+        }
       ],
       "requirements": []
     },
@@ -53,16 +108,36 @@
       "implementation_status": "verified",
       "scope": "Project introduction, core features overview, keyboard shortcuts, and quickstart",
       "reviewed_at": "2026-12-17",
-      "keywords": ["readme", "overview", "quickstart", "features"],
-      "governed_by": ["GOV-AGT-001"],
+      "keywords": [
+        "readme",
+        "overview",
+        "quickstart",
+        "features"
+      ],
+      "governed_by": [
+        "GOV-AGT-001"
+      ],
       "depends_on": [],
-      "related_to": ["NAV-ROOT-001", "OPS-DEV-001"],
-      "implemented_by": ["app/page.tsx"],
-      "verified_by": ["tests/docs-integrity.test.mjs"],
+      "related_to": [
+        "NAV-ROOT-001",
+        "OPS-DEV-001"
+      ],
+      "implemented_by": [
+        "app/page.tsx"
+      ],
+      "verified_by": [
+        "tests/docs-integrity.test.mjs"
+      ],
       "tables": [],
-      "routes": ["app/page.tsx"],
+      "routes": [
+        "app/page.tsx"
+      ],
       "sections": [
-        { "anchor": "rewind--evidence-atlas", "title": "REWIND — Evidence Atlas", "summary": "High-level project summary and capabilities" }
+        {
+          "anchor": "rewind--evidence-atlas",
+          "title": "REWIND — Evidence Atlas",
+          "summary": "High-level project summary and capabilities"
+        }
       ],
       "requirements": []
     },
@@ -76,17 +151,42 @@
       "implementation_status": "verified",
       "scope": "Top-level entry point for REWiND governance, navigation indexes, domain standards, and CLI tools",
       "reviewed_at": "2026-12-17",
-      "keywords": ["index", "entry point", "docs", "cli"],
-      "governed_by": ["GOV-AUTH-001"],
-      "depends_on": ["GOV-CTX-001"],
-      "related_to": ["NAV-IDX-001", "GOV-IDX-001"],
-      "implemented_by": ["scripts/docs/find.mjs", "scripts/docs/read-section.mjs"],
-      "verified_by": ["tests/docs-navigation-system.test.mjs"],
+      "keywords": [
+        "index",
+        "entry point",
+        "docs",
+        "cli"
+      ],
+      "governed_by": [
+        "GOV-AUTH-001"
+      ],
+      "depends_on": [
+        "GOV-CTX-001"
+      ],
+      "related_to": [
+        "NAV-IDX-001",
+        "GOV-IDX-001"
+      ],
+      "implemented_by": [
+        "scripts/docs/find.mjs",
+        "scripts/docs/read-section.mjs"
+      ],
+      "verified_by": [
+        "tests/docs-navigation-system.test.mjs"
+      ],
       "tables": [],
       "routes": [],
       "sections": [
-        { "anchor": "1-quick-retrieval-commands", "title": "1. Quick Retrieval Commands", "summary": "npm run docs:* commands for selective retrieval" },
-        { "anchor": "2-documentation-architecture-layers", "title": "2. Documentation Architecture Layers", "summary": "Layer overview linking governance, navigation, planning, and specs" }
+        {
+          "anchor": "1-quick-retrieval-commands",
+          "title": "1. Quick Retrieval Commands",
+          "summary": "npm run docs:* commands for selective retrieval"
+        },
+        {
+          "anchor": "2-documentation-architecture-layers",
+          "title": "2. Documentation Architecture Layers",
+          "summary": "Layer overview linking governance, navigation, planning, and specs"
+        }
       ],
       "requirements": []
     },
@@ -100,16 +200,34 @@
       "implementation_status": "verified",
       "scope": "Index of REWiND documentation governance, authority, cross-referencing, and context-loading specifications",
       "reviewed_at": "2026-12-17",
-      "keywords": ["governance", "index", "authority", "standards"],
-      "governed_by": ["GOV-AGT-001"],
+      "keywords": [
+        "governance",
+        "index",
+        "authority",
+        "standards"
+      ],
+      "governed_by": [
+        "GOV-AGT-001"
+      ],
       "depends_on": [],
-      "related_to": ["GOV-AUTH-001", "GOV-DOC-001", "GOV-XREF-001", "GOV-CTX-001"],
+      "related_to": [
+        "GOV-AUTH-001",
+        "GOV-DOC-001",
+        "GOV-XREF-001",
+        "GOV-CTX-001"
+      ],
       "implemented_by": [],
-      "verified_by": ["tests/docs-navigation-system.test.mjs"],
+      "verified_by": [
+        "tests/docs-navigation-system.test.mjs"
+      ],
       "tables": [],
       "routes": [],
       "sections": [
-        { "anchor": "2-authoritative-specifications", "title": "2. Authoritative Specifications", "summary": "Table of governance specs and owned subjects" }
+        {
+          "anchor": "2-authoritative-specifications",
+          "title": "2. Authoritative Specifications",
+          "summary": "Table of governance specs and owned subjects"
+        }
       ],
       "requirements": []
     },
@@ -123,23 +241,73 @@
       "implementation_status": "verified",
       "scope": "Authority tiers, single subject ownership, canonical non-duplication, lifecycle states, and precedence rules",
       "reviewed_at": "2026-12-17",
-      "keywords": ["authority", "precedence", "ownership", "lifecycle", "canonical", "superseded"],
-      "governed_by": ["GOV-AGT-001"],
+      "keywords": [
+        "authority",
+        "precedence",
+        "ownership",
+        "lifecycle",
+        "canonical",
+        "superseded"
+      ],
+      "governed_by": [
+        "GOV-AGT-001"
+      ],
       "depends_on": [],
-      "related_to": ["GOV-DOC-001", "GOV-XREF-001", "GOV-CTX-001"],
-      "implemented_by": ["scripts/docs/validate-docs.mjs"],
-      "verified_by": ["tests/docs-navigation-system.test.mjs"],
+      "related_to": [
+        "GOV-DOC-001",
+        "GOV-XREF-001",
+        "GOV-CTX-001"
+      ],
+      "implemented_by": [
+        "scripts/docs/validate-docs.mjs"
+      ],
+      "verified_by": [
+        "tests/docs-navigation-system.test.mjs"
+      ],
       "tables": [],
       "routes": [],
       "sections": [
-        { "anchor": "2-authority-tiers", "title": "2. Authority Tiers", "summary": "Canonical, reference, generated, and superseded authority definitions" },
-        { "anchor": "3-lifecycle-states", "title": "3. Lifecycle States", "summary": "Separated specification approval and implementation readiness states" },
-        { "anchor": "4-mandatory-requirements", "title": "4. Mandatory Requirements", "summary": "Single subject ownership, non-duplication, and registration rules" }
+        {
+          "anchor": "2-authority-tiers",
+          "title": "2. Authority Tiers",
+          "summary": "Canonical, reference, generated, and superseded authority definitions"
+        },
+        {
+          "anchor": "3-lifecycle-states",
+          "title": "3. Lifecycle States",
+          "summary": "Separated specification approval and implementation readiness states"
+        },
+        {
+          "anchor": "4-mandatory-requirements",
+          "title": "4. Mandatory Requirements",
+          "summary": "Single subject ownership, non-duplication, and registration rules"
+        }
       ],
       "requirements": [
-        { "id": "GOV-AUTH-001-R01", "title": "Single Subject Ownership", "anchor": "gov-auth-001-r01--single-subject-ownership", "verified_by": ["tests/docs-navigation-system.test.mjs"] },
-        { "id": "GOV-AUTH-001-R02", "title": "Canonical Non-Duplication", "anchor": "gov-auth-001-r02--canonical-non-duplication", "verified_by": ["tests/docs-navigation-system.test.mjs"] },
-        { "id": "GOV-AUTH-001-R03", "title": "Mandatory Registration", "anchor": "gov-auth-001-r03--mandatory-registration", "verified_by": ["tests/docs-navigation-system.test.mjs"] }
+        {
+          "id": "GOV-AUTH-001-R01",
+          "title": "Single Subject Ownership",
+          "anchor": "gov-auth-001-r01--single-subject-ownership",
+          "verified_by": [
+            "tests/docs-navigation-system.test.mjs"
+          ]
+        },
+        {
+          "id": "GOV-AUTH-001-R02",
+          "title": "Canonical Non-Duplication",
+          "anchor": "gov-auth-001-r02--canonical-non-duplication",
+          "verified_by": [
+            "tests/docs-navigation-system.test.mjs"
+          ]
+        },
+        {
+          "id": "GOV-AUTH-001-R03",
+          "title": "Mandatory Registration",
+          "anchor": "gov-auth-001-r03--mandatory-registration",
+          "verified_by": [
+            "tests/docs-navigation-system.test.mjs"
+          ]
+        }
       ]
     },
     {
@@ -152,24 +320,78 @@
       "implementation_status": "verified",
       "scope": "Document identifiers, requirement identifiers, YAML frontmatter schema, standard section anatomy, and context size budgets",
       "reviewed_at": "2026-12-17",
-      "keywords": ["document id", "requirement id", "frontmatter", "token budget", "anatomy", "template"],
-      "governed_by": ["GOV-AUTH-001"],
+      "keywords": [
+        "document id",
+        "requirement id",
+        "frontmatter",
+        "token budget",
+        "anatomy",
+        "template"
+      ],
+      "governed_by": [
+        "GOV-AUTH-001"
+      ],
       "depends_on": [],
-      "related_to": ["GOV-XREF-001", "GOV-CTX-001"],
-      "implemented_by": ["scripts/docs/lib.mjs", "scripts/docs/validate-docs.mjs"],
-      "verified_by": ["tests/docs-navigation-system.test.mjs"],
+      "related_to": [
+        "GOV-XREF-001",
+        "GOV-CTX-001"
+      ],
+      "implemented_by": [
+        "scripts/docs/lib.mjs",
+        "scripts/docs/validate-docs.mjs"
+      ],
+      "verified_by": [
+        "tests/docs-navigation-system.test.mjs"
+      ],
       "tables": [],
       "routes": [],
       "sections": [
-        { "anchor": "2-identifiers", "title": "2. Identifiers", "summary": "Document ID and Requirement ID grammar and domain prefixes" },
-        { "anchor": "3-standardised-document-metadata", "title": "3. Standardised Document Metadata", "summary": "YAML frontmatter contract and register synchronization" },
-        { "anchor": "4-standard-document-anatomy", "title": "4. Standard Document Anatomy", "summary": "9-section specification structure" },
-        { "anchor": "5-context-budgets", "title": "5. Context Budgets", "summary": "Advisory token budgets per document class" }
+        {
+          "anchor": "2-identifiers",
+          "title": "2. Identifiers",
+          "summary": "Document ID and Requirement ID grammar and domain prefixes"
+        },
+        {
+          "anchor": "3-standardised-document-metadata",
+          "title": "3. Standardised Document Metadata",
+          "summary": "YAML frontmatter contract and register synchronization"
+        },
+        {
+          "anchor": "4-standard-document-anatomy",
+          "title": "4. Standard Document Anatomy",
+          "summary": "9-section specification structure"
+        },
+        {
+          "anchor": "5-context-budgets",
+          "title": "5. Context Budgets",
+          "summary": "Advisory token budgets per document class"
+        }
       ],
       "requirements": [
-        { "id": "GOV-DOC-001-R01", "title": "Unique Stable IDs", "anchor": "gov-doc-001-r01--unique-stable-ids", "verified_by": ["tests/docs-navigation-system.test.mjs"] },
-        { "id": "GOV-DOC-001-R02", "title": "Incremental Non-Placeholder Policy", "anchor": "gov-doc-001-r02--incremental-non-placeholder-policy", "verified_by": ["tests/docs-navigation-system.test.mjs"] },
-        { "id": "GOV-DOC-001-R03", "title": "Standardised Metadata", "anchor": "gov-doc-001-r03--standardised-metadata", "verified_by": ["tests/docs-navigation-system.test.mjs"] }
+        {
+          "id": "GOV-DOC-001-R01",
+          "title": "Unique Stable IDs",
+          "anchor": "gov-doc-001-r01--unique-stable-ids",
+          "verified_by": [
+            "tests/docs-navigation-system.test.mjs"
+          ]
+        },
+        {
+          "id": "GOV-DOC-001-R02",
+          "title": "Incremental Non-Placeholder Policy",
+          "anchor": "gov-doc-001-r02--incremental-non-placeholder-policy",
+          "verified_by": [
+            "tests/docs-navigation-system.test.mjs"
+          ]
+        },
+        {
+          "id": "GOV-DOC-001-R03",
+          "title": "Standardised Metadata",
+          "anchor": "gov-doc-001-r03--standardised-metadata",
+          "verified_by": [
+            "tests/docs-navigation-system.test.mjs"
+          ]
+        }
       ]
     },
     {
@@ -182,23 +404,76 @@
       "implementation_status": "verified",
       "scope": "Section-level link formatting, heading anchor slugification, typed relationships, and automated backlink generation",
       "reviewed_at": "2026-12-17",
-      "keywords": ["cross-reference", "anchors", "slugification", "backlinks", "dag", "relationships"],
-      "governed_by": ["GOV-AUTH-001"],
-      "depends_on": ["GOV-DOC-001"],
-      "related_to": ["GOV-CTX-001", "NAV-IDX-001"],
-      "implemented_by": ["scripts/docs/lib.mjs", "scripts/docs/generate-indexes.mjs", "scripts/docs/validate-docs.mjs"],
-      "verified_by": ["tests/docs-navigation-system.test.mjs"],
+      "keywords": [
+        "cross-reference",
+        "anchors",
+        "slugification",
+        "backlinks",
+        "dag",
+        "relationships"
+      ],
+      "governed_by": [
+        "GOV-AUTH-001"
+      ],
+      "depends_on": [
+        "GOV-DOC-001"
+      ],
+      "related_to": [
+        "GOV-CTX-001",
+        "NAV-IDX-001"
+      ],
+      "implemented_by": [
+        "scripts/docs/lib.mjs",
+        "scripts/docs/generate-indexes.mjs",
+        "scripts/docs/validate-docs.mjs"
+      ],
+      "verified_by": [
+        "tests/docs-navigation-system.test.mjs"
+      ],
       "tables": [],
       "routes": [],
       "sections": [
-        { "anchor": "2-section-level-linking-and-anchor-rules", "title": "2. Section-Level Linking & Anchor Rules", "summary": "Markdown section link format and GitHub anchor slugification" },
-        { "anchor": "3-typed-relationships", "title": "3. Typed Relationships", "summary": "8 typed dependency and verification relationship fields" },
-        { "anchor": "4-mandatory-dependency-rules", "title": "4. Mandatory Dependency Rules", "summary": "Section precision, acyclic DAG, and automated backlinks" }
+        {
+          "anchor": "2-section-level-linking-and-anchor-rules",
+          "title": "2. Section-Level Linking & Anchor Rules",
+          "summary": "Markdown section link format and GitHub anchor slugification"
+        },
+        {
+          "anchor": "3-typed-relationships",
+          "title": "3. Typed Relationships",
+          "summary": "8 typed dependency and verification relationship fields"
+        },
+        {
+          "anchor": "4-mandatory-dependency-rules",
+          "title": "4. Mandatory Dependency Rules",
+          "summary": "Section precision, acyclic DAG, and automated backlinks"
+        }
       ],
       "requirements": [
-        { "id": "GOV-XREF-001-R01", "title": "Section-Level Precision", "anchor": "gov-xref-001-r01--section-level-precision", "verified_by": ["tests/docs-navigation-system.test.mjs"] },
-        { "id": "GOV-XREF-001-R02", "title": "Acyclic Mandatory Dependencies", "anchor": "gov-xref-001-r02--acyclic-mandatory-dependencies", "verified_by": ["tests/docs-navigation-system.test.mjs"] },
-        { "id": "GOV-XREF-001-R03", "title": "Automated Backlinks", "anchor": "gov-xref-001-r03--automated-backlinks", "verified_by": ["tests/docs-navigation-system.test.mjs"] }
+        {
+          "id": "GOV-XREF-001-R01",
+          "title": "Section-Level Precision",
+          "anchor": "gov-xref-001-r01--section-level-precision",
+          "verified_by": [
+            "tests/docs-navigation-system.test.mjs"
+          ]
+        },
+        {
+          "id": "GOV-XREF-001-R02",
+          "title": "Acyclic Mandatory Dependencies",
+          "anchor": "gov-xref-001-r02--acyclic-mandatory-dependencies",
+          "verified_by": [
+            "tests/docs-navigation-system.test.mjs"
+          ]
+        },
+        {
+          "id": "GOV-XREF-001-R03",
+          "title": "Automated Backlinks",
+          "anchor": "gov-xref-001-r03--automated-backlinks",
+          "verified_by": [
+            "tests/docs-navigation-system.test.mjs"
+          ]
+        }
       ]
     },
     {
@@ -211,22 +486,69 @@
       "implementation_status": "verified",
       "scope": "Progressive disclosure workflow, selective section loading, stop-reading rules, and conversation-independent task resumption",
       "reviewed_at": "2026-12-17",
-      "keywords": ["context", "progressive disclosure", "task resumption", "checkpoint", "stop reading", "tokens"],
-      "governed_by": ["GOV-AUTH-001"],
-      "depends_on": ["GOV-DOC-001", "GOV-XREF-001"],
-      "related_to": ["PLN-IDX-001", "NAV-IDX-001"],
-      "implemented_by": ["scripts/docs/find.mjs", "scripts/docs/read-section.mjs", "scripts/docs/resolve-reference.mjs"],
-      "verified_by": ["tests/docs-navigation-system.test.mjs"],
+      "keywords": [
+        "context",
+        "progressive disclosure",
+        "task resumption",
+        "checkpoint",
+        "stop reading",
+        "tokens"
+      ],
+      "governed_by": [
+        "GOV-AUTH-001"
+      ],
+      "depends_on": [
+        "GOV-DOC-001",
+        "GOV-XREF-001"
+      ],
+      "related_to": [
+        "PLN-IDX-001",
+        "NAV-IDX-001"
+      ],
+      "implemented_by": [
+        "scripts/docs/find.mjs",
+        "scripts/docs/read-section.mjs",
+        "scripts/docs/resolve-reference.mjs"
+      ],
+      "verified_by": [
+        "tests/docs-navigation-system.test.mjs"
+      ],
       "tables": [],
       "routes": [],
       "sections": [
-        { "anchor": "2-progressive-disclosure-operating-cycle", "title": "2. Progressive Disclosure Operating Cycle", "summary": "5-step agent lookup and stop-reading criteria" },
-        { "anchor": "3-task-resumption", "title": "3. Task Resumption", "summary": "Resuming interrupted work via TASK_REGISTER.json and package docs" },
-        { "anchor": "4-mandatory-requirements", "title": "4. Mandatory Requirements", "summary": "Selective section loading and persistent task continuity" }
+        {
+          "anchor": "2-progressive-disclosure-operating-cycle",
+          "title": "2. Progressive Disclosure Operating Cycle",
+          "summary": "5-step agent lookup and stop-reading criteria"
+        },
+        {
+          "anchor": "3-task-resumption",
+          "title": "3. Task Resumption",
+          "summary": "Resuming interrupted work via TASK_REGISTER.json and package docs"
+        },
+        {
+          "anchor": "4-mandatory-requirements",
+          "title": "4. Mandatory Requirements",
+          "summary": "Selective section loading and persistent task continuity"
+        }
       ],
       "requirements": [
-        { "id": "GOV-CTX-001-R01", "title": "Selective Section Loading", "anchor": "gov-ctx-001-r01--selective-section-loading", "verified_by": ["tests/docs-navigation-system.test.mjs"] },
-        { "id": "GOV-CTX-001-R02", "title": "Conversation-Independent Task Continuity", "anchor": "gov-ctx-001-r02--conversation-independent-task-continuity", "verified_by": ["tests/docs-navigation-system.test.mjs"] }
+        {
+          "id": "GOV-CTX-001-R01",
+          "title": "Selective Section Loading",
+          "anchor": "gov-ctx-001-r01--selective-section-loading",
+          "verified_by": [
+            "tests/docs-navigation-system.test.mjs"
+          ]
+        },
+        {
+          "id": "GOV-CTX-001-R02",
+          "title": "Conversation-Independent Task Continuity",
+          "anchor": "gov-ctx-001-r02--conversation-independent-task-continuity",
+          "verified_by": [
+            "tests/docs-navigation-system.test.mjs"
+          ]
+        }
       ]
     },
     {
@@ -239,17 +561,46 @@
       "implementation_status": "verified",
       "scope": "Navigation system overview, canonical document register, generated indexes, and retrieval CLI usage",
       "reviewed_at": "2026-12-17",
-      "keywords": ["navigation", "task router", "backlinks", "cli", "indexes"],
-      "governed_by": ["GOV-AUTH-001"],
-      "depends_on": ["GOV-XREF-001", "GOV-CTX-001"],
-      "related_to": ["NAV-ROOT-001", "NAV-GLOS-001"],
-      "implemented_by": ["scripts/docs/generate-indexes.mjs", "scripts/docs/find.mjs", "scripts/docs/read-section.mjs", "scripts/docs/resolve-reference.mjs"],
-      "verified_by": ["tests/docs-navigation-system.test.mjs"],
+      "keywords": [
+        "navigation",
+        "task router",
+        "backlinks",
+        "cli",
+        "indexes"
+      ],
+      "governed_by": [
+        "GOV-AUTH-001"
+      ],
+      "depends_on": [
+        "GOV-XREF-001",
+        "GOV-CTX-001"
+      ],
+      "related_to": [
+        "NAV-ROOT-001",
+        "NAV-GLOS-001"
+      ],
+      "implemented_by": [
+        "scripts/docs/generate-indexes.mjs",
+        "scripts/docs/find.mjs",
+        "scripts/docs/read-section.mjs",
+        "scripts/docs/resolve-reference.mjs"
+      ],
+      "verified_by": [
+        "tests/docs-navigation-system.test.mjs"
+      ],
       "tables": [],
       "routes": [],
       "sections": [
-        { "anchor": "2-canonical-sources-vs-generated-indexes", "title": "2. Canonical Sources vs. Generated Indexes", "summary": "Distinction between DOCUMENT_REGISTER.json and 8 generated indexes" },
-        { "anchor": "3-cli-utilities", "title": "3. CLI Utilities", "summary": "Commands for searching, reading sections, resolving tables/code/tests, and validating" }
+        {
+          "anchor": "2-canonical-sources-vs-generated-indexes",
+          "title": "2. Canonical Sources vs. Generated Indexes",
+          "summary": "Distinction between DOCUMENT_REGISTER.json and 8 generated indexes"
+        },
+        {
+          "anchor": "3-cli-utilities",
+          "title": "3. CLI Utilities",
+          "summary": "Commands for searching, reading sections, resolving tables/code/tests, and validating"
+        }
       ],
       "requirements": []
     },
@@ -263,17 +614,40 @@
       "implementation_status": "not_applicable",
       "scope": "Canonical definitions of core REWiND historical, evidentiary, geospatial, and documentation terminology",
       "reviewed_at": "2026-12-17",
-      "keywords": ["glossary", "definitions", "terminology", "vocabulary"],
-      "governed_by": ["GOV-AUTH-001"],
-      "depends_on": ["GOV-DOC-001"],
-      "related_to": ["NAV-IDX-001", "EVD-STD-001", "EVT-INC-001"],
+      "keywords": [
+        "glossary",
+        "definitions",
+        "terminology",
+        "vocabulary"
+      ],
+      "governed_by": [
+        "GOV-AUTH-001"
+      ],
+      "depends_on": [
+        "GOV-DOC-001"
+      ],
+      "related_to": [
+        "NAV-IDX-001",
+        "EVD-STD-001",
+        "EVT-INC-001"
+      ],
       "implemented_by": [],
-      "verified_by": ["tests/docs-navigation-system.test.mjs"],
+      "verified_by": [
+        "tests/docs-navigation-system.test.mjs"
+      ],
       "tables": [],
       "routes": [],
       "sections": [
-        { "anchor": "1-historical--evidentiary-terms", "title": "1. Historical & Evidentiary Terms", "summary": "Event, Sub-Event, Source, Evidence, Claim, Office, Venue, Mobile Venue, Remote Attendance" },
-        { "anchor": "2-documentation-system-terms", "title": "2. Documentation System Terms", "summary": "Document Authority, Document ID, Requirement ID, Backlinks Index" }
+        {
+          "anchor": "1-historical--evidentiary-terms",
+          "title": "1. Historical & Evidentiary Terms",
+          "summary": "Event, Sub-Event, Source, Evidence, Claim, Office, Venue, Mobile Venue, Remote Attendance"
+        },
+        {
+          "anchor": "2-documentation-system-terms",
+          "title": "2. Documentation System Terms",
+          "summary": "Document Authority, Document ID, Requirement ID, Backlinks Index"
+        }
       ],
       "requirements": []
     },
@@ -287,16 +661,34 @@
       "implementation_status": "in_progress",
       "scope": "Persistent multi-PR work package register, templates, and task continuation workflow",
       "reviewed_at": "2026-12-17",
-      "keywords": ["planning", "work packages", "task register", "checkpoints", "templates"],
-      "governed_by": ["GOV-CTX-001"],
+      "keywords": [
+        "planning",
+        "work packages",
+        "task register",
+        "checkpoints",
+        "templates"
+      ],
+      "governed_by": [
+        "GOV-CTX-001"
+      ],
       "depends_on": [],
-      "related_to": ["PLN-DOC-001", "PLN-DOC-002", "PLN-RDM-001"],
+      "related_to": [
+        "PLN-DOC-001",
+        "PLN-DOC-002",
+        "PLN-RDM-001"
+      ],
       "implemented_by": [],
-      "verified_by": ["tests/docs-navigation-system.test.mjs"],
+      "verified_by": [
+        "tests/docs-navigation-system.test.mjs"
+      ],
       "tables": [],
       "routes": [],
       "sections": [
-        { "anchor": "2-work-packages-doc-01-through-doc-08", "title": "2. Work Packages (DOC-01 through DOC-08)", "summary": "Status overview of the 8 modular documentation work packages" }
+        {
+          "anchor": "2-work-packages-doc-01-through-doc-08",
+          "title": "2. Work Packages (DOC-01 through DOC-08)",
+          "summary": "Status overview of the 8 modular documentation work packages"
+        }
       ],
       "requirements": []
     },
@@ -310,16 +702,37 @@
       "implementation_status": "verified",
       "scope": "Execution record for DOC-01 governance specifications and document authority system",
       "reviewed_at": "2026-12-17",
-      "keywords": ["doc-01", "governance", "work package"],
-      "governed_by": ["GOV-CTX-001"],
-      "depends_on": ["GOV-AUTH-001", "GOV-DOC-001", "GOV-XREF-001"],
-      "related_to": ["PLN-IDX-001", "PLN-DOC-002"],
-      "implemented_by": ["scripts/docs/validate-docs.mjs"],
-      "verified_by": ["tests/docs-navigation-system.test.mjs"],
+      "keywords": [
+        "doc-01",
+        "governance",
+        "work package"
+      ],
+      "governed_by": [
+        "GOV-CTX-001"
+      ],
+      "depends_on": [
+        "GOV-AUTH-001",
+        "GOV-DOC-001",
+        "GOV-XREF-001"
+      ],
+      "related_to": [
+        "PLN-IDX-001",
+        "PLN-DOC-002"
+      ],
+      "implemented_by": [
+        "scripts/docs/validate-docs.mjs"
+      ],
+      "verified_by": [
+        "tests/docs-navigation-system.test.mjs"
+      ],
       "tables": [],
       "routes": [],
       "sections": [
-        { "anchor": "2-deliverables", "title": "2. Deliverables", "summary": "List of DOC-01 governance specifications" }
+        {
+          "anchor": "2-deliverables",
+          "title": "2. Deliverables",
+          "summary": "List of DOC-01 governance specifications"
+        }
       ],
       "requirements": []
     },
@@ -333,16 +746,41 @@
       "implementation_status": "verified",
       "scope": "Execution record for DOC-02 canonical register, generated navigation indexes, glossary, and docs CLI utilities",
       "reviewed_at": "2026-12-17",
-      "keywords": ["doc-02", "navigation", "register", "cli", "work package"],
-      "governed_by": ["GOV-CTX-001"],
-      "depends_on": ["GOV-DOC-001", "GOV-XREF-001"],
-      "related_to": ["PLN-IDX-001", "NAV-IDX-001"],
-      "implemented_by": ["scripts/docs/generate-indexes.mjs", "scripts/docs/find.mjs", "scripts/docs/read-section.mjs", "scripts/docs/resolve-reference.mjs"],
-      "verified_by": ["tests/docs-navigation-system.test.mjs"],
+      "keywords": [
+        "doc-02",
+        "navigation",
+        "register",
+        "cli",
+        "work package"
+      ],
+      "governed_by": [
+        "GOV-CTX-001"
+      ],
+      "depends_on": [
+        "GOV-DOC-001",
+        "GOV-XREF-001"
+      ],
+      "related_to": [
+        "PLN-IDX-001",
+        "NAV-IDX-001"
+      ],
+      "implemented_by": [
+        "scripts/docs/generate-indexes.mjs",
+        "scripts/docs/find.mjs",
+        "scripts/docs/read-section.mjs",
+        "scripts/docs/resolve-reference.mjs"
+      ],
+      "verified_by": [
+        "tests/docs-navigation-system.test.mjs"
+      ],
       "tables": [],
       "routes": [],
       "sections": [
-        { "anchor": "2-deliverables", "title": "2. Deliverables", "summary": "Navigation register, indexes, and retrieval CLI deliverables" }
+        {
+          "anchor": "2-deliverables",
+          "title": "2. Deliverables",
+          "summary": "Navigation register, indexes, and retrieval CLI deliverables"
+        }
       ],
       "requirements": []
     },
@@ -356,10 +794,25 @@
       "implementation_status": "verified",
       "scope": "Core subsystems: chronology engine, geospatial map, command palette, citations/exports, and PostgreSQL ingestion",
       "reviewed_at": "2026-12-17",
-      "keywords": ["architecture", "subsystems", "timeline", "map", "citations", "pdf export", "command palette"],
-      "governed_by": ["GOV-AGT-001"],
+      "keywords": [
+        "architecture",
+        "subsystems",
+        "timeline",
+        "map",
+        "citations",
+        "pdf export",
+        "command palette"
+      ],
+      "governed_by": [
+        "GOV-AGT-001"
+      ],
       "depends_on": [],
-      "related_to": ["ARC-OVW-001", "ARC-EV2-001", "ARC-GEO-001", "DB-SCH-001"],
+      "related_to": [
+        "ARC-OVW-001",
+        "ARC-EV2-001",
+        "ARC-GEO-001",
+        "DB-SCH-001"
+      ],
       "implemented_by": [
         "components/rewind/PersonTimeline.tsx",
         "components/rewind/RewindExplorer.tsx",
@@ -374,7 +827,11 @@
         "app/compare/page.tsx",
         "app/relationship/[a]/[b]/page.tsx"
       ],
-      "verified_by": ["tests/docs-integrity.test.mjs", "tests/ui-components.test.mjs", "tests/ui-maps-and-sources.test.mjs"],
+      "verified_by": [
+        "tests/docs-integrity.test.mjs",
+        "tests/ui-components.test.mjs",
+        "tests/ui-maps-and-sources.test.mjs"
+      ],
       "tables": [],
       "routes": [
         "app/api/search/route.ts",
@@ -385,11 +842,31 @@
         "app/relationship/[a]/[b]/page.tsx"
       ],
       "sections": [
-        { "anchor": "1-chronology-engine-componentsrewindpersontimelinetsx", "title": "1. Chronology Engine", "summary": "PersonTimeline scrubber and playback loop" },
-        { "anchor": "2-geospatial-visualization-componentsrewindmapgraphictsx", "title": "2. Geospatial Visualization", "summary": "MapGraphic MapLibre projection and flight arcs" },
-        { "anchor": "3-command-palette-componentsrewindcommandpalettetsx", "title": "3. Command Palette", "summary": "Global Cmd+K search palette" },
-        { "anchor": "4-citation--export-engine-libcitationsts-componentsrewindcitationmodaltsx", "title": "4. Citation & Export Engine", "summary": "Citation generation and PDF dossier exports" },
-        { "anchor": "5-postgresql-architecture--ingestion-pipeline-libingestion-supabasemigrations-dbschema-v2ts", "title": "5. PostgreSQL & Ingestion Pipeline", "summary": "Supabase schema, migrations, and ingestion subsystem" }
+        {
+          "anchor": "1-chronology-engine-componentsrewindpersontimelinetsx",
+          "title": "1. Chronology Engine",
+          "summary": "PersonTimeline scrubber and playback loop"
+        },
+        {
+          "anchor": "2-geospatial-visualization--forensic-transit-hud-componentsrewindmapgraphictsx",
+          "title": "2. Geospatial Visualization",
+          "summary": "MapGraphic MapLibre projection and flight arcs"
+        },
+        {
+          "anchor": "3-command-palette-componentsrewindcommandpalettetsx",
+          "title": "3. Command Palette",
+          "summary": "Global Cmd+K search palette"
+        },
+        {
+          "anchor": "4-citation--export-engine-libcitationsts-componentsrewindcitationmodaltsx",
+          "title": "4. Citation & Export Engine",
+          "summary": "Citation generation and PDF dossier exports"
+        },
+        {
+          "anchor": "5-postgresql-architecture--ingestion-pipeline-libingestion-supabasemigrations-dbschema-v2ts",
+          "title": "5. PostgreSQL & Ingestion Pipeline",
+          "summary": "Supabase schema, migrations, and ingestion subsystem"
+        }
       ],
       "requirements": []
     },
@@ -403,17 +880,39 @@
       "implementation_status": "verified",
       "scope": "Architectural philosophy and directory layout overview",
       "reviewed_at": "2026-12-17",
-      "keywords": ["system overview", "philosophy", "directory structure"],
-      "governed_by": ["GOV-AGT-001"],
-      "depends_on": ["ARC-SYS-001"],
-      "related_to": ["PLN-RDM-001"],
-      "implemented_by": ["app/page.tsx"],
-      "verified_by": ["tests/docs-integrity.test.mjs"],
+      "keywords": [
+        "system overview",
+        "philosophy",
+        "directory structure"
+      ],
+      "governed_by": [
+        "GOV-AGT-001"
+      ],
+      "depends_on": [
+        "ARC-SYS-001"
+      ],
+      "related_to": [
+        "PLN-RDM-001"
+      ],
+      "implemented_by": [
+        "app/page.tsx"
+      ],
+      "verified_by": [
+        "tests/docs-integrity.test.mjs"
+      ],
       "tables": [],
       "routes": [],
       "sections": [
-        { "anchor": "1-architectural-philosophy", "title": "1. Architectural Philosophy", "summary": "Core server/client design principles" },
-        { "anchor": "2-directory-structure", "title": "2. Directory Structure", "summary": "Repository directories overview" }
+        {
+          "anchor": "1-architectural-philosophy",
+          "title": "1. Architectural Philosophy",
+          "summary": "Core server/client design principles"
+        },
+        {
+          "anchor": "2-directory-structure",
+          "title": "2. Directory Structure",
+          "summary": "Repository directories overview"
+        }
       ],
       "requirements": []
     },
@@ -427,10 +926,24 @@
       "implementation_status": "verified",
       "scope": "Event Model v2 knowledge graph, v1-to-v2 field mapping, three-tier geospatial model, and editorial flags",
       "reviewed_at": "2026-12-17",
-      "keywords": ["event model v2", "knowledge graph", "three-tier geospatial", "sub-events", "broadcasts", "itinerary"],
-      "governed_by": ["GOV-AGT-001"],
-      "depends_on": ["DB-SCH-001"],
-      "related_to": ["EVT-VEN-001", "GEO-LOC-001"],
+      "keywords": [
+        "event model v2",
+        "knowledge graph",
+        "three-tier geospatial",
+        "sub-events",
+        "broadcasts",
+        "itinerary"
+      ],
+      "governed_by": [
+        "GOV-AGT-001"
+      ],
+      "depends_on": [
+        "DB-SCH-001"
+      ],
+      "related_to": [
+        "EVT-VEN-001",
+        "GEO-LOC-001"
+      ],
       "implemented_by": [
         "db/schema-v2.ts",
         "lib/models/event-v2.ts",
@@ -438,7 +951,10 @@
         "app/event/[slug]/page.tsx",
         "app/events/page.tsx"
       ],
-      "verified_by": ["tests/event-model-v2.test.mjs", "tests/remote-attendance-and-places-fix.test.mjs"],
+      "verified_by": [
+        "tests/event-model-v2.test.mjs",
+        "tests/remote-attendance-and-places-fix.test.mjs"
+      ],
       "tables": [
         "event_series",
         "event_titles",
@@ -454,13 +970,36 @@
         "event_location_sequences",
         "claim_evidence"
       ],
-      "routes": ["app/event/[slug]/page.tsx", "app/events/page.tsx"],
+      "routes": [
+        "app/event/[slug]/page.tsx",
+        "app/events/page.tsx"
+      ],
       "sections": [
-        { "anchor": "1-architectural-vision--core-principles", "title": "1. Architectural Vision & Core Principles", "summary": "Entity distinction and normalized event graph" },
-        { "anchor": "2-conceptual-entity-relationship-architecture", "title": "2. Conceptual Entity-Relationship Architecture", "summary": "Core v2 tables and relationships" },
-        { "anchor": "3-comprehensive-field-mapping-matrix-model-v1--model-v2", "title": "3. Field Mapping Matrix (v1 -> v2)", "summary": "Legacy-to-v2 migration mapping" },
-        { "anchor": "4-the-three-tier-geospatial-model", "title": "4. Three-Tier Geospatial Model", "summary": "Event location, participant coordinates, and itinerary movements" },
-        { "anchor": "6-factual-indicators--research-controls", "title": "6. Factual Indicators & Research Controls", "summary": "Tri-state indicators and editorial review flags" }
+        {
+          "anchor": "1-architectural-vision--core-principles",
+          "title": "1. Architectural Vision & Core Principles",
+          "summary": "Entity distinction and normalized event graph"
+        },
+        {
+          "anchor": "2-conceptual-entity-relationship-architecture",
+          "title": "2. Conceptual Entity-Relationship Architecture",
+          "summary": "Core v2 tables and relationships"
+        },
+        {
+          "anchor": "3-comprehensive-field-mapping-matrix-model-v1--model-v2",
+          "title": "3. Field Mapping Matrix (v1 -> v2)",
+          "summary": "Legacy-to-v2 migration mapping"
+        },
+        {
+          "anchor": "4-the-three-tier-geospatial-model",
+          "title": "4. Three-Tier Geospatial Model",
+          "summary": "Event location, participant coordinates, and itinerary movements"
+        },
+        {
+          "anchor": "6-factual-indicators--research-controls",
+          "title": "6. Factual Indicators & Research Controls",
+          "summary": "Tri-state indicators and editorial review flags"
+        }
       ],
       "requirements": []
     },
@@ -474,23 +1013,57 @@
       "implementation_status": "verified",
       "scope": "Map view modes, flight corridor & transit routing hierarchy, progressive contrails, and raster fallbacks",
       "reviewed_at": "2026-12-17",
-      "keywords": ["map modes", "contrails", "flight arcs", "routing", "maplibre", "raster fallback", "telemetry"],
-      "governed_by": ["GOV-AGT-001"],
-      "depends_on": ["GEO-LOC-001"],
-      "related_to": ["EVT-VEN-001", "DES-A11Y-001"],
+      "keywords": [
+        "map modes",
+        "contrails",
+        "flight arcs",
+        "routing",
+        "maplibre",
+        "raster fallback",
+        "telemetry"
+      ],
+      "governed_by": [
+        "GOV-AGT-001"
+      ],
+      "depends_on": [
+        "GEO-LOC-001"
+      ],
+      "related_to": [
+        "EVT-VEN-001",
+        "DES-A11Y-001"
+      ],
       "implemented_by": [
         "components/rewind/MapGraphic.tsx",
         "lib/rewind/travel.ts",
         "lib/rewind/routing.ts",
         "lib/rewind/transport.ts"
       ],
-      "verified_by": ["tests/transit-routing-animations.test.mjs", "tests/travel-and-maps.test.mjs", "tests/map-resilience.test.mjs"],
+      "verified_by": [
+        "tests/transit-routing-animations.test.mjs",
+        "tests/travel-and-maps.test.mjs",
+        "tests/map-resilience.test.mjs"
+      ],
       "tables": [],
-      "routes": ["app/person/[slug]/page.tsx", "app/person/[slug]/[year]/page.tsx"],
+      "routes": [
+        "app/person/[slug]/page.tsx",
+        "app/person/[slug]/[year]/page.tsx"
+      ],
       "sections": [
-        { "anchor": "1-map-view-definitions--visual-performance-profiles", "title": "1. Map View Definitions & Profiles", "summary": "Comparative map mode matrix and GPU profiles" },
-        { "anchor": "2-flight-corridor--transit-routing-hierarchy", "title": "2. Flight Corridor & Transit Routing Hierarchy", "summary": "Air, rail, maritime, and road precedence rules" },
-        { "anchor": "4-error-resilience--independent-raster-fallbacks", "title": "4. Error Resilience & Raster Fallbacks", "summary": "WebGL/basemap fallback safeguards" }
+        {
+          "anchor": "1-map-view-definitions--visual-performance-profiles",
+          "title": "1. Map View Definitions & Profiles",
+          "summary": "Comparative map mode matrix and GPU profiles"
+        },
+        {
+          "anchor": "2-flight-corridor--transit-routing-hierarchy",
+          "title": "2. Flight Corridor & Transit Routing Hierarchy",
+          "summary": "Air, rail, maritime, and road precedence rules"
+        },
+        {
+          "anchor": "4-error-resilience--independent-raster-fallbacks",
+          "title": "4. Error Resilience & Raster Fallbacks",
+          "summary": "WebGL/basemap fallback safeguards"
+        }
       ],
       "requirements": []
     },
@@ -504,10 +1077,25 @@
       "implementation_status": "verified",
       "scope": "TypeScript entity contracts, controlled enums, and PostgreSQL / Drizzle relational schema mapping",
       "reviewed_at": "2026-12-17",
-      "keywords": ["schema", "drizzle", "postgresql", "supabase", "rls", "tables", "migrations", "types"],
-      "governed_by": ["GOV-AGT-001"],
+      "keywords": [
+        "schema",
+        "drizzle",
+        "postgresql",
+        "supabase",
+        "rls",
+        "tables",
+        "migrations",
+        "types"
+      ],
+      "governed_by": [
+        "GOV-AGT-001"
+      ],
       "depends_on": [],
-      "related_to": ["ARC-EV2-001", "EVT-VEN-001", "PER-BIO-001"],
+      "related_to": [
+        "ARC-EV2-001",
+        "EVT-VEN-001",
+        "PER-BIO-001"
+      ],
       "implemented_by": [
         "db/index.ts",
         "db/schema.ts",
@@ -562,11 +1150,27 @@
         "person_stays",
         "event_person_locations"
       ],
-      "routes": ["app/topic/[slug]/page.tsx", "app/topics/page.tsx", "app/quotes/page.tsx"],
+      "routes": [
+        "app/topic/[slug]/page.tsx",
+        "app/topics/page.tsx",
+        "app/quotes/page.tsx"
+      ],
       "sections": [
-        { "anchor": "1-types--enums", "title": "1. Types & Enums", "summary": "Precision, verification, and confidence enum contracts" },
-        { "anchor": "2-entity-schemas", "title": "2. Entity Schemas", "summary": "EventRecord, PersonRecord, PersonStayRecord, and Source shapes" },
-        { "anchor": "3-event-model-v2-knowledge-graph-architecture", "title": "3. Event Model v2 Architecture", "summary": "Relational Drizzle/PostgreSQL knowledge graph overview" }
+        {
+          "anchor": "1-types--enums",
+          "title": "1. Types & Enums",
+          "summary": "Precision, verification, and confidence enum contracts"
+        },
+        {
+          "anchor": "2-entity-schemas",
+          "title": "2. Entity Schemas",
+          "summary": "EventRecord, PersonRecord, PersonStayRecord, and Source shapes"
+        },
+        {
+          "anchor": "3-event-model-v2-knowledge-graph-architecture",
+          "title": "3. Event Model v2 Architecture",
+          "summary": "Relational Drizzle/PostgreSQL knowledge graph overview"
+        }
       ],
       "requirements": []
     },
@@ -580,18 +1184,59 @@
       "implementation_status": "verified",
       "scope": "Chronological integrity, source tiers, verification scoring, non-deletion rule, and role/capacity separation",
       "reviewed_at": "2026-12-17",
-      "keywords": ["methodology", "forensic", "tiers", "non-deletion", "vacuum scraper", "capacity"],
-      "governed_by": ["GOV-RES-001"],
-      "depends_on": ["EVD-STD-001", "EVD-SRC-001"],
-      "related_to": ["EVD-VER-001", "EVT-VEN-001"],
-      "implemented_by": ["app/methodology/page.tsx", "lib/rewind/sources.ts", "lib/rewind/claims.ts"],
-      "verified_by": ["tests/docs-integrity.test.mjs", "tests/evidence-engine.test.mjs"],
-      "tables": ["sources", "event_sources", "claims"],
-      "routes": ["app/methodology/page.tsx"],
+      "keywords": [
+        "methodology",
+        "forensic",
+        "tiers",
+        "non-deletion",
+        "vacuum scraper",
+        "capacity"
+      ],
+      "governed_by": [
+        "GOV-RES-001"
+      ],
+      "depends_on": [
+        "EVD-STD-001",
+        "EVD-SRC-001"
+      ],
+      "related_to": [
+        "EVD-VER-001",
+        "EVT-VEN-001"
+      ],
+      "implemented_by": [
+        "app/methodology/page.tsx",
+        "lib/rewind/sources.ts",
+        "lib/rewind/claims.ts"
+      ],
+      "verified_by": [
+        "tests/docs-integrity.test.mjs",
+        "tests/evidence-engine.test.mjs",
+        "tests/pr44-stabilization-and-concurrency.test.mjs"
+      ],
+      "tables": [
+        "sources",
+        "event_sources",
+        "claims"
+      ],
+      "routes": [
+        "app/methodology/page.tsx"
+      ],
       "sections": [
-        { "anchor": "1-source-classification-hierarchy", "title": "1. Source Classification Hierarchy", "summary": "Primary, contemporary secondary, and scholarly source tiers" },
-        { "anchor": "4-permanent-addition--non-deletion-rule", "title": "4. Permanent Addition & Non-Deletion Rule", "summary": "Strict additive data invariant and duplicate merge policy" },
-        { "anchor": "6-participant-role--capacity-separation-standard", "title": "6. Participant Role & Capacity Separation", "summary": "Official office vs event capacity separation" }
+        {
+          "anchor": "1-source-classification-hierarchy",
+          "title": "1. Source Classification Hierarchy",
+          "summary": "Primary, contemporary secondary, and scholarly source tiers"
+        },
+        {
+          "anchor": "4-permanent-addition--non-deletion-rule",
+          "title": "4. Permanent Addition & Non-Deletion Rule",
+          "summary": "Strict additive data invariant and duplicate merge policy"
+        },
+        {
+          "anchor": "6-participant-role--capacity-separation-standard",
+          "title": "6. Participant Role & Capacity Separation",
+          "summary": "Official office vs event capacity separation"
+        }
       ],
       "requirements": []
     },
@@ -605,24 +1250,58 @@
       "implementation_status": "verified",
       "scope": "WCAG 2.1 AA compliance, Radix Slider ARIA semantics, live regions, keyboard navigation, and reduced motion",
       "reviewed_at": "2026-12-17",
-      "keywords": ["accessibility", "wcag", "aria", "slider", "keyboard", "reduced motion", "screen reader", "viewport"],
-      "governed_by": ["GOV-AGT-001"],
+      "keywords": [
+        "accessibility",
+        "wcag",
+        "aria",
+        "slider",
+        "keyboard",
+        "reduced motion",
+        "screen reader",
+        "viewport"
+      ],
+      "governed_by": [
+        "GOV-AGT-001"
+      ],
       "depends_on": [],
-      "related_to": ["DES-KEY-001", "ARC-SYS-001"],
+      "related_to": [
+        "DES-KEY-001",
+        "ARC-SYS-001"
+      ],
       "implemented_by": [
         "app/globals.css",
         "components/rewind/Shell.tsx",
         "components/rewind/PersonTimeline.tsx",
         "components/rewind/RewindExplorer.tsx"
       ],
-      "verified_by": ["tests/ui-components.test.mjs", "tests/ui-maps-and-sources.test.mjs", "tests/rendered-html.test.mjs"],
+      "verified_by": [
+        "tests/ui-components.test.mjs",
+        "tests/ui-maps-and-sources.test.mjs",
+        "tests/rendered-html.test.mjs"
+      ],
       "tables": [],
       "routes": [],
       "sections": [
-        { "anchor": "1-wai-aria-slider-semantics", "title": "1. WAI-ARIA Slider Semantics", "summary": "Required ARIA attributes for timeline scrubber thumbs" },
-        { "anchor": "2-live-regions--screen-reader-announcements", "title": "2. Live Regions & Announcements", "summary": "aria-live polite rules without 60fps animation churn" },
-        { "anchor": "3-keyboard-navigation-contract", "title": "3. Keyboard Navigation Contract", "summary": "Tab, Space, Enter, Arrow keys, and focus-visible styling" },
-        { "anchor": "4-reduced-motion-preferences", "title": "4. Reduced Motion Preferences", "summary": "prefers-reduced-motion compliance" }
+        {
+          "anchor": "1-wai-aria-slider-semantics",
+          "title": "1. WAI-ARIA Slider Semantics",
+          "summary": "Required ARIA attributes for timeline scrubber thumbs"
+        },
+        {
+          "anchor": "2-live-regions--screen-reader-announcements",
+          "title": "2. Live Regions & Announcements",
+          "summary": "aria-live polite rules without 60fps animation churn"
+        },
+        {
+          "anchor": "3-keyboard-navigation-contract",
+          "title": "3. Keyboard Navigation Contract",
+          "summary": "Tab, Space, Enter, Arrow keys, and focus-visible styling"
+        },
+        {
+          "anchor": "4-reduced-motion-preferences",
+          "title": "4. Reduced Motion Preferences",
+          "summary": "prefers-reduced-motion compliance"
+        }
       ],
       "requirements": []
     },
@@ -636,18 +1315,46 @@
       "implementation_status": "verified",
       "scope": "Local development setup, QA verification commands, and pull request branch isolation rules",
       "reviewed_at": "2026-12-17",
-      "keywords": ["contributing", "pull request", "branch isolation", "lint", "build", "verification"],
-      "governed_by": ["GOV-AGT-001"],
+      "keywords": [
+        "contributing",
+        "pull request",
+        "branch isolation",
+        "lint",
+        "build",
+        "verification"
+      ],
+      "governed_by": [
+        "GOV-AGT-001"
+      ],
       "depends_on": [],
-      "related_to": ["OPS-DEV-001"],
-      "implemented_by": ["scripts/verify-git-workflow.mjs", "scripts/build-verified.sh"],
-      "verified_by": ["tests/git-workflow-rules.test.mjs"],
+      "related_to": [
+        "OPS-DEV-001"
+      ],
+      "implemented_by": [
+        "scripts/verify-git-workflow.mjs",
+        "scripts/build-verified.sh"
+      ],
+      "verified_by": [
+        "tests/git-workflow-rules.test.mjs"
+      ],
       "tables": [],
       "routes": [],
       "sections": [
-        { "anchor": "1-development-setup", "title": "1. Development Setup", "summary": "Prerequisites, installation, and dev server" },
-        { "anchor": "2-quality-assurance--verification-commands", "title": "2. QA & Verification Commands", "summary": "Typecheck, lint, build:vercel, and test suite" },
-        { "anchor": "3-pull-request-guidelines--branch-isolation-rules", "title": "3. Pull Request & Branch Isolation Rules", "summary": "Single canonical base and anti-cascade PR rules" }
+        {
+          "anchor": "1-development-setup",
+          "title": "1. Development Setup",
+          "summary": "Prerequisites, installation, and dev server"
+        },
+        {
+          "anchor": "2-quality-assurance--verification-commands",
+          "title": "2. QA & Verification Commands",
+          "summary": "Typecheck, lint, build:vercel, and test suite"
+        },
+        {
+          "anchor": "3-pull-request-guidelines--branch-isolation-rules",
+          "title": "3. Pull Request & Branch Isolation Rules",
+          "summary": "Single canonical base and anti-cascade PR rules"
+        }
       ],
       "requirements": []
     },
@@ -661,18 +1368,47 @@
       "implementation_status": "verified",
       "scope": "Quickstart setup, required environment variables, testing commands, and PR branch isolation summary",
       "reviewed_at": "2026-12-17",
-      "keywords": ["getting started", "quickstart", "env", "setup", "supabase", "maplibre"],
-      "governed_by": ["GOV-AGT-001"],
+      "keywords": [
+        "getting started",
+        "quickstart",
+        "env",
+        "setup",
+        "supabase",
+        "maplibre"
+      ],
+      "governed_by": [
+        "GOV-AGT-001"
+      ],
       "depends_on": [],
-      "related_to": ["OPS-CNT-001", "NAV-RDM-001"],
-      "implemented_by": ["scripts/sites-env.sh", "scripts/install-ci.sh"],
-      "verified_by": ["tests/git-workflow-rules.test.mjs"],
+      "related_to": [
+        "OPS-CNT-001",
+        "NAV-RDM-001"
+      ],
+      "implemented_by": [
+        "scripts/sites-env.sh",
+        "scripts/install-ci.sh"
+      ],
+      "verified_by": [
+        "tests/git-workflow-rules.test.mjs"
+      ],
       "tables": [],
       "routes": [],
       "sections": [
-        { "anchor": "2-quickstart", "title": "2. Quickstart", "summary": "Clone, install, env template, and dev server commands" },
-        { "anchor": "3-environment-variables", "title": "3. Environment Variables", "summary": "Supabase and application environment configuration" },
-        { "anchor": "5-pull-requests--branch-isolation", "title": "5. Pull Requests & Branch Isolation", "summary": "--base main branch isolation summary" }
+        {
+          "anchor": "2-quickstart",
+          "title": "2. Quickstart",
+          "summary": "Clone, install, env template, and dev server commands"
+        },
+        {
+          "anchor": "3-environment-variables",
+          "title": "3. Environment Variables",
+          "summary": "Supabase and application environment configuration"
+        },
+        {
+          "anchor": "5-pull-requests--branch-isolation",
+          "title": "5. Pull Requests & Branch Isolation",
+          "summary": "--base main branch isolation summary"
+        }
       ],
       "requirements": []
     },
@@ -686,17 +1422,40 @@
       "implementation_status": "verified",
       "scope": "Global timeline playback hotkeys and command palette shortcuts",
       "reviewed_at": "2026-12-17",
-      "keywords": ["keyboard", "shortcuts", "hotkeys", "playback", "command palette"],
-      "governed_by": ["DES-A11Y-001"],
+      "keywords": [
+        "keyboard",
+        "shortcuts",
+        "hotkeys",
+        "playback",
+        "command palette"
+      ],
+      "governed_by": [
+        "DES-A11Y-001"
+      ],
       "depends_on": [],
-      "related_to": ["ARC-SYS-001"],
-      "implemented_by": ["components/rewind/PersonTimeline.tsx", "components/rewind/CommandPalette.tsx"],
-      "verified_by": ["tests/ui-components.test.mjs"],
+      "related_to": [
+        "ARC-SYS-001"
+      ],
+      "implemented_by": [
+        "components/rewind/PersonTimeline.tsx",
+        "components/rewind/CommandPalette.tsx"
+      ],
+      "verified_by": [
+        "tests/ui-components.test.mjs"
+      ],
       "tables": [],
       "routes": [],
       "sections": [
-        { "anchor": "1-global-timeline-hotkeys", "title": "1. Global Timeline Hotkeys", "summary": "Space, Arrow keys, and scrubber keyboard controls" },
-        { "anchor": "2-global-search--command-palette", "title": "2. Global Search & Command Palette", "summary": "Cmd/Ctrl+K search invocation" }
+        {
+          "anchor": "1-global-timeline-hotkeys",
+          "title": "1. Global Timeline Hotkeys",
+          "summary": "Space, Arrow keys, and scrubber keyboard controls"
+        },
+        {
+          "anchor": "2-global-search--command-palette",
+          "title": "2. Global Search & Command Palette",
+          "summary": "Cmd/Ctrl+K search invocation"
+        }
       ],
       "requirements": []
     },
@@ -710,16 +1469,32 @@
       "implementation_status": "partial",
       "scope": "Open audit backlog items and medium-term architectural tasks",
       "reviewed_at": "2026-12-17",
-      "keywords": ["backlog", "audit", "tasks", "technical debt"],
-      "governed_by": ["GOV-CTX-001"],
+      "keywords": [
+        "backlog",
+        "audit",
+        "tasks",
+        "technical debt"
+      ],
+      "governed_by": [
+        "GOV-CTX-001"
+      ],
       "depends_on": [],
-      "related_to": ["PLN-IDX-001", "PLN-RDM-001"],
+      "related_to": [
+        "PLN-IDX-001",
+        "PLN-RDM-001"
+      ],
       "implemented_by": [],
-      "verified_by": ["tests/docs-integrity.test.mjs"],
+      "verified_by": [
+        "tests/docs-integrity.test.mjs"
+      ],
       "tables": [],
       "routes": [],
       "sections": [
-        { "anchor": "1-code-review-findings--backlog-tasks", "title": "1. Code Review Findings & Backlog Tasks", "summary": "Tracked remediation items from forensic reviews" }
+        {
+          "anchor": "1-code-review-findings--backlog-tasks",
+          "title": "1. Code Review Findings & Backlog Tasks",
+          "summary": "Tracked remediation items from forensic reviews"
+        }
       ],
       "requirements": []
     },
@@ -733,17 +1508,50 @@
       "implementation_status": "partial",
       "scope": "Repository growth architecture and upcoming product/platform epics",
       "reviewed_at": "2026-12-17",
-      "keywords": ["roadmap", "epics", "growth", "audio", "spacetime", "ingestion", "dossier"],
-      "governed_by": ["GOV-AGT-001"],
-      "depends_on": ["ARC-SYS-001"],
-      "related_to": ["PLN-IDX-001", "PLN-BKL-001"],
-      "implemented_by": ["components/rewind/MediaDrawer.tsx", "components/rewind/RelationshipNetworkGraph.tsx", "components/rewind/TimelineComparison.tsx"],
-      "verified_by": ["tests/strategic-roadmap-completion.test.mjs"],
-      "tables": ["media_assets"],
-      "routes": ["app/relationships/page.tsx"],
+      "keywords": [
+        "roadmap",
+        "epics",
+        "growth",
+        "audio",
+        "spacetime",
+        "ingestion",
+        "dossier"
+      ],
+      "governed_by": [
+        "GOV-AGT-001"
+      ],
+      "depends_on": [
+        "ARC-SYS-001"
+      ],
+      "related_to": [
+        "PLN-IDX-001",
+        "PLN-BKL-001"
+      ],
+      "implemented_by": [
+        "components/rewind/MediaDrawer.tsx",
+        "components/rewind/RelationshipNetworkGraph.tsx",
+        "components/rewind/TimelineComparison.tsx"
+      ],
+      "verified_by": [
+        "tests/strategic-roadmap-completion.test.mjs"
+      ],
+      "tables": [
+        "media_assets"
+      ],
+      "routes": [
+        "app/relationships/page.tsx"
+      ],
       "sections": [
-        { "anchor": "1-target-repository-structure", "title": "1. Target Repository Structure", "summary": "Target layout across app, components, data, lib, and docs" },
-        { "anchor": "2-growth-roadmap-upcoming-epics", "title": "2. Growth Roadmap (Upcoming Epics)", "summary": "Strategic feature epics" }
+        {
+          "anchor": "1-target-repository-structure",
+          "title": "1. Target Repository Structure",
+          "summary": "Target layout across app, components, data, lib, and docs"
+        },
+        {
+          "anchor": "2-growth-roadmap-upcoming-epics",
+          "title": "2. Growth Roadmap (Upcoming Epics)",
+          "summary": "Strategic feature epics"
+        }
       ],
       "requirements": []
     },
@@ -757,17 +1565,41 @@
       "implementation_status": "verified",
       "scope": "Foundational scientific, historiographical, and non-fabrication rules for REWiND research and ingestion",
       "reviewed_at": "2026-12-17",
-      "keywords": ["research integrity", "historiography", "non-fabrication", "neutrality"],
-      "governed_by": ["GOV-AGT-001"],
+      "keywords": [
+        "research integrity",
+        "historiography",
+        "non-fabrication",
+        "neutrality"
+      ],
+      "governed_by": [
+        "GOV-AGT-001"
+      ],
       "depends_on": [],
-      "related_to": ["GOV-AIR-001", "EVD-STD-001"],
-      "implemented_by": ["lib/ingestion/audit.ts"],
-      "verified_by": ["tests/temporal-evidence-standards.test.mjs"],
-      "tables": ["audit_log"],
+      "related_to": [
+        "GOV-AIR-001",
+        "EVD-STD-001"
+      ],
+      "implemented_by": [
+        "lib/ingestion/audit.ts"
+      ],
+      "verified_by": [
+        "tests/temporal-evidence-standards.test.mjs"
+      ],
+      "tables": [
+        "audit_log"
+      ],
       "routes": [],
       "sections": [
-        { "anchor": "1-principles-of-scientific--historiographical-integrity", "title": "1. Principles of Integrity", "summary": "Objectivity, provenance, and evidentiary restraint" },
-        { "anchor": "2-research-standard-for-ingestion", "title": "2. Research Standard for Ingestion", "summary": "Mandatory primary source anchoring for ingested facts" }
+        {
+          "anchor": "1-principles-of-scientific--historiographical-integrity",
+          "title": "1. Principles of Integrity",
+          "summary": "Objectivity, provenance, and evidentiary restraint"
+        },
+        {
+          "anchor": "2-research-standard-for-ingestion",
+          "title": "2. Research Standard for Ingestion",
+          "summary": "Mandatory primary source anchoring for ingested facts"
+        }
       ],
       "requirements": []
     },
@@ -781,17 +1613,49 @@
       "implementation_status": "verified",
       "scope": "Guardrails for AI-assisted extraction, human review gating, and strict workspace isolation",
       "reviewed_at": "2026-12-17",
-      "keywords": ["ai research", "llm", "extraction", "workspace isolation", "guardrails"],
-      "governed_by": ["GOV-AGT-001", "GOV-RES-001"],
-      "depends_on": ["ING-PUB-001"],
-      "related_to": ["EVD-VER-001"],
-      "implemented_by": ["lib/ingestion/pipeline.ts", "lib/ingestion/policy-evaluator.ts"],
-      "verified_by": ["tests/temporal-evidence-standards.test.mjs", "tests/evidence-engine.test.mjs"],
-      "tables": ["candidate_events", "review_decisions"],
-      "routes": ["app/admin/evidence/page.tsx"],
+      "keywords": [
+        "ai research",
+        "llm",
+        "extraction",
+        "workspace isolation",
+        "guardrails"
+      ],
+      "governed_by": [
+        "GOV-AGT-001",
+        "GOV-RES-001"
+      ],
+      "depends_on": [
+        "ING-PUB-001"
+      ],
+      "related_to": [
+        "EVD-VER-001"
+      ],
+      "implemented_by": [
+        "lib/ingestion/pipeline.ts",
+        "lib/ingestion/policy-evaluator.ts"
+      ],
+      "verified_by": [
+        "tests/temporal-evidence-standards.test.mjs",
+        "tests/evidence-engine.test.mjs"
+      ],
+      "tables": [
+        "candidate_events",
+        "review_decisions"
+      ],
+      "routes": [
+        "app/admin/evidence/page.tsx"
+      ],
       "sections": [
-        { "anchor": "1-principles-of-ai-use-in-evidentiary-research", "title": "1. Principles of AI Use", "summary": "AI extraction requires citation provenance and human gatekeeping" },
-        { "anchor": "2-strict-workspace-isolation--boundary-policy", "title": "2. Strict Workspace Isolation", "summary": "Single-repository isolation invariant" }
+        {
+          "anchor": "1-principles-of-ai-use-in-evidentiary-research",
+          "title": "1. Principles of AI Use",
+          "summary": "AI extraction requires citation provenance and human gatekeeping"
+        },
+        {
+          "anchor": "2-strict-workspace-isolation--boundary-policy",
+          "title": "2. Strict Workspace Isolation",
+          "summary": "Single-repository isolation invariant"
+        }
       ],
       "requirements": []
     },
@@ -805,10 +1669,25 @@
       "implementation_status": "verified",
       "scope": "Publication lanes (Auto-Publish, Provisional, Human Review), living-person embargo, and immutable review audit trail",
       "reviewed_at": "2026-12-17",
-      "keywords": ["autopublish", "publication lanes", "ingestion", "review queue", "embargo", "audit trail"],
-      "governed_by": ["GOV-RES-001"],
-      "depends_on": ["EVD-POL-001", "EVD-VER-001"],
-      "related_to": ["GOV-AIR-001", "EVT-INC-001"],
+      "keywords": [
+        "autopublish",
+        "publication lanes",
+        "ingestion",
+        "review queue",
+        "embargo",
+        "audit trail"
+      ],
+      "governed_by": [
+        "GOV-RES-001"
+      ],
+      "depends_on": [
+        "EVD-POL-001",
+        "EVD-VER-001"
+      ],
+      "related_to": [
+        "GOV-AIR-001",
+        "EVT-INC-001"
+      ],
       "implemented_by": [
         "lib/ingestion/pipeline.ts",
         "lib/ingestion/policy-evaluator.ts",
@@ -820,17 +1699,51 @@
         "app/api/admin/evidence/route.ts",
         "scripts/run-forensic-ingestion.ts"
       ],
-      "verified_by": ["tests/evidence-engine.test.mjs", "tests/temporal-evidence-standards.test.mjs"],
-      "tables": ["candidate_events", "review_decisions", "audit_log", "source_fetches"],
-      "routes": ["app/admin/evidence/page.tsx", "app/api/admin/evidence/route.ts"],
+      "verified_by": [
+        "tests/evidence-engine.test.mjs",
+        "tests/temporal-evidence-standards.test.mjs"
+      ],
+      "tables": [
+        "candidate_events",
+        "review_decisions",
+        "audit_log",
+        "source_fetches"
+      ],
+      "routes": [
+        "app/admin/evidence/page.tsx",
+        "app/api/admin/evidence/route.ts"
+      ],
       "sections": [
-        { "anchor": "1-core-rule-the-crawler--llm-never-publish-directly", "title": "1. Core Rule: Never Publish Directly", "summary": "Mandatory policy evaluator gate before public visibility" },
-        { "anchor": "2-the-three-publication-lanes", "title": "2. The Three Publication Lanes", "summary": "Lane 1 Auto-Publish, Lane 2 Provisional, Lane 3 Mandatory Human Review" },
-        { "anchor": "3-real-time-tracking-embargo-for-living-figures", "title": "3. Real-Time Tracking Embargo", "summary": "Privacy and safety embargo for living persons" },
-        { "anchor": "4-immutable-decision-audit-trail", "title": "4. Immutable Decision Audit Trail", "summary": "Append-only review_decisions and audit_log provenance" }
+        {
+          "anchor": "1-core-rule-the-crawler--llm-never-publish-directly",
+          "title": "1. Core Rule: Never Publish Directly",
+          "summary": "Mandatory policy evaluator gate before public visibility"
+        },
+        {
+          "anchor": "2-the-three-publication-lanes",
+          "title": "2. The Three Publication Lanes",
+          "summary": "Lane 1 Auto-Publish, Lane 2 Provisional, Lane 3 Mandatory Human Review"
+        },
+        {
+          "anchor": "3-real-time-tracking-embargo-for-living-figures",
+          "title": "3. Real-Time Tracking Embargo",
+          "summary": "Privacy and safety embargo for living persons"
+        },
+        {
+          "anchor": "4-immutable-decision-audit-trail",
+          "title": "4. Immutable Decision Audit Trail",
+          "summary": "Append-only review_decisions and audit_log provenance"
+        }
       ],
       "requirements": [
-        { "id": "ING-PUB-001-R01", "title": "No Direct Crawler/LLM Publication", "anchor": "1-core-rule-the-crawler--llm-never-publish-directly", "verified_by": ["tests/evidence-engine.test.mjs"] }
+        {
+          "id": "ING-PUB-001-R01",
+          "title": "No Direct Crawler/LLM Publication",
+          "anchor": "1-core-rule-the-crawler--llm-never-publish-directly",
+          "verified_by": [
+            "tests/evidence-engine.test.mjs"
+          ]
+        }
       ]
     },
     {
@@ -843,19 +1756,65 @@
       "implementation_status": "verified",
       "scope": "Definition of a REWiND Event, parent/child granularity rules, presence modes, and event taxonomy",
       "reviewed_at": "2026-12-17",
-      "keywords": ["event inclusion", "granularity", "sub-events", "presence modes", "event taxonomy"],
-      "governed_by": ["GOV-RES-001"],
-      "depends_on": ["CHR-STD-001"],
-      "related_to": ["EVT-VEN-001", "ARC-EV2-001"],
-      "implemented_by": ["lib/rewind/events.ts", "lib/rewind/topics.ts", "app/events/page.tsx", "app/event/[slug]/page.tsx"],
-      "verified_by": ["tests/evidence-engine.test.mjs", "tests/data-integrity.test.mjs"],
-      "tables": ["events", "event_series", "event_titles", "topics", "event_topics"],
-      "routes": ["app/events/page.tsx", "app/event/[slug]/page.tsx"],
+      "keywords": [
+        "event inclusion",
+        "granularity",
+        "sub-events",
+        "presence modes",
+        "event taxonomy"
+      ],
+      "governed_by": [
+        "GOV-RES-001"
+      ],
+      "depends_on": [
+        "CHR-STD-001"
+      ],
+      "related_to": [
+        "EVT-VEN-001",
+        "ARC-EV2-001"
+      ],
+      "implemented_by": [
+        "lib/rewind/events.ts",
+        "lib/rewind/topics.ts",
+        "app/events/page.tsx",
+        "app/event/[slug]/page.tsx"
+      ],
+      "verified_by": [
+        "tests/evidence-engine.test.mjs",
+        "tests/data-integrity.test.mjs"
+      ],
+      "tables": [
+        "events",
+        "event_series",
+        "event_titles",
+        "topics",
+        "event_topics"
+      ],
+      "routes": [
+        "app/events/page.tsx",
+        "app/event/[slug]/page.tsx"
+      ],
       "sections": [
-        { "anchor": "1-definition-of-a-rewind-event", "title": "1. Definition of a REWIND Event", "summary": "Inclusion criteria for discrete historical occurrences" },
-        { "anchor": "2-event-granularity--parentchild-hierarchy", "title": "2. Event Granularity & Hierarchy", "summary": "Parent summit/series vs child session rules" },
-        { "anchor": "3-presence-modes", "title": "3. Presence Modes", "summary": "In-person, remote, ceremonial, and transit presence modes" },
-        { "anchor": "5-event-taxonomy", "title": "5. Event Taxonomy", "summary": "Controlled event category taxonomy" }
+        {
+          "anchor": "1-definition-of-a-rewind-event",
+          "title": "1. Definition of a REWIND Event",
+          "summary": "Inclusion criteria for discrete historical occurrences"
+        },
+        {
+          "anchor": "2-event-granularity--parentchild-hierarchy",
+          "title": "2. Event Granularity & Hierarchy",
+          "summary": "Parent summit/series vs child session rules"
+        },
+        {
+          "anchor": "3-presence-modes",
+          "title": "3. Presence Modes",
+          "summary": "In-person, remote, ceremonial, and transit presence modes"
+        },
+        {
+          "anchor": "5-event-taxonomy",
+          "title": "5. Event Taxonomy",
+          "summary": "Controlled event category taxonomy"
+        }
       ],
       "requirements": []
     },
@@ -869,10 +1828,27 @@
       "implementation_status": "verified",
       "scope": "Event entity titles, venue/sub-venue hierarchy, participant role/capacity/presence precedence, and flight corridors",
       "reviewed_at": "2026-12-17",
-      "keywords": ["event", "venue", "sub-venue", "remote attendance", "participant precedence", "roles", "flight corridors"],
-      "governed_by": ["GOV-RES-001"],
-      "depends_on": ["CHR-STD-001", "GEO-LOC-001"],
-      "related_to": ["EVT-INC-001", "ARC-EV2-001", "ARC-GEO-001"],
+      "keywords": [
+        "event",
+        "venue",
+        "sub-venue",
+        "remote attendance",
+        "participant precedence",
+        "roles",
+        "flight corridors"
+      ],
+      "governed_by": [
+        "GOV-RES-001"
+      ],
+      "depends_on": [
+        "CHR-STD-001",
+        "GEO-LOC-001"
+      ],
+      "related_to": [
+        "EVT-INC-001",
+        "ARC-EV2-001",
+        "ARC-GEO-001"
+      ],
       "implemented_by": [
         "lib/rewind/events.ts",
         "lib/rewind/places.ts",
@@ -884,17 +1860,57 @@
         "components/rewind/EmbeddedVideoPlayer.tsx",
         "app/event/[slug]/page.tsx"
       ],
-      "verified_by": ["tests/remote-attendance-and-places-fix.test.mjs", "tests/places-hierarchy.test.mjs", "tests/transit-routing-animations.test.mjs"],
-      "tables": ["events", "venues", "venue_areas", "addresses", "event_participants", "event_people", "event_organisations", "event_broadcasts"],
-      "routes": ["app/event/[slug]/page.tsx", "app/places/page.tsx", "app/place/[slug]/page.tsx"],
+      "verified_by": [
+        "tests/remote-attendance-and-places-fix.test.mjs",
+        "tests/places-hierarchy.test.mjs",
+        "tests/transit-routing-animations.test.mjs"
+      ],
+      "tables": [
+        "events",
+        "venues",
+        "venue_areas",
+        "addresses",
+        "event_participants",
+        "event_people",
+        "event_organisations",
+        "event_broadcasts"
+      ],
+      "routes": [
+        "app/event/[slug]/page.tsx",
+        "app/places/page.tsx",
+        "app/place/[slug]/page.tsx"
+      ],
       "sections": [
-        { "anchor": "1-event-entity-architecture", "title": "1. Event Entity Architecture", "summary": "Event titles, summaries, and temporal anchors" },
-        { "anchor": "2-geospatial--venue-hierarchy", "title": "2. Geospatial & Venue Hierarchy", "summary": "4-tier gazetteer, venues, sub-venues, and coordinate integrity" },
-        { "anchor": "3-participants-roles--presence-confidence", "title": "3. Participants, Roles & Presence Confidence", "summary": "Role vs capacity, remote attendance localization, and precedence" },
-        { "anchor": "4-transit--flight-corridor-hierarchy", "title": "4. Transit & Flight Corridor Hierarchy", "summary": "Tail numbers, 3D air arcs, and ground routing" }
+        {
+          "anchor": "1-event-entity-architecture",
+          "title": "1. Event Entity Architecture",
+          "summary": "Event titles, summaries, and temporal anchors"
+        },
+        {
+          "anchor": "2-geospatial--venue-hierarchy",
+          "title": "2. Geospatial & Venue Hierarchy",
+          "summary": "4-tier gazetteer, venues, sub-venues, and coordinate integrity"
+        },
+        {
+          "anchor": "3-participants-roles--presence-confidence",
+          "title": "3. Participants, Roles & Presence Confidence",
+          "summary": "Role vs capacity, remote attendance localization, and precedence"
+        },
+        {
+          "anchor": "4-transit--flight-corridor-hierarchy",
+          "title": "4. Transit & Flight Corridor Hierarchy",
+          "summary": "Tail numbers, 3D air arcs, and ground routing"
+        }
       ],
       "requirements": [
-        { "id": "EVT-VEN-001-R01", "title": "Remote Attendance & Participant Precedence", "anchor": "32-presence-mode--confidence", "verified_by": ["tests/remote-attendance-and-places-fix.test.mjs"] }
+        {
+          "id": "EVT-VEN-001-R01",
+          "title": "Remote Attendance & Participant Precedence",
+          "anchor": "32-presence-mode--confidence",
+          "verified_by": [
+            "tests/remote-attendance-and-places-fix.test.mjs"
+          ]
+        }
       ]
     },
     {
@@ -907,18 +1923,53 @@
       "implementation_status": "verified",
       "scope": "Coverage programmes, indexed participant vs primary subject distinction, and edge-case eligibility rules",
       "reviewed_at": "2026-12-17",
-      "keywords": ["person eligibility", "coverage programmes", "subject", "participant", "living persons"],
-      "governed_by": ["GOV-RES-001"],
-      "depends_on": ["PER-INC-001"],
-      "related_to": ["PER-BIO-001"],
-      "implemented_by": ["components/rewind/PersonCoverageNav.tsx", "lib/rewind/people.ts"],
-      "verified_by": ["tests/people-directory.test.mjs", "tests/temporal-evidence-standards.test.mjs"],
-      "tables": ["coverage_programmes", "people"],
-      "routes": ["app/people/page.tsx"],
+      "keywords": [
+        "person eligibility",
+        "coverage programmes",
+        "subject",
+        "participant",
+        "living persons"
+      ],
+      "governed_by": [
+        "GOV-RES-001"
+      ],
+      "depends_on": [
+        "PER-INC-001"
+      ],
+      "related_to": [
+        "PER-BIO-001"
+      ],
+      "implemented_by": [
+        "components/rewind/PersonCoverageNav.tsx",
+        "lib/rewind/people.ts"
+      ],
+      "verified_by": [
+        "tests/people-directory.test.mjs",
+        "tests/temporal-evidence-standards.test.mjs"
+      ],
+      "tables": [
+        "coverage_programmes",
+        "people"
+      ],
+      "routes": [
+        "app/people/page.tsx"
+      ],
       "sections": [
-        { "anchor": "1-core-principle-configured-coverage-programmes", "title": "1. Configured Coverage Programmes", "summary": "Programmatic coverage model" },
-        { "anchor": "2-standard-coverage-programmes", "title": "2. Standard Coverage Programmes", "summary": "Heads of state, diplomats, religious leaders, legal inquiries, cultural figures" },
-        { "anchor": "3-indexed-participant-vs-rewind-subject", "title": "3. Indexed Participant vs. REWiND Subject", "summary": "Distinction between full dossiers and co-indexed participants" }
+        {
+          "anchor": "1-core-principle-configured-coverage-programmes",
+          "title": "1. Configured Coverage Programmes",
+          "summary": "Programmatic coverage model"
+        },
+        {
+          "anchor": "2-standard-coverage-programmes",
+          "title": "2. Standard Coverage Programmes",
+          "summary": "Heads of state, diplomats, religious leaders, legal inquiries, cultural figures"
+        },
+        {
+          "anchor": "3-indexed-participant-vs-rewind-subject",
+          "title": "3. Indexed Participant vs. REWiND Subject",
+          "summary": "Distinction between full dossiers and co-indexed participants"
+        }
       ],
       "requirements": []
     },
@@ -932,18 +1983,57 @@
       "implementation_status": "verified",
       "scope": "Inclusion threshold checklist, transparency rationale, and prohibition on casual inference of sensitive characteristics",
       "reviewed_at": "2026-12-17",
-      "keywords": ["people", "inclusion", "sensitive characteristics", "transparency", "biographical"],
-      "governed_by": ["GOV-RES-001"],
-      "depends_on": ["EVD-STD-001"],
-      "related_to": ["PER-ELG-001", "PER-BIO-001"],
-      "implemented_by": ["components/rewind/InclusionBadge.tsx", "lib/rewind/people.ts", "app/people/page.tsx", "app/person/[slug]/page.tsx"],
-      "verified_by": ["tests/temporal-evidence-standards.test.mjs", "tests/people-directory.test.mjs"],
-      "tables": ["people", "person_aliases"],
-      "routes": ["app/people/page.tsx", "app/person/[slug]/page.tsx"],
+      "keywords": [
+        "people",
+        "inclusion",
+        "sensitive characteristics",
+        "transparency",
+        "biographical"
+      ],
+      "governed_by": [
+        "GOV-RES-001"
+      ],
+      "depends_on": [
+        "EVD-STD-001"
+      ],
+      "related_to": [
+        "PER-ELG-001",
+        "PER-BIO-001"
+      ],
+      "implemented_by": [
+        "components/rewind/InclusionBadge.tsx",
+        "lib/rewind/people.ts",
+        "app/people/page.tsx",
+        "app/person/[slug]/page.tsx"
+      ],
+      "verified_by": [
+        "tests/temporal-evidence-standards.test.mjs",
+        "tests/people-directory.test.mjs"
+      ],
+      "tables": [
+        "people",
+        "person_aliases"
+      ],
+      "routes": [
+        "app/people/page.tsx",
+        "app/person/[slug]/page.tsx"
+      ],
       "sections": [
-        { "anchor": "2-controlled-inclusion-criteria-checklist", "title": "2. Controlled Inclusion Criteria", "summary": "Objective inclusion checklist" },
-        { "anchor": "3-public-transparency-why-this-person-is-indexed", "title": "3. Why This Person Is Indexed", "summary": "Public inclusion rationale requirement" },
-        { "anchor": "5-prohibition-on-casual-inference-of-sensitive-characteristics", "title": "5. Sensitive Characteristics", "summary": "Evidentiary hierarchy for religion, ethnicity, and identity" }
+        {
+          "anchor": "2-controlled-inclusion-criteria-checklist",
+          "title": "2. Controlled Inclusion Criteria",
+          "summary": "Objective inclusion checklist"
+        },
+        {
+          "anchor": "3-public-transparency-why-this-person-is-indexed",
+          "title": "3. Why This Person Is Indexed",
+          "summary": "Public inclusion rationale requirement"
+        },
+        {
+          "anchor": "5-prohibition-on-casual-inference-of-sensitive-characteristics",
+          "title": "5. Sensitive Characteristics",
+          "summary": "Evidentiary hierarchy for religion, ethnicity, and identity"
+        }
       ],
       "requirements": []
     },
@@ -957,10 +2047,30 @@
       "implementation_status": "verified",
       "scope": "Biographical summary style, royal/civil naming hierarchy, citizenship/ethnicity/religion rules, and relational bio modules",
       "reviewed_at": "2026-12-17",
-      "keywords": ["biography", "naming", "royal", "titles", "citizenship", "religion", "roles", "milestones", "education", "career", "awards"],
-      "governed_by": ["GOV-AGT-001", "GOV-RES-001"],
-      "depends_on": ["PER-INC-001"],
-      "related_to": ["PER-ELG-001", "DB-SCH-001"],
+      "keywords": [
+        "biography",
+        "naming",
+        "royal",
+        "titles",
+        "citizenship",
+        "religion",
+        "roles",
+        "milestones",
+        "education",
+        "career",
+        "awards"
+      ],
+      "governed_by": [
+        "GOV-AGT-001",
+        "GOV-RES-001"
+      ],
+      "depends_on": [
+        "PER-INC-001"
+      ],
+      "related_to": [
+        "PER-ELG-001",
+        "DB-SCH-001"
+      ],
       "implemented_by": [
         "lib/rewind/people.ts",
         "lib/rewind/roles.ts",
@@ -977,7 +2087,10 @@
         "data/seeds/royal-bio-details-seed.ts",
         "app/person/[slug]/page.tsx"
       ],
-      "verified_by": ["tests/person-bio-and-roles-coverage.test.mjs", "tests/people-directory.test.mjs"],
+      "verified_by": [
+        "tests/person-bio-and-roles-coverage.test.mjs",
+        "tests/people-directory.test.mjs"
+      ],
       "tables": [
         "people",
         "person_aliases",
@@ -990,15 +2103,41 @@
         "person_works",
         "person_stays"
       ],
-      "routes": ["app/person/[slug]/page.tsx", "app/people/page.tsx"],
+      "routes": [
+        "app/person/[slug]/page.tsx",
+        "app/people/page.tsx"
+      ],
       "sections": [
-        { "anchor": "1-editorial-principles-for-biographical-text", "title": "1. Editorial Principles", "summary": "Neutral, verifiable short bio guidelines" },
-        { "anchor": "2-structured-demographic--identity-standards", "title": "2. Structured Identity Standards", "summary": "Identity hierarchy, citizenship vs ethnicity, and religion rules" },
-        { "anchor": "3-controlled-categorization-taxonomy", "title": "3. Categorization Taxonomy", "summary": "Controlled person classification values" },
-        { "anchor": "4-structured-relational-extension-modules", "title": "4. Relational Extension Modules", "summary": "Education, career, awards, works, and milestones" }
+        {
+          "anchor": "1-editorial-principles-for-biographical-text",
+          "title": "1. Editorial Principles",
+          "summary": "Neutral, verifiable short bio guidelines"
+        },
+        {
+          "anchor": "2-structured-demographic--identity-standards",
+          "title": "2. Structured Identity Standards",
+          "summary": "Identity hierarchy, citizenship vs ethnicity, and religion rules"
+        },
+        {
+          "anchor": "3-controlled-categorization-taxonomy",
+          "title": "3. Categorization Taxonomy",
+          "summary": "Controlled person classification values"
+        },
+        {
+          "anchor": "4-structured-relational-extension-modules",
+          "title": "4. Relational Extension Modules",
+          "summary": "Education, career, awards, works, and milestones"
+        }
       ],
       "requirements": [
-        { "id": "PER-BIO-001-R01", "title": "Biographical Role & Identity Separation", "anchor": "21-identity-hierarchy", "verified_by": ["tests/person-bio-and-roles-coverage.test.mjs"] }
+        {
+          "id": "PER-BIO-001-R01",
+          "title": "Biographical Role & Identity Separation",
+          "anchor": "21-identity-hierarchy--universal-royal-naming-rule",
+          "verified_by": [
+            "tests/person-bio-and-roles-coverage.test.mjs"
+          ]
+        }
       ]
     },
     {
@@ -1011,25 +2150,64 @@
       "implementation_status": "verified",
       "scope": "Canonical ISO-8601 machine dates, temporal precision spectrum, local civil time/timezones, and duration semantics",
       "reviewed_at": "2026-12-17",
-      "keywords": ["temporal", "iso-8601", "dates", "precision", "timezone", "duration", "approximate dates"],
-      "governed_by": ["GOV-RES-001"],
+      "keywords": [
+        "temporal",
+        "iso-8601",
+        "dates",
+        "precision",
+        "timezone",
+        "duration",
+        "approximate dates"
+      ],
+      "governed_by": [
+        "GOV-RES-001"
+      ],
       "depends_on": [],
-      "related_to": ["EVT-INC-001", "EVT-VEN-001", "GEO-LOC-001"],
+      "related_to": [
+        "EVT-INC-001",
+        "EVT-VEN-001",
+        "GEO-LOC-001"
+      ],
       "implemented_by": [
         "lib/rewind/dates.ts",
         "lib/rewind/temporal.ts",
         "components/rewind/TemporalBadge.tsx"
       ],
-      "verified_by": ["tests/temporal-evidence-standards.test.mjs"],
-      "tables": ["events"],
-      "routes": ["app/person/[slug]/[year]/page.tsx"],
+      "verified_by": [
+        "tests/temporal-evidence-standards.test.mjs"
+      ],
+      "tables": [
+        "events"
+      ],
+      "routes": [
+        "app/person/[slug]/[year]/page.tsx"
+      ],
       "sections": [
-        { "anchor": "2-canonical-iso-8601-machine-format", "title": "2. Canonical ISO-8601 Machine Format", "summary": "Strict YYYY-MM-DD and timestamp formats" },
-        { "anchor": "3-temporal-precision-spectrum", "title": "3. Temporal Precision Spectrum", "summary": "Exact, minute, hour, day, month, year, and approximate precisions" },
-        { "anchor": "4-local-civil-time--time-zone-architecture", "title": "4. Local Civil Time & Time Zones", "summary": "IANA timezone handling at the event location" }
+        {
+          "anchor": "2-canonical-iso-8601-machine-format",
+          "title": "2. Canonical ISO-8601 Machine Format",
+          "summary": "Strict YYYY-MM-DD and timestamp formats"
+        },
+        {
+          "anchor": "3-temporal-precision-spectrum",
+          "title": "3. Temporal Precision Spectrum",
+          "summary": "Exact, minute, hour, day, month, year, and approximate precisions"
+        },
+        {
+          "anchor": "4-local-civil-time--time-zone-architecture",
+          "title": "4. Local Civil Time & Time Zones",
+          "summary": "IANA timezone handling at the event location"
+        }
       ],
       "requirements": [
-        { "id": "CHR-STD-001-R01", "title": "Canonical ISO-8601 Enforcement", "anchor": "2-canonical-iso-8601-machine-format", "verified_by": ["tests/temporal-evidence-standards.test.mjs"] }
+        {
+          "id": "CHR-STD-001-R01",
+          "title": "Canonical ISO-8601 Enforcement",
+          "anchor": "2-canonical-iso-8601-machine-format",
+          "verified_by": [
+            "tests/temporal-evidence-standards.test.mjs"
+          ]
+        }
       ]
     },
     {
@@ -1042,10 +2220,27 @@
       "implementation_status": "verified",
       "scope": "Historical geography, 14-tier location precision spectrum, principal vs participant coordinates, and mobile vessels",
       "reviewed_at": "2026-12-17",
-      "keywords": ["location", "geography", "places", "coordinates", "precision", "mobile vessels", "addresses", "visibility"],
-      "governed_by": ["GOV-RES-001"],
-      "depends_on": ["CHR-STD-001"],
-      "related_to": ["EVT-VEN-001", "ARC-GEO-001", "ARC-EV2-001"],
+      "keywords": [
+        "location",
+        "geography",
+        "places",
+        "coordinates",
+        "precision",
+        "mobile vessels",
+        "addresses",
+        "visibility"
+      ],
+      "governed_by": [
+        "GOV-RES-001"
+      ],
+      "depends_on": [
+        "CHR-STD-001"
+      ],
+      "related_to": [
+        "EVT-VEN-001",
+        "ARC-GEO-001",
+        "ARC-EV2-001"
+      ],
       "implemented_by": [
         "lib/rewind/places.ts",
         "components/rewind/PlacesExplorer.tsx",
@@ -1053,17 +2248,57 @@
         "app/place/[slug]/page.tsx",
         "scripts/verify-spatial-coordinates.ts"
       ],
-      "verified_by": ["tests/temporal-evidence-standards.test.mjs", "tests/places-hierarchy.test.mjs", "tests/remote-attendance-and-places-fix.test.mjs"],
-      "tables": ["places", "place_aliases", "addresses", "venues", "venue_areas", "event_person_locations", "event_person_location_sources", "event_location_sequences"],
-      "routes": ["app/places/page.tsx", "app/place/[slug]/page.tsx"],
+      "verified_by": [
+        "tests/temporal-evidence-standards.test.mjs",
+        "tests/places-hierarchy.test.mjs",
+        "tests/remote-attendance-and-places-fix.test.mjs"
+      ],
+      "tables": [
+        "places",
+        "place_aliases",
+        "addresses",
+        "venues",
+        "venue_areas",
+        "event_person_locations",
+        "event_person_location_sources",
+        "event_location_sequences"
+      ],
+      "routes": [
+        "app/places/page.tsx",
+        "app/place/[slug]/page.tsx"
+      ],
       "sections": [
-        { "anchor": "1-principles-of-historical-geography", "title": "1. Principles of Historical Geography", "summary": "Preserving historical jurisdictions and place identity" },
-        { "anchor": "2-14-tier-location-precision-spectrum", "title": "2. 14-Tier Location Precision Spectrum", "summary": "Room-level to region/country coordinate precision tiers" },
-        { "anchor": "3-principal-event-coordinate--participant-coordinates", "title": "3. Principal vs. Participant Coordinates", "summary": "Event venue coordinate vs individual participant locations" },
-        { "anchor": "5-mobile-vessels--dynamic-geocoding-architecture", "title": "5. Mobile Vessels & Dynamic Geocoding", "summary": "Aircraft, ships, and moving transport venues" }
+        {
+          "anchor": "1-principles-of-historical-geography",
+          "title": "1. Principles of Historical Geography",
+          "summary": "Preserving historical jurisdictions and place identity"
+        },
+        {
+          "anchor": "2-14-tier-location-precision-spectrum",
+          "title": "2. 14-Tier Location Precision Spectrum",
+          "summary": "Room-level to region/country coordinate precision tiers"
+        },
+        {
+          "anchor": "3-principal-event-coordinate--participant-coordinates",
+          "title": "3. Principal vs. Participant Coordinates",
+          "summary": "Event venue coordinate vs individual participant locations"
+        },
+        {
+          "anchor": "5-mobile-vessels--dynamic-geocoding-architecture",
+          "title": "5. Mobile Vessels & Dynamic Geocoding",
+          "summary": "Aircraft, ships, and moving transport venues"
+        }
       ],
       "requirements": [
-        { "id": "GEO-LOC-001-R01", "title": "Historical Geography & Precision Spectrum", "anchor": "2-14-tier-location-precision-spectrum", "verified_by": ["tests/places-hierarchy.test.mjs", "tests/temporal-evidence-standards.test.mjs"] }
+        {
+          "id": "GEO-LOC-001-R01",
+          "title": "Historical Geography & Precision Spectrum",
+          "anchor": "2-14-tier-location-precision-spectrum",
+          "verified_by": [
+            "tests/places-hierarchy.test.mjs",
+            "tests/temporal-evidence-standards.test.mjs"
+          ]
+        }
       ]
     },
     {
@@ -1076,18 +2311,59 @@
       "implementation_status": "verified",
       "scope": "Source reliability tiers, cryptographic provenance hashing, timestamp discrepancy reconciliation, and independence formula",
       "reviewed_at": "2026-12-17",
-      "keywords": ["source policy", "hashing", "provenance", "independence", "timestamp discrepancy"],
-      "governed_by": ["GOV-RES-001"],
-      "depends_on": ["EVD-SRC-001"],
-      "related_to": ["EVD-STD-001", "ING-PUB-001"],
-      "implemented_by": ["lib/rewind/sources.ts", "components/rewind/SourcesCatalog.tsx", "app/sources/page.tsx", "app/source/[id]/page.tsx", "scripts/calculate-source-trust.ts"],
-      "verified_by": ["tests/evidence-engine.test.mjs", "tests/ui-maps-and-sources.test.mjs"],
-      "tables": ["sources", "source_fetches", "event_sources"],
-      "routes": ["app/sources/page.tsx", "app/source/[id]/page.tsx"],
+      "keywords": [
+        "source policy",
+        "hashing",
+        "provenance",
+        "independence",
+        "timestamp discrepancy"
+      ],
+      "governed_by": [
+        "GOV-RES-001"
+      ],
+      "depends_on": [
+        "EVD-SRC-001"
+      ],
+      "related_to": [
+        "EVD-STD-001",
+        "ING-PUB-001"
+      ],
+      "implemented_by": [
+        "lib/rewind/sources.ts",
+        "components/rewind/SourcesCatalog.tsx",
+        "app/sources/page.tsx",
+        "app/source/[id]/page.tsx",
+        "scripts/calculate-source-trust.ts"
+      ],
+      "verified_by": [
+        "tests/evidence-engine.test.mjs",
+        "tests/ui-maps-and-sources.test.mjs"
+      ],
+      "tables": [
+        "sources",
+        "source_fetches",
+        "event_sources"
+      ],
+      "routes": [
+        "app/sources/page.tsx",
+        "app/source/[id]/page.tsx"
+      ],
       "sections": [
-        { "anchor": "1-source-tiers", "title": "1. Source Tiers", "summary": "Primary, contemporary secondary, and tertiary reliability gates" },
-        { "anchor": "2-source-hashing--cryptographic-provenance", "title": "2. Source Hashing & Provenance", "summary": "Content hashing and immutable archival fetch logs" },
-        { "anchor": "4-source-independence-formula", "title": "4. Source Independence Formula", "summary": "Detecting syndication and circular wire-service citations" }
+        {
+          "anchor": "1-source-tiers",
+          "title": "1. Source Tiers",
+          "summary": "Primary, contemporary secondary, and tertiary reliability gates"
+        },
+        {
+          "anchor": "2-source-hashing--cryptographic-provenance",
+          "title": "2. Source Hashing & Provenance",
+          "summary": "Content hashing and immutable archival fetch logs"
+        },
+        {
+          "anchor": "4-source-independence-formula",
+          "title": "4. Source Independence Formula",
+          "summary": "Detecting syndication and circular wire-service citations"
+        }
       ],
       "requirements": []
     },
@@ -1101,18 +2377,53 @@
       "implementation_status": "verified",
       "scope": "Controlled source taxonomy, source-level distinction, and provenance independence graph",
       "reviewed_at": "2026-12-17",
-      "keywords": ["source classification", "primary", "official records", "media", "journalism", "discovery-only"],
-      "governed_by": ["GOV-RES-001"],
+      "keywords": [
+        "source classification",
+        "primary",
+        "official records",
+        "media",
+        "journalism",
+        "discovery-only"
+      ],
+      "governed_by": [
+        "GOV-RES-001"
+      ],
       "depends_on": [],
-      "related_to": ["EVD-POL-001", "EVD-STD-001"],
-      "implemented_by": ["lib/rewind/sources.ts", "lib/ingestion/adapters/index.ts"],
-      "verified_by": ["tests/temporal-evidence-standards.test.mjs"],
-      "tables": ["sources", "source_fetches"],
-      "routes": ["app/sources/page.tsx", "app/source/[id]/page.tsx"],
+      "related_to": [
+        "EVD-POL-001",
+        "EVD-STD-001"
+      ],
+      "implemented_by": [
+        "lib/rewind/sources.ts",
+        "lib/ingestion/adapters/index.ts"
+      ],
+      "verified_by": [
+        "tests/temporal-evidence-standards.test.mjs"
+      ],
+      "tables": [
+        "sources",
+        "source_fetches"
+      ],
+      "routes": [
+        "app/sources/page.tsx",
+        "app/source/[id]/page.tsx"
+      ],
       "sections": [
-        { "anchor": "1-high-level-taxonomy", "title": "1. High-Level Taxonomy", "summary": "Official records, original media, journalism, participant, academic, discovery-only" },
-        { "anchor": "2-source-level", "title": "2. Source Level", "summary": "Primary vs secondary vs tertiary classification" },
-        { "anchor": "3-independence--provenance-graph", "title": "3. Independence & Provenance Graph", "summary": "Syndication and derivative source linking" }
+        {
+          "anchor": "1-high-level-taxonomy",
+          "title": "1. High-Level Taxonomy",
+          "summary": "Official records, original media, journalism, participant, academic, discovery-only"
+        },
+        {
+          "anchor": "2-source-level",
+          "title": "2. Source Level",
+          "summary": "Primary vs secondary vs tertiary classification"
+        },
+        {
+          "anchor": "3-independence--provenance-graph",
+          "title": "3. Independence & Provenance Graph",
+          "summary": "Syndication and derivative source linking"
+        }
       ],
       "requirements": []
     },
@@ -1126,21 +2437,68 @@
       "implementation_status": "verified",
       "scope": "Distinction between Source, Evidence, and Claim; direct vs inferential evidence; contradiction preservation",
       "reviewed_at": "2026-12-17",
-      "keywords": ["evidence", "source vs evidence vs claim", "direct evidence", "inferential", "contradiction"],
-      "governed_by": ["GOV-RES-001"],
-      "depends_on": ["EVD-SRC-001"],
-      "related_to": ["EVD-CLM-001", "EVD-VER-001", "EVD-COR-001"],
-      "implemented_by": ["lib/rewind/claims.ts", "lib/rewind/quotes.ts", "components/rewind/ClaimInspector.tsx", "components/rewind/DiscrepancyViewer.tsx"],
-      "verified_by": ["tests/temporal-evidence-standards.test.mjs", "tests/evidence-engine.test.mjs"],
-      "tables": ["claim_evidence", "quotes", "media_assets"],
-      "routes": ["app/quotes/page.tsx"],
+      "keywords": [
+        "evidence",
+        "source vs evidence vs claim",
+        "direct evidence",
+        "inferential",
+        "contradiction"
+      ],
+      "governed_by": [
+        "GOV-RES-001"
+      ],
+      "depends_on": [
+        "EVD-SRC-001"
+      ],
+      "related_to": [
+        "EVD-CLM-001",
+        "EVD-VER-001",
+        "EVD-COR-001"
+      ],
+      "implemented_by": [
+        "lib/rewind/claims.ts",
+        "lib/rewind/quotes.ts",
+        "components/rewind/ClaimInspector.tsx",
+        "components/rewind/DiscrepancyViewer.tsx"
+      ],
+      "verified_by": [
+        "tests/temporal-evidence-standards.test.mjs",
+        "tests/evidence-engine.test.mjs"
+      ],
+      "tables": [
+        "claim_evidence",
+        "quotes",
+        "media_assets"
+      ],
+      "routes": [
+        "app/quotes/page.tsx"
+      ],
       "sections": [
-        { "anchor": "1-core-distinction-source-vs-evidence-vs-claim", "title": "1. Source vs. Evidence vs. Claim", "summary": "Three-layer separation of provenance, excerpts, and assertions" },
-        { "anchor": "3-direct-vs-inferential-evidence", "title": "3. Direct vs. Inferential Evidence", "summary": "Direct documentation vs inference chains" },
-        { "anchor": "5-preservation-of-contradictory-evidence", "title": "5. Contradictory Evidence", "summary": "Retaining conflicting records transparently" }
+        {
+          "anchor": "1-core-distinction-source-vs-evidence-vs-claim",
+          "title": "1. Source vs. Evidence vs. Claim",
+          "summary": "Three-layer separation of provenance, excerpts, and assertions"
+        },
+        {
+          "anchor": "3-direct-vs-inferential-evidence",
+          "title": "3. Direct vs. Inferential Evidence",
+          "summary": "Direct documentation vs inference chains"
+        },
+        {
+          "anchor": "5-preservation-of-contradictory-evidence",
+          "title": "5. Contradictory Evidence",
+          "summary": "Retaining conflicting records transparently"
+        }
       ],
       "requirements": [
-        { "id": "EVD-STD-001-R01", "title": "Source-Evidence-Claim Separation", "anchor": "1-core-distinction-source-vs-evidence-vs-claim", "verified_by": ["tests/temporal-evidence-standards.test.mjs"] }
+        {
+          "id": "EVD-STD-001-R01",
+          "title": "Source-Evidence-Claim Separation",
+          "anchor": "1-core-distinction-source-vs-evidence-vs-claim",
+          "verified_by": [
+            "tests/temporal-evidence-standards.test.mjs"
+          ]
+        }
       ]
     },
     {
@@ -1153,18 +2511,54 @@
       "implementation_status": "verified",
       "scope": "Claim-level decomposition, controlled claim statuses, epistemic classification, and legal precision",
       "reviewed_at": "2026-12-17",
-      "keywords": ["claims", "facts", "allegations", "assertions", "epistemic", "confidence", "disputed"],
-      "governed_by": ["GOV-RES-001"],
-      "depends_on": ["EVD-STD-001"],
-      "related_to": ["EVD-VER-001", "EVD-COR-001"],
-      "implemented_by": ["lib/rewind/claims.ts", "components/rewind/ClaimInspector.tsx"],
-      "verified_by": ["tests/temporal-evidence-standards.test.mjs", "tests/evidence-engine.test.mjs"],
-      "tables": ["claims", "claim_evidence"],
+      "keywords": [
+        "claims",
+        "facts",
+        "allegations",
+        "assertions",
+        "epistemic",
+        "confidence",
+        "disputed"
+      ],
+      "governed_by": [
+        "GOV-RES-001"
+      ],
+      "depends_on": [
+        "EVD-STD-001"
+      ],
+      "related_to": [
+        "EVD-VER-001",
+        "EVD-COR-001"
+      ],
+      "implemented_by": [
+        "lib/rewind/claims.ts",
+        "components/rewind/ClaimInspector.tsx"
+      ],
+      "verified_by": [
+        "tests/temporal-evidence-standards.test.mjs",
+        "tests/evidence-engine.test.mjs"
+      ],
+      "tables": [
+        "claims",
+        "claim_evidence"
+      ],
       "routes": [],
       "sections": [
-        { "anchor": "1-claim-level-decomposition", "title": "1. Claim-Level Decomposition", "summary": "Breaking event narratives into atomic verifiable claims" },
-        { "anchor": "2-controlled-claim-statuses", "title": "2. Controlled Claim Statuses", "summary": "Default limited confidence and verified/disputed states" },
-        { "anchor": "3-epistemic-classification-fact-assertion-opinion", "title": "3. Epistemic Classification", "summary": "Separating established facts from attributed assertions and opinions" }
+        {
+          "anchor": "1-claim-level-decomposition",
+          "title": "1. Claim-Level Decomposition",
+          "summary": "Breaking event narratives into atomic verifiable claims"
+        },
+        {
+          "anchor": "2-controlled-claim-statuses",
+          "title": "2. Controlled Claim Statuses",
+          "summary": "Default limited confidence and verified/disputed states"
+        },
+        {
+          "anchor": "3-epistemic-classification-fact-assertion-opinion",
+          "title": "3. Epistemic Classification",
+          "summary": "Separating established facts from attributed assertions and opinions"
+        }
       ],
       "requirements": []
     },
@@ -1178,18 +2572,56 @@
       "implementation_status": "verified",
       "scope": "Forensic verification rules, rejection of pseudo-mathematical confidence percentages, corroboration matrix, and workflow",
       "reviewed_at": "2026-12-17",
-      "keywords": ["verification", "corroboration", "confidence", "workflow", "audit"],
-      "governed_by": ["GOV-RES-001"],
-      "depends_on": ["EVD-STD-001", "EVD-CLM-001"],
-      "related_to": ["EVD-POL-001", "ING-PUB-001"],
-      "implemented_by": ["lib/evidence-service.ts", "lib/ingestion/policy-evaluator.ts"],
-      "verified_by": ["tests/temporal-evidence-standards.test.mjs", "tests/evidence-engine.test.mjs"],
-      "tables": ["claims", "event_sources", "review_decisions"],
-      "routes": ["app/admin/evidence/page.tsx"],
+      "keywords": [
+        "verification",
+        "corroboration",
+        "confidence",
+        "workflow",
+        "audit"
+      ],
+      "governed_by": [
+        "GOV-RES-001"
+      ],
+      "depends_on": [
+        "EVD-STD-001",
+        "EVD-CLM-001"
+      ],
+      "related_to": [
+        "EVD-POL-001",
+        "ING-PUB-001"
+      ],
+      "implemented_by": [
+        "lib/evidence-service.ts",
+        "lib/ingestion/policy-evaluator.ts"
+      ],
+      "verified_by": [
+        "tests/temporal-evidence-standards.test.mjs",
+        "tests/evidence-engine.test.mjs"
+      ],
+      "tables": [
+        "claims",
+        "event_sources",
+        "review_decisions"
+      ],
+      "routes": [
+        "app/admin/evidence/page.tsx"
+      ],
       "sections": [
-        { "anchor": "2-rejection-of-pseudo-mathematical-percentages", "title": "2. Rejection of Percentages", "summary": "Qualitative corroboration tiers instead of fabricated percentages" },
-        { "anchor": "3-corroboration-matrix", "title": "3. Corroboration Matrix", "summary": "Independent source count and quality requirements" },
-        { "anchor": "4-verification-workflow", "title": "4. Verification Workflow", "summary": "Stepwise forensic verification protocol" }
+        {
+          "anchor": "2-rejection-of-pseudo-mathematical-percentages",
+          "title": "2. Rejection of Percentages",
+          "summary": "Qualitative corroboration tiers instead of fabricated percentages"
+        },
+        {
+          "anchor": "3-corroboration-matrix",
+          "title": "3. Corroboration Matrix",
+          "summary": "Independent source count and quality requirements"
+        },
+        {
+          "anchor": "4-verification-workflow",
+          "title": "4. Verification Workflow",
+          "summary": "Stepwise forensic verification protocol"
+        }
       ],
       "requirements": []
     },
@@ -1203,17 +2635,228 @@
       "implementation_status": "verified",
       "scope": "Corrigibility, prohibition on silent rewriting, public correction disclosures, and formal dispute workflow",
       "reviewed_at": "2026-12-17",
-      "keywords": ["corrections", "disputes", "contestation", "audit log", "discrepancy"],
-      "governed_by": ["GOV-RES-001"],
-      "depends_on": ["EVD-STD-001", "EVD-CLM-001"],
-      "related_to": ["EVD-VER-001", "EVD-MTH-001"],
-      "implemented_by": ["components/rewind/DiscrepancyViewer.tsx", "lib/ingestion/audit.ts"],
-      "verified_by": ["tests/temporal-evidence-standards.test.mjs", "tests/ui-maps-and-sources.test.mjs"],
-      "tables": ["claims", "audit_log", "review_decisions"],
+      "keywords": [
+        "corrections",
+        "disputes",
+        "contestation",
+        "audit log",
+        "discrepancy"
+      ],
+      "governed_by": [
+        "GOV-RES-001"
+      ],
+      "depends_on": [
+        "EVD-STD-001",
+        "EVD-CLM-001"
+      ],
+      "related_to": [
+        "EVD-VER-001",
+        "EVD-MTH-001"
+      ],
+      "implemented_by": [
+        "components/rewind/DiscrepancyViewer.tsx",
+        "lib/ingestion/audit.ts"
+      ],
+      "verified_by": [
+        "tests/temporal-evidence-standards.test.mjs",
+        "tests/ui-maps-and-sources.test.mjs"
+      ],
+      "tables": [
+        "claims",
+        "audit_log",
+        "review_decisions"
+      ],
       "routes": [],
       "sections": [
-        { "anchor": "2-prohibition-on-silent-rewriting", "title": "2. Prohibition on Silent Rewriting", "summary": "Preserving revision history and audit provenance" },
-        { "anchor": "4-formal-dispute-workflow", "title": "4. Formal Dispute Workflow", "summary": "Recording contested claims and evidentiary adjudications" }
+        {
+          "anchor": "2-prohibition-on-silent-rewriting",
+          "title": "2. Prohibition on Silent Rewriting",
+          "summary": "Preserving revision history and audit provenance"
+        },
+        {
+          "anchor": "4-formal-dispute-workflow",
+          "title": "4. Formal Dispute Workflow",
+          "summary": "Recording contested claims and evidentiary adjudications"
+        }
+      ],
+      "requirements": []
+    },
+    {
+      "id": "DES-SYS-001",
+      "title": "REWiND Design System, Visual Consistency & Viewport Alignment Standard",
+      "path": "docs/architecture/DESIGN_SYSTEM_AND_ALIGNMENT.md",
+      "domain": "design",
+      "authority": "canonical",
+      "status": "accepted",
+      "implementation_status": "verified",
+      "scope": "Forensic Obsidian color palette, WCAG 2.1 AA contrast tokens, 4-quadrant map layout, z-index registry, and page architecture matrix",
+      "reviewed_at": "2026-12-18",
+      "keywords": [
+        "design system",
+        "forensic obsidian",
+        "wcag",
+        "contrast",
+        "z-index",
+        "quadrant",
+        "viewport",
+        "alignment"
+      ],
+      "governed_by": [
+        "GOV-AGT-001"
+      ],
+      "depends_on": [],
+      "related_to": [
+        "DES-A11Y-001",
+        "ARC-GEO-001"
+      ],
+      "implemented_by": [
+        "app/globals.css",
+        "components/rewind/Shell.tsx",
+        "components/rewind/MapGraphic.tsx"
+      ],
+      "verified_by": [
+        "tests/ui-components.test.mjs",
+        "tests/roles-and-offices.test.mjs",
+        "tests/docs-integrity.test.mjs"
+      ],
+      "tables": [],
+      "routes": [
+        "app/roles/page.tsx",
+        "app/places/page.tsx",
+        "app/event/[slug]/page.tsx"
+      ],
+      "sections": [
+        {
+          "anchor": "1-visual-identity--forensic-obsidian-aesthetic",
+          "title": "1. Visual Identity & Forensic Obsidian Aesthetic",
+          "summary": "Surface tokens, WCAG 2.1 AA contrast invariants, and luminous modality colors"
+        },
+        {
+          "anchor": "2-viewport-alignment-quadrant-allocation--z-index-registry",
+          "title": "2. Viewport Alignment, Quadrant Allocation & Z-Index Registry",
+          "summary": "4-quadrant map HUD allocation, z-index layers, and bottom console clamping"
+        },
+        {
+          "anchor": "5-page-feature-architecture--anti-gimmick-legibility-standard",
+          "title": "5. Page Feature Architecture & Anti-Gimmick Legibility Standard",
+          "summary": "Editorial legibility rules and canonical page-by-page feature matrix"
+        }
+      ],
+      "requirements": []
+    },
+    {
+      "id": "ARC-TAX-001",
+      "title": "REWiND Master Taxonomy, Content Logic & System Functions Specification",
+      "path": "docs/standards/TAXONOMY_AND_SYSTEM_FUNCTIONS.md",
+      "domain": "architecture",
+      "authority": "canonical",
+      "status": "accepted",
+      "implementation_status": "verified",
+      "scope": "Controlled vocabularies for events, people, roles/capacities, 4-tier gazetteer, confidence tiers, and 12 core system function contracts",
+      "reviewed_at": "2026-12-18",
+      "keywords": [
+        "taxonomy",
+        "system functions",
+        "event category",
+        "classification",
+        "gazetteer",
+        "offices",
+        "succession"
+      ],
+      "governed_by": [
+        "GOV-AGT-001"
+      ],
+      "depends_on": [],
+      "related_to": [
+        "ARC-SYS-001",
+        "PER-BIO-001",
+        "GEO-LOC-001",
+        "CHR-STD-001"
+      ],
+      "implemented_by": [
+        "lib/rewind/types.ts",
+        "lib/rewind/offices.ts",
+        "lib/rewind/events.ts",
+        "lib/rewind/places.ts",
+        "data/seeds/prominent-offices.ts"
+      ],
+      "verified_by": [
+        "tests/roles-and-offices.test.mjs",
+        "tests/data-integrity.test.mjs",
+        "tests/docs-integrity.test.mjs"
+      ],
+      "tables": [],
+      "routes": [
+        "app/roles/page.tsx",
+        "app/compare/page.tsx"
+      ],
+      "sections": [
+        {
+          "anchor": "1-master-controlled-taxonomies",
+          "title": "1. Master Controlled Taxonomies",
+          "summary": "Event, person, role/capacity, gazetteer, and evidentiary confidence vocabularies"
+        },
+        {
+          "anchor": "2-complete-catalog-of-system-functions--logic-contracts",
+          "title": "2. Complete Catalog of System Functions & Logic Contracts",
+          "summary": "Input-validation-output contracts for all 12 core REWiND subsystems"
+        }
+      ],
+      "requirements": []
+    },
+    {
+      "id": "OPS-IDE-001",
+      "title": "IDE Extensions & MCP Server Setup Guide",
+      "path": "docs/guides/ide-extensions-and-mcp-setup.md",
+      "domain": "operations",
+      "authority": "reference",
+      "status": "accepted",
+      "implementation_status": "verified",
+      "scope": "Workspace IDE extension recommendations, MCP server configuration, and continuous database gap auditing/enrichment commands",
+      "reviewed_at": "2026-12-18",
+      "keywords": [
+        "ide",
+        "vscode",
+        "mcp",
+        "extensions",
+        "enrichment",
+        "audit"
+      ],
+      "governed_by": [
+        "GOV-AGT-001"
+      ],
+      "depends_on": [],
+      "related_to": [
+        "OPS-DEV-001"
+      ],
+      "implemented_by": [
+        ".mcp.json",
+        ".vscode/extensions.json",
+        ".vscode/settings.json",
+        "scripts/audit-database-gaps.ts",
+        "scripts/enrich-database-records.ts"
+      ],
+      "verified_by": [
+        "tests/docs-integrity.test.mjs"
+      ],
+      "tables": [],
+      "routes": [],
+      "sections": [
+        {
+          "anchor": "1-workspace-ide-configuration",
+          "title": "1. Workspace IDE Configuration",
+          "summary": "Recommended vs unwanted IDE extensions for the REWiND workspace"
+        },
+        {
+          "anchor": "2-mcp-server-configuration-read--write-admin--crawling",
+          "title": "2. MCP Server Configuration",
+          "summary": "Configured MCP servers and OAuth linking"
+        },
+        {
+          "anchor": "3-continuous-database-gap-auditing--enrichment",
+          "title": "3. Continuous Database Gap Auditing & Enrichment",
+          "summary": "CLI scripts for database gap detection and enrichment"
+        }
       ],
       "requirements": []
     }

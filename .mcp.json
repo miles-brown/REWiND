@@ -1,8 +1,16 @@
 {
   "mcpServers": {
-    "supabase": {
+    "supabase-rewind": {
       "type": "http",
-      "url": "https://mcp.supabase.com/mcp"
+      "url": "https://mcp.supabase.com/mcp?project_ref=nadbmxfqknnnyuadhdtk&read_only=false"
+    },
+    "vercel": {
+      "type": "http",
+      "url": "https://mcp.vercel.com"
+    },
+    "mapbox": {
+      "type": "http",
+      "url": "https://mcp.mapbox.com/mcp"
     }
   }
 }

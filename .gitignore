@@ -49,3 +49,6 @@ next-env.d.ts
 /scratch/
 # vite / vinext build & SSR cache artifacts
 /.vinext/
+# local database backups and Supabase CLI temp state
+/backups/
+supabase/.temp/

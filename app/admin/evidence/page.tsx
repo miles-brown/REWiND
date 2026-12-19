@@ -58,6 +58,16 @@ interface AuditItem {
   recordedAt: string;
 }
 
+interface ProvisionalEventItem {
+  id: string;
+  slug: string;
+  title: string;
+  startDate: string;
+  verificationStatus: string;
+  publicationLane: string;
+  updatedAt: string | Date;
+}
+
 interface Stats {
   publishedEventsCount: number;
   verifiedClaimsCount: number;
@@ -213,12 +223,43 @@ export default function EvidenceControlConsole() {
   const [stats, setStats] = useState<Stats | null>(null);
   const [queue, setQueue] = useState<CandidateItem[]>([]);
   const [audit, setAudit] = useState<AuditItem[]>([]);
-  const [activeTab, setActiveTab] = useState<"queue" | "duplicates" | "audit" | "standards">("queue");
+  const [provisionalEvents, setProvisionalEvents] = useState<ProvisionalEventItem[]>([]);
+  const [activeTab, setActiveTab] = useState<"queue" | "duplicates" | "provisional" | "audit" | "standards">("queue");
   const [loading, setLoading] = useState(true);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [statusEventLink, setStatusEventLink] = useState<{ id: string; label: string } | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [submittingCandidateId, setSubmittingCandidateId] = useState<string | null>(null);
+  const [verifyingEventIds, setVerifyingEventIds] = useState<Record<string, boolean>>({});
+  const [provisionalPage, setProvisionalPage] = useState(1);
+  const [provisionalQuery, setProvisionalQuery] = useState("");
+  const [provisionalPagination, setProvisionalPagination] = useState<{
+    totalCount: number;
+    page: number;
+    pageSize: number;
+    totalPages: number;
+  }>({ totalCount: 0, page: 1, pageSize: 50, totalPages: 1 });
   const [isIngestingSample, setIsIngestingSample] = useState(false);
+  const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const scheduleBannerDismiss = useCallback((ms = 8000) => {
+    if (bannerTimerRef.current) {
+      clearTimeout(bannerTimerRef.current);
+    }
+    bannerTimerRef.current = setTimeout(() => {
+      setStatusMessage(null);
+      setStatusEventLink(null);
+      bannerTimerRef.current = null;
+    }, ms);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (bannerTimerRef.current) {
+        clearTimeout(bannerTimerRef.current);
+      }
+    };
+  }, []);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [laneFilter, setLaneFilter] = useState<"all" | "auto-publish" | "provisional" | "human-review">("all");
@@ -240,11 +281,18 @@ export default function EvidenceControlConsole() {
     setRejectionReasonInput("");
   }, []);
 
-  const fetchConsoleData = useCallback(async () => {
+  const fetchConsoleData = useCallback(async (opts?: { page?: number; query?: string }) => {
     setLoading(true);
     setErrorMessage(null);
+    const targetPage = opts?.page ?? provisionalPage;
+    const targetQuery = opts?.query ?? provisionalQuery;
     try {
-      const res = await fetch("/api/admin/evidence");
+      const qs = new URLSearchParams({
+        provisionalPage: String(targetPage),
+        provisionalPageSize: "50",
+        ...(targetQuery.trim() ? { provisionalQuery: targetQuery.trim() } : {}),
+      });
+      const res = await fetch(`/api/admin/evidence?${qs.toString()}`);
       if (!res.ok) {
         if (res.status === 401) {
           setErrorMessage("Unauthorized: Admin credentials required to access the evidentiary review console.");
@@ -257,19 +305,23 @@ export default function EvidenceControlConsole() {
       setStats(data.stats);
       setQueue(data.queue || []);
       setAudit(data.audit || []);
+      setProvisionalEvents(data.provisionalEvents || []);
+      if (data.provisionalPagination) {
+        setProvisionalPagination(data.provisionalPagination);
+      }
     } catch (err) {
       console.error("Failed to fetch evidence console data:", err);
       setErrorMessage("Network error: Unable to connect to evidentiary engine API.");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [provisionalPage, provisionalQuery]);
 
   useEffect(() => {
     let ignore = false;
     async function loadInitial() {
       try {
-        const res = await fetch("/api/admin/evidence");
+        const res = await fetch("/api/admin/evidence?provisionalPage=1&provisionalPageSize=50");
         if (!res.ok) {
           if (!ignore) {
             setErrorMessage(`Failed to fetch initial evidence data (HTTP ${res.status}).`);
@@ -282,6 +334,10 @@ export default function EvidenceControlConsole() {
           setStats(data.stats);
           setQueue(data.queue || []);
           setAudit(data.audit || []);
+          setProvisionalEvents(data.provisionalEvents || []);
+          if (data.provisionalPagination) {
+            setProvisionalPagination(data.provisionalPagination);
+          }
           setLoading(false);
         }
       } catch (err) {
@@ -377,11 +433,25 @@ export default function EvidenceControlConsole() {
 
       const data = await res.json();
       if (res.ok && data.success) {
+        const statusDetail =
+          data.verificationStatus === "provisional"
+            ? data.promotionSkippedReason === "candidate-target-mismatch"
+              ? " (provisional — candidate did not match target event identity)"
+              : data.verificationReason === "missing-verified-fetch"
+                ? " (provisional — awaiting verified locator fetch)"
+                : " (provisional)"
+            : data.verificationStatus === "verified"
+              ? " (verified)"
+              : "";
+        const publishedId = data.eventId || data.targetEventId || null;
+        const publishedSlug = data.eventSlug || publishedId;
+        const eventNote = publishedId ? ` [Event ID: ${publishedId}]` : "";
         const actionLabel = action === "approve" ? "approved & published" : action === "merge" ? "merged into canonical record" : "rejected";
-        setStatusMessage(`Candidate record ${candidateId} successfully ${actionLabel}.`);
+        setStatusMessage(`Candidate record ${candidateId} successfully ${actionLabel}${eventNote}${statusDetail}.`);
+        setStatusEventLink(publishedSlug ? { id: publishedSlug, label: `/event/${publishedSlug}` } : null);
         closeRejectionModal();
         fetchConsoleData();
-        setTimeout(() => setStatusMessage(null), 5000);
+        scheduleBannerDismiss(8000);
       } else {
         setErrorMessage(`Action failed: ${data.error || "Unknown error"}`);
       }
@@ -393,9 +463,49 @@ export default function EvidenceControlConsole() {
     }
   }
 
+  async function handleVerifyProvisionalEvent(eventId: string, eventSlug?: string) {
+    setVerifyingEventIds((prev) => ({ ...prev, [eventId]: true }));
+    setErrorMessage(null);
+    try {
+      const res = await fetch("/api/admin/evidence", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "verify_event", eventId }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        const targetSlug = data.eventSlug || eventSlug || eventId;
+        setStatusMessage(
+          data.alreadyVerified
+            ? `Event ${eventId} was already verified.`
+            : `Event ${eventId} certified as verified via primary fetch proof.`
+        );
+        setStatusEventLink({ id: targetSlug, label: `/event/${targetSlug}` });
+        fetchConsoleData();
+        scheduleBannerDismiss(8000);
+      } else {
+        setErrorMessage(`Recheck verification failed for ${eventId}: ${data.error || "Unknown error"}`);
+      }
+    } catch (err) {
+      console.error("Verify event error:", err);
+      setErrorMessage("Network error: Unable to submit event verification check.");
+    } finally {
+      setVerifyingEventIds((prev) => {
+        const next = { ...prev };
+        delete next[eventId];
+        return next;
+      });
+    }
+  }
+
   async function handleIngestSampleStream() {
     setIsIngestingSample(true);
+    if (bannerTimerRef.current) {
+      clearTimeout(bannerTimerRef.current);
+      bannerTimerRef.current = null;
+    }
     setStatusMessage(null);
+    setStatusEventLink(null);
     setErrorMessage(null);
     try {
       const res = await fetch("/api/admin/evidence", {
@@ -406,8 +516,9 @@ export default function EvidenceControlConsole() {
       const data = await res.json();
       if (res.ok && data.success) {
         setStatusMessage("Autonomous Ingestion Stream: New candidate dossier generated and routed to review queue.");
+        setStatusEventLink(null);
         fetchConsoleData();
-        setTimeout(() => setStatusMessage(null), 5000);
+        scheduleBannerDismiss(5000);
       } else {
         setErrorMessage(`Failed to ingest sample stream: ${data.error || "Unknown error"}`);
       }
@@ -478,7 +589,7 @@ export default function EvidenceControlConsole() {
     return list.sort((a, b) => (b.duplicateSimilarity || 0) - (a.duplicateSimilarity || 0));
   }, [filteredQueue]);
 
-  const tabList = ["queue", "duplicates", "audit", "standards"] as const;
+  const tabList = ["queue", "duplicates", "provisional", "audit", "standards"] as const;
   function handleTabKeyDown(e: React.KeyboardEvent<HTMLElement>) {
     const currentIndex = tabList.indexOf(activeTab);
     if (currentIndex === -1) return;
@@ -548,7 +659,7 @@ export default function EvidenceControlConsole() {
             <button
               type="button"
               className="refresh-btn"
-              onClick={fetchConsoleData}
+              onClick={() => void fetchConsoleData()}
               disabled={loading}
               title="Refresh Telemetry & Queues"
             >
@@ -582,8 +693,16 @@ export default function EvidenceControlConsole() {
             <CheckCircle2 size={18} />
             <div className="banner-content">
               <b>Operation Logged:</b> {statusMessage}
+              {statusEventLink && (
+                <>
+                  {" "}
+                  <Link href={statusEventLink.label} className="underline font-semibold">
+                    Open Event ({statusEventLink.id})
+                  </Link>
+                </>
+              )}
             </div>
-            <button type="button" onClick={() => setStatusMessage(null)} className="banner-close-btn" aria-label="Dismiss status">
+            <button type="button" onClick={() => { setStatusMessage(null); setStatusEventLink(null); }} className="banner-close-btn" aria-label="Dismiss status">
               <X size={15} />
             </button>
           </div>
@@ -765,6 +884,21 @@ export default function EvidenceControlConsole() {
           <button
             type="button"
             role="tab"
+            id="tab-provisional"
+            tabIndex={activeTab === "provisional" ? 0 : -1}
+            aria-selected={activeTab === "provisional"}
+            aria-controls="tabpanel-provisional"
+            className={`console-tab-btn ${activeTab === "provisional" ? "active" : ""}`}
+            onClick={() => setActiveTab("provisional")}
+          >
+            <AlertTriangle size={15} />
+            <span>Provisional Events</span>
+            <span className="tab-pill warning">{provisionalEvents.length}</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
             id="tab-audit"
             tabIndex={activeTab === "audit" ? 0 : -1}
             aria-selected={activeTab === "audit"}
@@ -816,7 +950,7 @@ export default function EvidenceControlConsole() {
                     <Sparkles size={14} />
                     <span>Load Sample Ingestion Stream</span>
                   </button>
-                  <button type="button" className="refresh-btn" onClick={fetchConsoleData}>
+                  <button type="button" className="refresh-btn" onClick={() => void fetchConsoleData()}>
                     <RefreshCw size={14} />
                     <span>Recheck Ingestion Stream</span>
                   </button>
@@ -1133,7 +1267,140 @@ export default function EvidenceControlConsole() {
           </section>
         )}
 
-        {/* TAB 3: PROVENANCE AUDIT LEDGER */}
+        {/* TAB 3: PROVISIONAL EVENTS RECHECK */}
+        {activeTab === "provisional" && (
+          <section id="tabpanel-provisional" role="tabpanel" aria-labelledby="tab-provisional" className="console-tab-stage">
+            <div className="audit-ledger-card">
+              <div className="ledger-header">
+                <div>
+                  <h3>Provisional Published Events</h3>
+                  <p>
+                    Published events awaiting verified Tier-A HTTP fetch proof. Once fetch evidence is recorded,
+                    recheck verification here to certify them to verified status.
+                  </p>
+                </div>
+                <div className="ledger-badge">
+                  <span>{provisionalPagination.totalCount || provisionalEvents.length} Provisional</span>
+                </div>
+              </div>
+
+              <div className="console-filter-row" style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap", padding: "0.75rem 1rem", borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
+                <input
+                  type="search"
+                  aria-label="Search provisional events by ID, slug, or title"
+                  placeholder="Filter by event ID, slug, or title..."
+                  value={provisionalQuery}
+                  onChange={(e) => setProvisionalQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      setProvisionalPage(1);
+                      fetchConsoleData({ page: 1, query: provisionalQuery });
+                    }
+                  }}
+                  style={{ flex: "1 1 240px", padding: "0.45rem 0.7rem", borderRadius: "6px", background: "rgba(15,23,42,0.8)", border: "1px solid rgba(255,255,255,0.16)", color: "#f8fafc" }}
+                />
+                <button
+                  type="button"
+                  className="inspect-cell-btn"
+                  onClick={() => {
+                    setProvisionalPage(1);
+                    fetchConsoleData({ page: 1, query: provisionalQuery });
+                  }}
+                >
+                  Search
+                </button>
+              </div>
+
+              <div className="audit-table-wrapper">
+                <table className="forensic-audit-table" aria-label="Provisional Published Events">
+                  <thead>
+                    <tr>
+                      <th scope="col">Date</th>
+                      <th scope="col">Event</th>
+                      <th scope="col">Event ID</th>
+                      <th scope="col">Lane</th>
+                      <th scope="col">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {provisionalEvents.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="empty-table-cell">
+                          No provisional published events currently awaiting verification.
+                        </td>
+                      </tr>
+                    ) : (
+                      provisionalEvents.map((evt) => (
+                        <tr key={evt.id}>
+                          <td className="time-col">
+                            <time dateTime={evt.startDate}>{evt.startDate}</time>
+                          </td>
+                          <td>
+                            <Link href={`/event/${evt.slug}`} className="underline font-semibold">
+                              {evt.title}
+                            </Link>
+                          </td>
+                          <td className="target-col">
+                            <code>{evt.id}</code>
+                          </td>
+                          <td>
+                            <span className="lane-badge provisional">{evt.publicationLane.toUpperCase()}</span>
+                          </td>
+                          <td className="action-col">
+                            <button
+                              type="button"
+                              className="inspect-cell-btn"
+                              disabled={Boolean(verifyingEventIds[evt.id])}
+                              onClick={() => handleVerifyProvisionalEvent(evt.id, evt.slug)}
+                            >
+                              <ShieldCheck size={13} />
+                              <span>{verifyingEventIds[evt.id] ? "Checking..." : "Recheck Verification"}</span>
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              {provisionalPagination.totalPages > 1 && (
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0.75rem 1rem", borderTop: "1px solid rgba(255,255,255,0.08)" }}>
+                  <span style={{ fontSize: "0.8rem", color: "#cbd5e1" }}>
+                    Page {provisionalPagination.page} of {provisionalPagination.totalPages} ({provisionalPagination.totalCount} total)
+                  </span>
+                  <div style={{ display: "flex", gap: "0.5rem" }}>
+                    <button
+                      type="button"
+                      className="inspect-cell-btn"
+                      disabled={provisionalPagination.page <= 1}
+                      onClick={() => {
+                        const prev = Math.max(1, provisionalPagination.page - 1);
+                        setProvisionalPage(prev);
+                        fetchConsoleData({ page: prev, query: provisionalQuery });
+                      }}
+                    >
+                      Previous
+                    </button>
+                    <button
+                      type="button"
+                      className="inspect-cell-btn"
+                      disabled={provisionalPagination.page >= provisionalPagination.totalPages}
+                      onClick={() => {
+                        const next = Math.min(provisionalPagination.totalPages, provisionalPagination.page + 1);
+                        setProvisionalPage(next);
+                        fetchConsoleData({ page: next, query: provisionalQuery });
+                      }}
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
+        {/* TAB 4: PROVENANCE AUDIT LEDGER */}
         {activeTab === "audit" && (
           <section id="tabpanel-audit" role="tabpanel" aria-labelledby="tab-audit" className="console-tab-stage">
             <div className="audit-ledger-card">

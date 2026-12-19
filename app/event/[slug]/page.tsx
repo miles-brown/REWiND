@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ArrowRight, CalendarClock, CheckCircle2, CircleDashed, ExternalLink, FileText, MapPin, UsersRound } from "lucide-react";
-import { getEventBySlug, getAdjacentEvents, getSourcesByIds, formatTimelineDate, isStandardIsoDate, evaluateQueryResult, formatEventVenue, sortParticipantsByPrecedence, isRemoteParticipant, formatRemoteAppearanceLabel } from "@/lib/rewind";
+import { getEventBySlug, getAdjacentEvents, getSourcesByIds, formatTimelineDate, isStandardIsoDate, evaluateQueryResult, sortParticipantsByPrecedence, isRemoteParticipant, formatRemoteAppearanceLabel } from "@/lib/rewind";
+import { formatEventVenue, resolveEventDisplayLocation } from "@/lib/rewind/utils";
 import { MapGraphic } from "@/components/rewind/MapGraphic";
 import { EventActions } from "@/components/rewind/EventActions";
 import { TemporalBadge } from "@/components/rewind/TemporalBadge";
@@ -40,7 +41,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
           }}
         >
           <h2>Event record temporarily unavailable</h2>
-          <p style={{ color: "var(--muted, #64748b)", marginTop: "0.5rem" }}>
+          <p style={{ color: "var(--text-muted, #94a3b8)", marginTop: "0.5rem" }}>
             {error}
           </p>
           <div style={{ marginTop: "1.5rem" }}>
@@ -71,6 +72,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
     : undefined;
 
   const participants = event.participants || [];
+  const displayLocation = resolveEventDisplayLocation(event);
 
   return (
     <div className="page-shell event-page">
@@ -131,8 +133,12 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
           </div>
           <div>
             <dt><MapPin size={16} /> Location</dt>
-            <dd>{formatEventVenue(event)}</dd>
-            <small>{event.country}</small>
+            <dd>{displayLocation.primaryVenueLabel}</dd>
+            <small>
+              {event.country}
+              {event.locationIsFallback ? " (fallback location — explicit address unavailable)" : ""}
+              {displayLocation.linkedVenueLabel ? ` · Linked venue: ${displayLocation.linkedVenueLabel}` : ""}
+            </small>
           </div>
           <div>
             <dt><UsersRound size={16} /> Participants</dt>
@@ -158,13 +164,32 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
           <section>
             <span className="eyebrow">LOCATION</span>
             <h2>Documented position</h2>
-            <ErrorBoundary sectionName="Map Graphic">
-              <MapGraphic events={[event]} selected={event.id} />
-            </ErrorBoundary>
-            <p className="precision-note">
-              Coordinates represent the {event.locationPrecision || "venue"} supported by the evidence.
-              They are not a claim of exact movement within the surrounding period.
-            </p>
+            {event.latitude == null || event.longitude == null ? (
+              <p className="precision-note" role="status">
+                {event.locationIsFallback
+                  ? `Fallback location displayed (${displayLocation.primaryVenueLabel}). Coordinates are withheld because the explicit address record could not be loaded.`
+                  : `Documented position: ${displayLocation.primaryVenueLabel}. Map coordinates are not yet recorded for this event.`}
+              </p>
+            ) : (
+              <>
+                <ErrorBoundary sectionName="Map Graphic">
+                  <MapGraphic
+                    events={[
+                      displayLocation.primaryVenueLabel !== formatEventVenue(event)
+                        ? { ...event, venueName: displayLocation.primaryVenueLabel, subvenue: undefined }
+                        : event,
+                    ]}
+                    selected={event.id}
+                  />
+                </ErrorBoundary>
+                <p className="precision-note">
+                  {event.locationIsFallback
+                    ? `Coordinates represent the fallback ${event.locationPrecision || "venue"} (${displayLocation.primaryVenueLabel}) because the explicit address record could not be loaded.`
+                    : `Coordinates represent the ${event.locationPrecision || "venue"} supported by the evidence.`}
+                  {" "}They are not a claim of exact movement within the surrounding period.
+                </p>
+              </>
+            )}
           </section>
 
           <section>

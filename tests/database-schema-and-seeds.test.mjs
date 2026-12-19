@@ -230,7 +230,8 @@ test("verifies PR 33 Codex review fixes: MCP config, milestone date NOT NULL, Pl
 
   // 1. .mcp.json has type: http
   const mcpConfig = JSON.parse(fs.readFileSync(".mcp.json", "utf8"));
-  assert.equal(mcpConfig.mcpServers?.supabase?.type, "http", ".mcp.json supabase server must specify type: http");
+  const supabaseMcp = mcpConfig.mcpServers?.["supabase-rewind"] ?? mcpConfig.mcpServers?.supabase;
+  assert.equal(supabaseMcp?.type, "http", ".mcp.json supabase server must specify type: http");
 
   // 2. Migration SQL person_milestones.date NOT NULL
   const migrationSql = fs.readFileSync("supabase/migrations/20260904040000_schema_perfection_and_travel_corridors.sql", "utf8");

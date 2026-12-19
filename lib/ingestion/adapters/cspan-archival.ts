@@ -1,4 +1,4 @@
-import type { RawEvidenceItem, ExtractedCandidateEvent } from "../types";
+import type { RawEvidenceItem, ExtractedCandidateEvent, SourceFetchResult } from "../types";
 import { processCandidateEvent } from "../pipeline";
 
 export interface CSPANProgramRecord {
@@ -13,6 +13,7 @@ export interface CSPANProgramRecord {
   summary: string;
   url: string;
   keyExcerpt: string;
+  fetchResult?: SourceFetchResult;
 }
 
 function parseLocation(locStr: string): { city: string; country: string; latitude?: number; longitude?: number } {
@@ -57,9 +58,10 @@ export function ingestCSPANRecording(rec: CSPANProgramRecord) {
     publisher: "C-SPAN Video Archive",
     sourceType: "broadcast-video",
     sourceTier: "tier-a",
-    url: rec.url,
+    url: rec.url || rec.fetchResult?.requestedUrl || rec.fetchResult?.url,
     rawText: rec.keyExcerpt,
     fetchedAt: new Date().toISOString(),
+    ...(rec.fetchResult ? { fetchResult: rec.fetchResult } : {}),
   };
 
   const loc = parseLocation(rec.location);

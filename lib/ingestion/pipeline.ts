@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { getRelationalStore, getDb } from "@/lib/db/client";
 import * as schema from "@/db/schema";
-import { eq, and, or, sql, ilike } from "drizzle-orm";
+import { eq, and, or, sql, ilike, isNull } from "drizzle-orm";
 import {
   ExtractedCandidateEventSchema,
   type ExtractedCandidateEvent,
@@ -24,18 +24,110 @@ import {
   calculateEventFingerprint,
   findDuplicateEvent,
   findDuplicateEventAsync,
-  tokenSimilarity,
 } from "./deduplicate";
 import { evaluatePublicationPolicy } from "./policy-evaluator";
+import {
+  candidateDescribesTargetEvent,
+  EMPTY_SHA256_HEX,
+  fetchedDocumentCorroboratesCandidate,
+  FETCH_PROVENANCE_VERIFIED_HTTP,
+  hasHardEventIdentityConflict,
+  isQualifyingPrimaryVerificationSource,
+  isValidatedLocatorRedirect,
+  normalizeHttpLocator,
+  SHA256_HEX_RE,
+} from "./source-verification";
 import {
   recordAuditEvent,
   recordAuditEventInTransaction,
   recordAuditEventStoreOnly,
 } from "./audit";
 
+interface VerifiedFetchPayload {
+  sourceId: string;
+  url: string;
+  requestedUrl: string | null;
+  sha256: string;
+  httpStatus: number;
+  rawContent: string | null;
+  bodyOmittedForMemory?: boolean;
+  contentType: string;
+  fetchProvenance: string;
+  fetchedAt: Date;
+}
+
+/**
+ * Builds a source_fetches row strictly from an explicit HTTP fetch result.
+ * Manual excerpts supplied via `rawText` / `manualExcerpt` never serve as the
+ * HTTP response body or hash input and never synthesize a fetch record.
+ */
+function buildVerifiedFetchRecord(source: RawEvidenceItem): VerifiedFetchPayload | null {
+  const fetchRes = source.fetchResult;
+  if (!fetchRes) return null;
+  const locator = normalizeHttpLocator(fetchRes.url);
+  if (!locator) return null;
+  const requestedUrl = normalizeHttpLocator(fetchRes.requestedUrl) || null;
+  const rawContent = typeof fetchRes.rawContent === "string" ? fetchRes.rawContent : null;
+  let sha256 = "";
+  if (rawContent !== null) {
+    const computed = createHash("sha256").update(rawContent).digest("hex");
+    if (fetchRes.sha256) {
+      const supplied = fetchRes.sha256.trim().toLowerCase();
+      if (!SHA256_HEX_RE.test(supplied) || supplied !== computed) {
+        return null;
+      }
+    }
+    sha256 = computed;
+  } else if (fetchRes.sha256 && SHA256_HEX_RE.test(fetchRes.sha256.trim())) {
+    sha256 = fetchRes.sha256.trim().toLowerCase();
+  }
+  if (!sha256) return null;
+  const fetchedAtRaw = fetchRes.fetchedAt || source.fetchedAt;
+  const parsedDate = fetchedAtRaw ? new Date(fetchedAtRaw) : new Date();
+  return {
+    sourceId: source.sourceId,
+    url: locator,
+    requestedUrl,
+    sha256,
+    httpStatus: fetchRes.httpStatus,
+    rawContent,
+    ...(fetchRes.bodyOmittedForMemory ? { bodyOmittedForMemory: true } : {}),
+    contentType: fetchRes.contentType || "text/plain",
+    fetchProvenance: FETCH_PROVENANCE_VERIFIED_HTTP,
+    fetchedAt: Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate,
+  };
+}
+
+function resolveValidatedRetryLocator(
+  source: RawEvidenceItem,
+  verifiedFetchRecord: VerifiedFetchPayload | null
+): string | null {
+  if (!verifiedFetchRecord) return null;
+  if (
+    verifiedFetchRecord.httpStatus < 200 ||
+    verifiedFetchRecord.httpStatus >= 300 ||
+    verifiedFetchRecord.httpStatus === 204 ||
+    verifiedFetchRecord.sha256.toLowerCase() === EMPTY_SHA256_HEX
+  ) {
+    return null;
+  }
+  const sourceLocator = normalizeHttpLocator(source.url);
+  const reqLocator = verifiedFetchRecord.requestedUrl;
+  const finalLocator = verifiedFetchRecord.url;
+  if (reqLocator && reqLocator !== finalLocator) {
+    if (isValidatedLocatorRedirect(reqLocator, finalLocator)) {
+      return sourceLocator === reqLocator && source.url ? source.url.trim() : reqLocator;
+    }
+    return null;
+  }
+  if (sourceLocator && sourceLocator === finalLocator && source.url) {
+    return source.url.trim();
+  }
+  return finalLocator;
+}
+
 /**
  * Generates a collision-resistant deterministic slug for an event.
- * Incorporates date, participant IDs, event type, city, and a title hash
  * so distinct same-day events for the same participants do not collide.
  */
 export function deriveEventSlug(
@@ -117,7 +209,7 @@ export function processCandidateEvent(
   let publishedEventId: string | undefined;
   let auditPromise: Promise<unknown> | undefined;
 
-  // 7. Ensure Source is Registered in Memory Store
+  // 7. Ensure Source (and real fetch provenance if fetched) is Registered in Memory Store
   if (!existingSource) {
     existingSource = {
       id: source.sourceId,
@@ -131,13 +223,70 @@ export function processCandidateEvent(
       // Do not copy the event date; source publication date is unknown unless explicitly supplied.
       publicationDate: null,
       trustScore: source.sourceTier === "tier-a" ? 1.0 : source.sourceTier === "tier-b" ? 0.9 : 0.8,
+      sourceLevel: null,
+      independenceStatus: null,
+      derivedFromSourceId: null,
+      sourceQuality: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
     };
     store.sources.push(existingSource);
   }
 
+  const verifiedFetchRecord = buildVerifiedFetchRecord(source);
+  const validatedRetryLocator = resolveValidatedRetryLocator(source, verifiedFetchRecord);
+  const hasDemonstratedFetchConflict = Boolean(
+    verifiedFetchRecord &&
+      !verifiedFetchRecord.bodyOmittedForMemory &&
+      typeof verifiedFetchRecord.rawContent === "string" &&
+      !fetchedDocumentCorroboratesCandidate(verifiedFetchRecord, candidate, source.rawText)
+  );
+  if (!db && existingSource && !normalizeHttpLocator(existingSource.url) && validatedRetryLocator) {
+    existingSource.url = validatedRetryLocator;
+  }
+
+  // Route demonstrated primary-evidence conflicts to human review before creating public records
+  let effectivePolicy = policy;
+  if (!deduplication.isDuplicate && hasDemonstratedFetchConflict && (policy.lane === "auto-publish" || policy.lane === "provisional")) {
+    effectivePolicy = {
+      lane: "human-review",
+      ruleId: "REW-POL-EVIDENCE-CONFLICT",
+      reason: "Fetched primary document conflicts with candidate metadata; held for human editorial review.",
+      isEligible: false,
+    };
+  }
+  if (!db && verifiedFetchRecord) {
+    if (!Array.isArray(store.sourceFetches)) {
+      store.sourceFetches = [];
+    }
+    const alreadyFetched = store.sourceFetches.some(
+      (f) =>
+        f.sourceId === verifiedFetchRecord.sourceId &&
+        (normalizeHttpLocator(f.url) || f.url) === verifiedFetchRecord.url &&
+        (normalizeHttpLocator(f.requestedUrl) || null) === verifiedFetchRecord.requestedUrl &&
+        f.httpStatus === verifiedFetchRecord.httpStatus &&
+        f.sha256 === verifiedFetchRecord.sha256 &&
+        f.fetchProvenance === verifiedFetchRecord.fetchProvenance
+    );
+    if (!alreadyFetched) {
+      store.sourceFetches.push({
+        id: store.sourceFetches.length + 1,
+        sourceId: verifiedFetchRecord.sourceId,
+        url: verifiedFetchRecord.url,
+        requestedUrl: verifiedFetchRecord.requestedUrl,
+        sha256: verifiedFetchRecord.sha256,
+        httpStatus: verifiedFetchRecord.httpStatus,
+        rawContent: verifiedFetchRecord.rawContent,
+        contentType: verifiedFetchRecord.contentType,
+        fetchProvenance: verifiedFetchRecord.fetchProvenance,
+        fetchedAt: verifiedFetchRecord.fetchedAt,
+      });
+    }
+  }
+
   // 7. Action Based on Policy Lane (In-Memory Store only when db is absent)
   if (!db) {
-    if (policy.lane === "auto-publish" || policy.lane === "provisional") {
+    if (effectivePolicy.lane === "auto-publish" || effectivePolicy.lane === "provisional") {
       if (deduplication.isDuplicate && deduplication.matchedEventId) {
         // MERGE PATH: Attach additional evidence and claims to existing event
         publishedEventId = deduplication.matchedEventId;
@@ -176,24 +325,94 @@ export function processCandidateEvent(
             supportingExcerpt: clm.supportingExcerpt || null,
             contradictsClaimId: null,
             contestationNotes: null,
+            legalStatus: null,
+            isAttributedOnly: false,
+            attributionSpeakerId: null,
+            createdAt: new Date(),
           });
         });
 
-        // Merge participant identity into existing in-memory event if present
+        // Merge participant identity into existing in-memory event if present and adopt verified fetch evidence
         const targetEvent = store.events.find((e) => e.id === publishedEventId);
+        let memPromotedConfidence: number | null = null;
         if (targetEvent) {
+          const targetPlace = targetEvent.placeId
+            ? store.places.find((p) => p.id === targetEvent.placeId)
+            : undefined;
+          const memCandidateParticipants =
+            deduplication.resolvedCandidateParticipants ??
+            candidate.participants.map((p, idx) => ({
+              personId: entityResolutions[idx]?.personId ?? null,
+              name: p.name,
+            }));
+          const describesTarget = candidateDescribesTargetEvent({
+            candidate: {
+              suggestedTitle: candidate.title,
+              suggestedDate: candidate.startDate,
+              suggestedPlace: `${candidate.venue}, ${candidate.city}, ${candidate.country}`,
+            },
+            data: candidate as unknown as Record<string, unknown>,
+            targetEvent,
+            targetCity: targetPlace?.city || null,
+            targetCountry: targetPlace?.country || null,
+            targetVenue: targetPlace?.venue || null,
+            targetVenueId: targetEvent.venueId || null,
+            targetSubvenue: targetEvent.subvenue || null,
+            candidateCity: candidate.city,
+            candidateCountry: candidate.country,
+            candidateVenue: candidate.venue,
+            candidateSubvenue: candidate.subvenue || null,
+            candidateParticipants: memCandidateParticipants,
+            targetParticipants: (targetEvent.participants || []).filter((ep) => !ep.fromMismatchedMerge),
+            strictAutoPromotion: true,
+          });
+          const memFetches = (store.sourceFetches || []).filter((f) => f.sourceId === source.sourceId);
+          const hasCorroboratingFetch = memFetches.some(
+            (f) =>
+              isQualifyingPrimaryVerificationSource(existingSource, [f]) &&
+              fetchedDocumentCorroboratesCandidate(f, candidate, source.rawText)
+          );
+          const memLinkEligible = describesTarget && hasCorroboratingFetch && !hasDemonstratedFetchConflict;
+          if (targetEvent.verificationStatus === "provisional" && memLinkEligible) {
+            memPromotedConfidence = Math.max(targetEvent.confidenceScore ?? 0, 0.98);
+            targetEvent.verificationStatus = "verified";
+            targetEvent.confidenceScore = memPromotedConfidence;
+            targetEvent.updatedAt = new Date();
+          }
+          if (!Array.isArray(targetEvent.sourceIds)) {
+            targetEvent.sourceIds = [];
+          }
+          if (!targetEvent.sourceIds.includes(source.sourceId)) {
+            targetEvent.sourceIds.push(source.sourceId);
+          }
+          if (memLinkEligible) {
+            if (!Array.isArray(targetEvent.verificationEligibleSourceIds)) {
+              targetEvent.verificationEligibleSourceIds = [];
+            }
+            if (!targetEvent.verificationEligibleSourceIds.includes(source.sourceId)) {
+              targetEvent.verificationEligibleSourceIds.push(source.sourceId);
+            }
+          }
           if (!Array.isArray(targetEvent.participants)) {
             targetEvent.participants = [];
           }
           candidate.participants.forEach((p, idx) => {
             const pId = entityResolutions[idx]?.personId || resolveEntity(p.name).personId;
-            if (!targetEvent.participants!.some((ep) => ep.personId === pId || (ep.name && ep.name.toLowerCase() === p.name.toLowerCase()))) {
+            const existingPart = targetEvent.participants!.find(
+              (ep) => ep.personId === pId || (ep.name && ep.name.toLowerCase() === p.name.toLowerCase())
+            );
+            if (!existingPart) {
               targetEvent.participants!.push({
                 personId: pId,
                 name: p.name,
                 role: p.role,
                 presenceMode: p.presenceMode || "physical",
+                ...(describesTarget ? {} : { fromMismatchedMerge: true }),
               });
+            } else if (describesTarget && existingPart.fromMismatchedMerge) {
+              existingPart.role = p.role;
+              existingPart.presenceMode = p.presenceMode || "physical";
+              delete existingPart.fromMismatchedMerge;
             }
           });
         }
@@ -211,6 +430,22 @@ export function processCandidateEvent(
           candidateId
         );
         auditPromise.catch(() => {});
+        if (memPromotedConfidence !== null) {
+          const promoteAuditPromise = recordAuditEvent(
+            "verified-promoted",
+            "REW-VER-AUTO-PROMOTE",
+            {
+              matchedEventId: publishedEventId,
+              sourceId: source.sourceId,
+              previousVerificationStatus: "provisional",
+              verificationStatus: "verified",
+              confidenceScore: memPromotedConfidence,
+            },
+            publishedEventId,
+            candidateId
+          );
+          promoteAuditPromise.catch(() => {});
+        }
       } else {
         // NEW EVENT PATH: Create new verified/provisional record
         const resolvedPlaceId =
@@ -255,6 +490,16 @@ export function processCandidateEvent(
           eventSlug = `${baseSlug}-${collisionIdx++}`;
         }
         publishedEventId = eventSlug;
+
+        const newEventMemFetches = (store.sourceFetches || []).filter((f) => f.sourceId === source.sourceId);
+        const hasCorroboratingNewEventFetch =
+          !hasDemonstratedFetchConflict &&
+          newEventMemFetches.some(
+            (f) =>
+              isQualifyingPrimaryVerificationSource(existingSource, [f]) &&
+              fetchedDocumentCorroboratesCandidate(f, candidate, source.rawText)
+          );
+        const newEventVerified = effectivePolicy.lane === "auto-publish" && hasCorroboratingNewEventFetch;
 
         store.events.push({
           id: eventSlug,
@@ -303,12 +548,14 @@ export function processCandidateEvent(
           venueId: null,
           subvenue: candidate.subvenue || null,
           addressId: null,
-          verificationStatus: policy.lane === "auto-publish" ? "verified" : "provisional",
-          confidenceScore: policy.lane === "auto-publish" ? 0.98 : 0.5,
+          verificationStatus: newEventVerified ? "verified" : "provisional",
+          confidenceScore: newEventVerified ? 0.98 : 0.5,
           publicationStatus: "published",
-          publicationLane: policy.lane,
+          publicationLane: effectivePolicy.lane,
           significanceScore: 85,
           embedding: null,
+          sourceIds: [source.sourceId],
+          verificationEligibleSourceIds: hasCorroboratingNewEventFetch ? [source.sourceId] : [],
           participants: candidate.participants.map((p, idx) => ({
             personId: entityResolutions[idx]?.personId || resolveEntity(p.name).personId,
             name: p.name,
@@ -333,12 +580,16 @@ export function processCandidateEvent(
             claimedTime: clm.claimedTime || null,
             claimedVenue: clm.claimedVenue || null,
             sourceId: source.sourceId,
-            confidence: policy.lane === "auto-publish" ? "confirmed" : "limited",
-            claimStatus: policy.lane === "auto-publish" ? "ESTABLISHED" : "PROVISIONAL",
-            epistemicClass: policy.lane === "auto-publish" ? "documented fact" : "attributed assertion",
+            confidence: newEventVerified ? "confirmed" : "limited",
+            claimStatus: newEventVerified ? "ESTABLISHED" : "PROVISIONAL",
+            epistemicClass: newEventVerified ? "documented fact" : "attributed assertion",
             supportingExcerpt: clm.supportingExcerpt || null,
             contradictsClaimId: null,
             contestationNotes: null,
+            legalStatus: null,
+            isAttributedOnly: false,
+            attributionSpeakerId: null,
+            createdAt: new Date(),
           });
         });
 
@@ -355,18 +606,19 @@ export function processCandidateEvent(
               language: "en",
               sourceId: source.sourceId,
               timestampInMedia: null,
+              createdAt: new Date(),
             });
           });
         }
 
         auditPromise = recordAuditEvent(
           "auto-published",
-          policy.ruleId,
+          effectivePolicy.ruleId,
           {
             eventId: eventSlug,
             sourceId: source.sourceId,
             sourceTier: source.sourceTier,
-            lane: policy.lane,
+            lane: effectivePolicy.lane,
           },
           eventSlug,
           candidateId
@@ -384,10 +636,10 @@ export function processCandidateEvent(
         const syncResult: IngestionResult = {
           candidateId: existingPending.id,
           fingerprint,
-          lane: policy.lane,
+          lane: effectivePolicy.lane,
           publishedEventId: undefined,
           deduplication,
-          policy,
+          policy: effectivePolicy,
           auditId: auditEntry ? auditEntry.id : 0,
         };
         return Object.assign(Promise.resolve(syncResult), syncResult);
@@ -404,7 +656,7 @@ export function processCandidateEvent(
           suggestedPlace: `${candidate.venue}, ${candidate.city}, ${candidate.country}`,
           suggestedParticipants: JSON.stringify(candidate.participants),
           primarySourceTier: source.sourceTier,
-          assignedLane: policy.lane,
+          assignedLane: effectivePolicy.lane,
           duplicateMatchId: deduplication.matchedEventId || null,
           duplicateSimilarity: deduplication.similarity,
           status: "pending",
@@ -414,11 +666,11 @@ export function processCandidateEvent(
 
         auditPromise = recordAuditEvent(
           "queued-for-review",
-          policy.ruleId,
+          effectivePolicy.ruleId,
           {
             candidateId,
             sourceId: source.sourceId,
-            reason: policy.reason,
+            reason: effectivePolicy.reason,
           },
           undefined,
           candidateId
@@ -432,10 +684,10 @@ export function processCandidateEvent(
   const syncResult: IngestionResult = {
     candidateId,
     fingerprint,
-    lane: policy.lane,
+    lane: effectivePolicy.lane,
     publishedEventId,
     deduplication,
-    policy,
+    policy: effectivePolicy,
     auditId: auditEntry ? auditEntry.id : 0,
   };
 
@@ -478,6 +730,14 @@ export function processCandidateEvent(
 
     const effectiveLiveSourceTier = (existingDbSource?.tier as typeof source.sourceTier) || source.sourceTier;
     let livePolicy = evaluatePublicationPolicy(candidate, effectiveLiveSourceTier, liveEntityResolutions);
+    if (!liveDeduplication.isDuplicate && hasDemonstratedFetchConflict && (livePolicy.lane === "auto-publish" || livePolicy.lane === "provisional")) {
+      livePolicy = {
+        lane: "human-review",
+        ruleId: "REW-POL-EVIDENCE-CONFLICT",
+        reason: "Fetched primary document conflicts with candidate metadata; held for human editorial review.",
+        isEligible: false,
+      };
+    }
     const liveFingerprint = calculateEventFingerprint(
       liveResolvedParticipantIds,
       candidate.startDate,
@@ -508,6 +768,9 @@ export function processCandidateEvent(
 
     let finalLiveSourceTier = effectiveLiveSourceTier;
     let livePersistedClaimsAdded = candidate.claims.length;
+    let livePromotedTarget: { eventId: string; confidenceScore: number } | null = null;
+    let committedRetryLocator: string | null = null;
+    let liveMergeAbortedForConflict = false;
 
     await db.transaction(async (tx) => {
       // 1. Ensure Source exists in DB
@@ -531,43 +794,59 @@ export function processCandidateEvent(
 
       // Re-read winning persisted source row by sourceId and recompute livePolicy before entering publication branch
       const [winningDbSource] = await tx
-        .select({ id: schema.sources.id, tier: schema.sources.tier })
+        .select({ id: schema.sources.id, tier: schema.sources.tier, url: schema.sources.url })
         .from(schema.sources)
         .where(eq(schema.sources.id, source.sourceId));
+
+      // Fill missing canonical source URL when a trusted retry supplies a validated locator
+      if (winningDbSource && !normalizeHttpLocator(winningDbSource.url) && validatedRetryLocator) {
+        await tx
+          .update(schema.sources)
+          .set({ url: validatedRetryLocator })
+          .where(eq(schema.sources.id, source.sourceId));
+        committedRetryLocator = validatedRetryLocator;
+      }
 
       finalLiveSourceTier = (winningDbSource?.tier as typeof source.sourceTier) || effectiveLiveSourceTier;
       livePolicy = evaluatePublicationPolicy(candidate, finalLiveSourceTier, liveEntityResolutions);
       syncResult.lane = livePolicy.lane;
       syncResult.policy = livePolicy;
 
-      // 2. Hash and preserve fetched source payload in schema.sourceFetches only when fetch evidence exists (SOURCE_POLICY.md)
-      if (source.rawText) {
-        const rawText = source.rawText;
-        const sha256 = createHash("sha256").update(rawText).digest("hex");
+      // 2. Hash and preserve fetched source payload in schema.sourceFetches only when real HTTP fetch evidence exists (SOURCE_POLICY.md)
+      if (verifiedFetchRecord) {
         const [existingFetch] = await tx
           .select({ id: schema.sourceFetches.id })
           .from(schema.sourceFetches)
           .where(
             and(
-              eq(schema.sourceFetches.sourceId, source.sourceId),
-              eq(schema.sourceFetches.sha256, sha256)
+              eq(schema.sourceFetches.sourceId, verifiedFetchRecord.sourceId),
+              eq(schema.sourceFetches.url, verifiedFetchRecord.url),
+              verifiedFetchRecord.requestedUrl
+                ? eq(schema.sourceFetches.requestedUrl, verifiedFetchRecord.requestedUrl)
+                : isNull(schema.sourceFetches.requestedUrl),
+              eq(schema.sourceFetches.httpStatus, verifiedFetchRecord.httpStatus),
+              eq(schema.sourceFetches.sha256, verifiedFetchRecord.sha256),
+              eq(schema.sourceFetches.fetchProvenance, verifiedFetchRecord.fetchProvenance)
             )
           );
         if (!existingFetch) {
           await tx.insert(schema.sourceFetches).values({
-            sourceId: source.sourceId,
-            url: source.url || `urn:source:${source.sourceId}`,
-            sha256,
-            httpStatus: 200,
-            rawContent: rawText,
-            contentType: "text/plain",
-            fetchedAt: source.fetchedAt ? new Date(source.fetchedAt) : new Date(),
+            sourceId: verifiedFetchRecord.sourceId,
+            url: verifiedFetchRecord.url,
+            requestedUrl: verifiedFetchRecord.requestedUrl,
+            sha256: verifiedFetchRecord.sha256,
+            httpStatus: verifiedFetchRecord.httpStatus,
+            rawContent: verifiedFetchRecord.rawContent,
+            contentType: verifiedFetchRecord.contentType,
+            fetchProvenance: verifiedFetchRecord.fetchProvenance,
+            fetchedAt: verifiedFetchRecord.fetchedAt,
           });
         }
       }
 
       if (livePolicy.lane === "auto-publish" || livePolicy.lane === "provisional") {
-        const isLiveDuplicate = liveDeduplication.isDuplicate && Boolean(liveDeduplication.matchedEventId);
+        let isLiveDuplicate = liveDeduplication.isDuplicate && Boolean(liveDeduplication.matchedEventId);
+        let abortedMergeForHardConflict = false;
         if (isLiveDuplicate) {
           const targetEventId = liveDeduplication.matchedEventId!;
 
@@ -576,8 +855,162 @@ export function processCandidateEvent(
             sql`SELECT pg_advisory_xact_lock(hashtext(${targetEventId}))`
           );
 
+          // Evaluate candidate identity alignment BEFORE linking eligibility, promotion, or participant classification
+          const [lockedTarget] = await tx
+            .select({
+              id: schema.events.id,
+              title: schema.events.title,
+              summary: schema.events.summary,
+              startDate: schema.events.startDate,
+              endDate: schema.events.endDate,
+              temporalPrecision: schema.events.temporalPrecision,
+              localStartTime: schema.events.localStartTime,
+              localEndTime: schema.events.localEndTime,
+              utcStartTime: schema.events.utcStartTime,
+              utcEndTime: schema.events.utcEndTime,
+              utcOffsetSeconds: schema.events.utcOffsetSeconds,
+              eventType: schema.events.eventType,
+              placeId: schema.events.placeId,
+              venueId: schema.events.venueId,
+              subvenue: schema.events.subvenue,
+              verificationStatus: schema.events.verificationStatus,
+              confidenceScore: schema.events.confidenceScore,
+            })
+            .from(schema.events)
+            .where(eq(schema.events.id, targetEventId));
+          let describesTargetForLiveMerge = false;
+          let targetCity: string | null = null;
+          let targetCountry: string | null = null;
+          let targetVenue: string | null = null;
+          if (lockedTarget) {
+            if (lockedTarget.placeId) {
+              const [targetPlace] = await tx
+                .select({
+                  city: schema.places.city,
+                  country: schema.places.country,
+                  venue: schema.places.venue,
+                })
+                .from(schema.places)
+                .where(eq(schema.places.id, lockedTarget.placeId));
+              targetCity = targetPlace?.city || null;
+              targetCountry = targetPlace?.country || null;
+              targetVenue = targetPlace?.venue || null;
+            }
+            if (lockedTarget.venueId && !targetVenue) {
+              const [targetVenueRow] = await tx
+                .select({ name: schema.venues.name })
+                .from(schema.venues)
+                .where(eq(schema.venues.id, lockedTarget.venueId));
+              targetVenue = targetVenueRow?.name || null;
+            }
+            abortedMergeForHardConflict = hasHardEventIdentityConflict({
+              candidate: {
+                suggestedTitle: candidate.title,
+                suggestedDate: candidate.startDate,
+                suggestedPlace: `${candidate.venue}, ${candidate.city}, ${candidate.country}`,
+              },
+              data: candidate as unknown as Record<string, unknown>,
+              targetEvent: lockedTarget,
+              targetCity,
+              targetCountry,
+              targetVenue,
+              targetVenueId: lockedTarget.venueId || null,
+              targetSubvenue: lockedTarget.subvenue || null,
+              candidateCity: candidate.city,
+              candidateCountry: candidate.country,
+              candidateVenue: candidate.venue,
+              candidateSubvenue: candidate.subvenue || null,
+            });
+            if (abortedMergeForHardConflict) {
+              liveMergeAbortedForConflict = true;
+              isLiveDuplicate = false;
+            } else {
+              const targetParticipantRows = await tx
+                .select({
+                  personId: schema.eventPeople.personId,
+                  notes: schema.eventPeople.notes,
+                  canonicalName: schema.people.canonicalName,
+                  displayName: schema.people.displayName,
+                })
+                .from(schema.eventPeople)
+                .leftJoin(schema.people, eq(schema.eventPeople.personId, schema.people.id))
+                .where(eq(schema.eventPeople.eventId, targetEventId));
+              const establishedTargetParticipants = targetParticipantRows
+                .filter((row) => row.notes !== "merged-candidate-mismatch")
+                .map((row) => ({
+                  personId: row.personId,
+                  names: [row.displayName, row.canonicalName].filter((n): n is string => Boolean(n)),
+                }));
+              const liveCandidateParticipants =
+                liveDeduplication.resolvedCandidateParticipants ??
+                candidate.participants.map((p, idx) => ({
+                  personId:
+                    liveEntityResolutions[idx] && liveEntityResolutions[idx].confidence >= 0.9
+                      ? liveEntityResolutions[idx].personId
+                      : null,
+                  name: p.name,
+                }));
+              describesTargetForLiveMerge = candidateDescribesTargetEvent({
+                candidate: {
+                  suggestedTitle: candidate.title,
+                  suggestedDate: candidate.startDate,
+                  suggestedPlace: `${candidate.venue}, ${candidate.city}, ${candidate.country}`,
+                },
+                data: candidate as unknown as Record<string, unknown>,
+                targetEvent: lockedTarget,
+                targetCity,
+                targetCountry,
+                targetVenue,
+                targetVenueId: lockedTarget.venueId || null,
+                targetSubvenue: lockedTarget.subvenue || null,
+                candidateCity: candidate.city,
+                candidateCountry: candidate.country,
+                candidateVenue: candidate.venue,
+                candidateSubvenue: candidate.subvenue || null,
+                candidateParticipants: liveCandidateParticipants,
+                targetParticipants: establishedTargetParticipants,
+                strictAutoPromotion: true,
+              });
+            }
+          }
+
+          if (!abortedMergeForHardConflict) {
+          const [mergedSourceRow] = await tx
+            .select({
+              id: schema.sources.id,
+              tier: schema.sources.tier,
+              sourceType: schema.sources.sourceType,
+              url: schema.sources.url,
+              archiveUrl: schema.sources.archiveUrl,
+            })
+            .from(schema.sources)
+            .where(eq(schema.sources.id, source.sourceId));
+          const mergedFetchRows = await tx
+            .select({
+              sourceId: schema.sourceFetches.sourceId,
+              url: schema.sourceFetches.url,
+              requestedUrl: schema.sourceFetches.requestedUrl,
+              sha256: schema.sourceFetches.sha256,
+              httpStatus: schema.sourceFetches.httpStatus,
+              fetchProvenance: schema.sourceFetches.fetchProvenance,
+              rawContent: schema.sourceFetches.rawContent,
+            })
+            .from(schema.sourceFetches)
+            .where(eq(schema.sourceFetches.sourceId, source.sourceId));
+          const liveHasCorroboratingFetch = mergedFetchRows.some(
+            (f) =>
+              isQualifyingPrimaryVerificationSource(mergedSourceRow, [f]) &&
+              fetchedDocumentCorroboratesCandidate(f, candidate, source.rawText)
+          );
+          const liveLinkEligible =
+            describesTargetForLiveMerge && liveHasCorroboratingFetch && !hasDemonstratedFetchConflict;
+
+          // Link source to event (keep mismatched or uncorroborated evidence linked for review, ineligible until corroborated)
           const [existingLink] = await tx
-            .select({ eventId: schema.eventSources.eventId })
+            .select({
+              eventId: schema.eventSources.eventId,
+              verificationEligible: schema.eventSources.verificationEligible,
+            })
             .from(schema.eventSources)
             .where(
               and(
@@ -590,7 +1023,59 @@ export function processCandidateEvent(
               eventId: targetEventId,
               sourceId: source.sourceId,
               isPrimary: false,
+              verificationEligible: liveLinkEligible,
             });
+          } else if (liveLinkEligible && !existingLink.verificationEligible) {
+            await tx
+              .update(schema.eventSources)
+              .set({ verificationEligible: true })
+              .where(
+                and(
+                  eq(schema.eventSources.eventId, targetEventId),
+                  eq(schema.eventSources.sourceId, source.sourceId)
+                )
+              );
+          }
+
+          // Re-evaluate provisional target events when automatic duplicate merge links qualifying verified fetch evidence
+          if (lockedTarget?.verificationStatus === "provisional" && liveLinkEligible) {
+            if (liveHasCorroboratingFetch) {
+              const promotedConfidence = Math.max(lockedTarget.confidenceScore ?? 0, 0.98);
+              const updatedRows = await tx
+                .update(schema.events)
+                .set({
+                  verificationStatus: "verified",
+                  confidenceScore: promotedConfidence,
+                  updatedAt: new Date(),
+                })
+                .where(
+                  and(
+                    eq(schema.events.id, targetEventId),
+                    eq(schema.events.verificationStatus, "provisional")
+                  )
+                )
+                .returning({ id: schema.events.id });
+              if (updatedRows.length > 0) {
+                livePromotedTarget = {
+                  eventId: targetEventId,
+                  confidenceScore: promotedConfidence,
+                };
+                await recordAuditEventInTransaction(
+                  tx,
+                  "verified-promoted",
+                  "REW-VER-AUTO-PROMOTE",
+                  {
+                    matchedEventId: targetEventId,
+                    sourceId: source.sourceId,
+                    previousVerificationStatus: "provisional",
+                    verificationStatus: "verified",
+                    confidenceScore: promotedConfidence,
+                  },
+                  targetEventId,
+                  candidateId
+                );
+              }
+            }
           }
 
           // Upsert participants into eventPeople
@@ -598,6 +1083,7 @@ export function processCandidateEvent(
             livePolicy.lane === "provisional" || finalLiveSourceTier === "tier-c" || finalLiveSourceTier === "tier-d"
               ? "limited"
               : "confirmed";
+          const effectiveParticipantConfidence = describesTargetForLiveMerge ? participantConfidence : "limited";
 
           for (let i = 0; i < candidate.participants.length; i++) {
             const p = candidate.participants[i];
@@ -611,7 +1097,10 @@ export function processCandidateEvent(
             });
 
             const [existingEp] = await tx
-              .select({ id: schema.eventPeople.id })
+              .select({
+                id: schema.eventPeople.id,
+                notes: schema.eventPeople.notes,
+              })
               .from(schema.eventPeople)
               .where(
                 and(
@@ -627,10 +1116,22 @@ export function processCandidateEvent(
                 personId,
                 involvementType: "attendee",
                 roleLabel: p.role || "participant",
-                presenceConfidence: participantConfidence,
-                roleConfidence: participantConfidence,
+                presenceConfidence: effectiveParticipantConfidence,
+                roleConfidence: effectiveParticipantConfidence,
                 attendanceMode: p.presenceMode || "physical",
+                notes: describesTargetForLiveMerge ? null : "merged-candidate-mismatch",
               });
+            } else if (describesTargetForLiveMerge && existingEp.notes === "merged-candidate-mismatch") {
+              await tx
+                .update(schema.eventPeople)
+                .set({
+                  notes: null,
+                  roleLabel: p.role || "participant",
+                  attendanceMode: p.presenceMode || "physical",
+                  presenceConfidence: participantConfidence,
+                  roleConfidence: participantConfidence,
+                })
+                .where(eq(schema.eventPeople.id, existingEp.id));
             }
           }
 
@@ -779,7 +1280,9 @@ export function processCandidateEvent(
           );
 
           syncResult.publishedEventId = targetEventId;
-        } else {
+          }
+        }
+        if (!isLiveDuplicate) {
           const baseSlug = deriveEventSlug(
             candidate.startDate,
             liveResolvedParticipantIds,
@@ -931,25 +1434,156 @@ export function processCandidateEvent(
 
           let eventSlug = baseSlug;
           let [existingDbEvent] = await tx
-            .select({ id: schema.events.id, title: schema.events.title, eventType: schema.events.eventType })
+            .select({
+              id: schema.events.id,
+              title: schema.events.title,
+              summary: schema.events.summary,
+              startDate: schema.events.startDate,
+              endDate: schema.events.endDate,
+              temporalPrecision: schema.events.temporalPrecision,
+              localStartTime: schema.events.localStartTime,
+              localEndTime: schema.events.localEndTime,
+              utcStartTime: schema.events.utcStartTime,
+              utcEndTime: schema.events.utcEndTime,
+              utcOffsetSeconds: schema.events.utcOffsetSeconds,
+              eventType: schema.events.eventType,
+              placeId: schema.events.placeId,
+              venueId: schema.events.venueId,
+              subvenue: schema.events.subvenue,
+            })
             .from(schema.events)
             .where(eq(schema.events.id, eventSlug));
 
           if (existingDbEvent) {
-            const titleSim = tokenSimilarity(candidate.title, existingDbEvent.title);
-            const isSemanticMatch = titleSim >= 0.3 || candidate.title.toLowerCase().trim() === existingDbEvent.title.toLowerCase().trim();
-            if (!isSemanticMatch) {
+            let lockedPlaceCity: string | null = null;
+            let lockedPlaceCountry: string | null = null;
+            let lockedPlaceVenue: string | null = null;
+            if (existingDbEvent.placeId) {
+              const [lockedPlace] = await tx
+                .select({
+                  city: schema.places.city,
+                  country: schema.places.country,
+                  venue: schema.places.venue,
+                })
+                .from(schema.places)
+                .where(eq(schema.places.id, existingDbEvent.placeId));
+              lockedPlaceCity = lockedPlace?.city || null;
+              lockedPlaceCountry = lockedPlace?.country || null;
+              lockedPlaceVenue = lockedPlace?.venue || null;
+            }
+            if (existingDbEvent.venueId && !lockedPlaceVenue) {
+              const [lockedVenueRow] = await tx
+                .select({ name: schema.venues.name })
+                .from(schema.venues)
+                .where(eq(schema.venues.id, existingDbEvent.venueId));
+              lockedPlaceVenue = lockedVenueRow?.name || null;
+            }
+            const lockedParticipantRows = await tx
+              .select({
+                personId: schema.eventPeople.personId,
+                notes: schema.eventPeople.notes,
+                canonicalName: schema.people.canonicalName,
+                displayName: schema.people.displayName,
+              })
+              .from(schema.eventPeople)
+              .leftJoin(schema.people, eq(schema.eventPeople.personId, schema.people.id))
+              .where(eq(schema.eventPeople.eventId, existingDbEvent.id));
+            const lockedTargetParticipants = lockedParticipantRows
+              .filter((row) => row.notes !== "merged-candidate-mismatch")
+              .map((row) => ({
+                personId: row.personId,
+                names: [row.displayName, row.canonicalName].filter((n): n is string => Boolean(n)),
+              }));
+            const liveSlugCandidateParticipants =
+              liveDeduplication.resolvedCandidateParticipants ??
+              candidate.participants.map((p, idx) => ({
+                personId:
+                  liveEntityResolutions[idx] && liveEntityResolutions[idx].confidence >= 0.9
+                    ? liveEntityResolutions[idx].personId
+                    : null,
+                name: p.name,
+              }));
+            const isConfirmedSlugMatch = candidateDescribesTargetEvent({
+              candidate: {
+                suggestedTitle: candidate.title,
+                suggestedDate: candidate.startDate,
+                suggestedPlace: `${candidate.venue}, ${candidate.city}, ${candidate.country}`,
+              },
+              data: candidate as unknown as Record<string, unknown>,
+              targetEvent: existingDbEvent,
+              targetCity: lockedPlaceCity,
+              targetCountry: lockedPlaceCountry,
+              targetVenue: lockedPlaceVenue,
+              targetVenueId: existingDbEvent.venueId || null,
+              targetSubvenue: existingDbEvent.subvenue || null,
+              candidateCity: candidate.city,
+              candidateCountry: candidate.country,
+              candidateVenue: candidate.venue,
+              candidateSubvenue: candidate.subvenue || null,
+              candidateParticipants: liveSlugCandidateParticipants,
+              targetParticipants: lockedTargetParticipants,
+              strictAutoPromotion: true,
+            });
+            if (!isConfirmedSlugMatch) {
               // Disambiguate slug collision between distinct historical events on the same day
               let collisionIdx = 2;
               while (existingDbEvent) {
                 eventSlug = `${baseSlug}-${collisionIdx++}`;
                 [existingDbEvent] = await tx
-                  .select({ id: schema.events.id, title: schema.events.title, eventType: schema.events.eventType })
+                  .select({
+                    id: schema.events.id,
+                    title: schema.events.title,
+                    summary: schema.events.summary,
+                    startDate: schema.events.startDate,
+                    endDate: schema.events.endDate,
+                    temporalPrecision: schema.events.temporalPrecision,
+                    localStartTime: schema.events.localStartTime,
+                    localEndTime: schema.events.localEndTime,
+                    utcStartTime: schema.events.utcStartTime,
+                    utcEndTime: schema.events.utcEndTime,
+                    utcOffsetSeconds: schema.events.utcOffsetSeconds,
+                    eventType: schema.events.eventType,
+                    placeId: schema.events.placeId,
+                    venueId: schema.events.venueId,
+                    subvenue: schema.events.subvenue,
+                  })
                   .from(schema.events)
                   .where(eq(schema.events.id, eventSlug));
               }
             }
           }
+
+          const [newEventSourceRow] = await tx
+            .select({
+              id: schema.sources.id,
+              tier: schema.sources.tier,
+              sourceType: schema.sources.sourceType,
+              url: schema.sources.url,
+              archiveUrl: schema.sources.archiveUrl,
+            })
+            .from(schema.sources)
+            .where(eq(schema.sources.id, source.sourceId));
+          const newEventFetchRows = await tx
+            .select({
+              sourceId: schema.sourceFetches.sourceId,
+              url: schema.sourceFetches.url,
+              requestedUrl: schema.sourceFetches.requestedUrl,
+              sha256: schema.sourceFetches.sha256,
+              httpStatus: schema.sourceFetches.httpStatus,
+              fetchProvenance: schema.sourceFetches.fetchProvenance,
+              rawContent: schema.sourceFetches.rawContent,
+            })
+            .from(schema.sourceFetches)
+            .where(eq(schema.sourceFetches.sourceId, source.sourceId));
+          const liveHasCorroboratingNewEventFetch =
+            !hasDemonstratedFetchConflict &&
+            newEventFetchRows.some(
+              (f) =>
+                isQualifyingPrimaryVerificationSource(newEventSourceRow, [f]) &&
+                fetchedDocumentCorroboratesCandidate(f, candidate, source.rawText)
+            );
+          const liveNewEventVerified =
+            livePolicy.lane === "auto-publish" && liveHasCorroboratingNewEventFetch;
 
           if (!existingDbEvent) {
             await tx.insert(schema.events).values({
@@ -968,8 +1602,8 @@ export function processCandidateEvent(
               seriesId: null,
               venueId: null,
               addressId: null,
-              verificationStatus: livePolicy.lane === "auto-publish" ? "verified" : "provisional",
-              confidenceScore: livePolicy.lane === "auto-publish" ? 0.98 : 0.5,
+              verificationStatus: liveNewEventVerified ? "verified" : "provisional",
+              confidenceScore: liveNewEventVerified ? 0.98 : 0.5,
               publicationStatus: "published",
               publicationLane: livePolicy.lane,
               significanceScore: 85,
@@ -993,6 +1627,7 @@ export function processCandidateEvent(
               eventId: eventSlug,
               sourceId: source.sourceId,
               isPrimary: !existingDbEvent,
+              verificationEligible: liveHasCorroboratingNewEventFetch,
             });
           }
 
@@ -1083,9 +1718,9 @@ export function processCandidateEvent(
                   claimedTime: clm.claimedTime || null,
                   claimedVenue: clm.claimedVenue || null,
                   sourceId: source.sourceId,
-                  confidence: livePolicy.lane === "auto-publish" ? "confirmed" : "limited",
-                  claimStatus: livePolicy.lane === "auto-publish" ? "ESTABLISHED" : "PROVISIONAL",
-                  epistemicClass: livePolicy.lane === "auto-publish" ? "documented fact" : "allegation",
+                  confidence: liveNewEventVerified ? "confirmed" : "limited",
+                  claimStatus: liveNewEventVerified ? "ESTABLISHED" : "PROVISIONAL",
+                  epistemicClass: liveNewEventVerified ? "documented fact" : "attributed assertion",
                   supportingExcerpt: clm.supportingExcerpt || null,
                 },
                 evidence: {
@@ -1220,6 +1855,38 @@ export function processCandidateEvent(
         );
       }
     });
+
+    // Synchronize in-memory store ONLY after the database transaction commits
+    if (committedRetryLocator && existingSource && !normalizeHttpLocator(existingSource.url)) {
+      existingSource.url = committedRetryLocator;
+    }
+    if (liveMergeAbortedForConflict) {
+      liveDeduplication.isDuplicate = false;
+      liveDeduplication.matchedEventId = undefined;
+      syncResult.deduplication = liveDeduplication;
+    }
+    if (livePromotedTarget) {
+      const promotedTarget = livePromotedTarget as { eventId: string; confidenceScore: number };
+      const memTarget = store.events.find((e) => e.id === promotedTarget.eventId);
+      if (memTarget && memTarget.verificationStatus === "provisional") {
+        memTarget.verificationStatus = "verified";
+        memTarget.confidenceScore = promotedTarget.confidenceScore;
+        memTarget.updatedAt = new Date();
+      }
+      recordAuditEventStoreOnly(
+        "verified-promoted",
+        "REW-VER-AUTO-PROMOTE",
+        {
+          matchedEventId: promotedTarget.eventId,
+          sourceId: source.sourceId,
+          previousVerificationStatus: "provisional",
+          verificationStatus: "verified",
+          confidenceScore: promotedTarget.confidenceScore,
+        },
+        promotedTarget.eventId,
+        candidateId
+      );
+    }
 
     // Authoritative In-Memory Audit Logging for store synchronization
     if (livePolicy.lane === "auto-publish" || livePolicy.lane === "provisional") {

@@ -41,6 +41,13 @@ export const migrationFiles = [
   "20260904090000_validate_remote_and_vessel_constraints.sql",
   "20260904100000_fix_remote_coords_visibility_null_default.sql",
   "20260904110000_validate_remote_coords_visibility_check.sql",
+  "20260904120000_archive_delegation_placeholder_rpc.sql",
+  "20260904130000_source_fetch_provenance.sql",
+  "20260904140000_source_fetch_requested_url.sql",
+  "20260904150000_event_sources_verification_eligible.sql",
+  "20260904160000_supersede_peres_2014_milestone.sql",
+  "20260904170000_person_roles_natural_identity.sql",
+  "20260904180000_reconcile_live_schema_rls_and_indexes.sql",
 ];
 
 export const legacyVersionAliases = new Map([
@@ -228,12 +235,23 @@ if (isMainModule) {
     process.exit(1);
   }
 
+  let isLocal = false;
+  try {
+    const parsed = new URL(connectionString);
+    const host = parsed.hostname.toLowerCase();
+    isLocal = host === "localhost" || host === "127.0.0.1" || host === "::1";
+  } catch {
+    isLocal = false;
+  }
+
   const client = postgres(connectionString, {
     max: 1,
-    ssl: {
-      ca: SUPABASE_PROD_ROOT_CA,
-      rejectUnauthorized: true,
-    },
+    ssl: isLocal
+      ? false
+      : {
+          ca: SUPABASE_PROD_ROOT_CA,
+          rejectUnauthorized: true,
+        },
   });
 
   applyMigrations(client).catch((err) => {

@@ -74,7 +74,7 @@ export function getPostgresSslConfig(isLocal: boolean): boolean | { ca?: string;
  */
 export function getDb() {
   if (liveDb) return liveDb;
-  const connStr = process.env.DATABASE_URL || process.env.POSTGRES_URL || connectionString;
+  const connStr = process.env.DATABASE_URL || process.env.POSTGRES_URL;
   const isConnected = Boolean(
     connStr && (connStr.startsWith("postgres://") || connStr.startsWith("postgresql://"))
   );
@@ -92,7 +92,15 @@ export function getDb() {
 }
 
 export type RelationalEventRecord = typeof schema.events.$inferSelect & {
-  participants?: Array<{ personId?: string | null; name?: string; role?: string; presenceMode?: string }>;
+  sourceIds?: string[];
+  verificationEligibleSourceIds?: string[];
+  participants?: Array<{
+    personId?: string | null;
+    name?: string;
+    role?: string;
+    presenceMode?: string;
+    fromMismatchedMerge?: boolean;
+  }>;
 };
 
 export type MemoryPersonRoleRecord = typeof schema.personRoles.$inferSelect & {
@@ -110,6 +118,7 @@ export interface MemoryRelationalStore {
   places: (typeof schema.places.$inferSelect)[];
   events: RelationalEventRecord[];
   sources: (typeof schema.sources.$inferSelect)[];
+  sourceFetches: (typeof schema.sourceFetches.$inferSelect)[];
   claims: (typeof schema.claims.$inferSelect)[];
   candidateEvents: (typeof schema.candidateEvents.$inferSelect)[];
   auditLog: (typeof schema.auditLog.$inferSelect)[];
@@ -211,6 +220,7 @@ function initializeSeedStore(): MemoryRelationalStore {
       places: [],
       events: [],
       sources: [],
+      sourceFetches: [],
       claims: [],
       candidateEvents: [],
       auditLog: [],
@@ -387,6 +397,12 @@ function initializeSeedStore(): MemoryRelationalStore {
     author: null,
     publicationDate: s.publicationDate || s.accessedDate || null,
     trustScore: s.classification === "primary" ? 1.0 : 0.8,
+    sourceLevel: null,
+    independenceStatus: null,
+    derivedFromSourceId: null,
+    sourceQuality: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
   }));
 
   const seedEvents: RelationalEventRecord[] = (events || []).map((e) => {
@@ -476,6 +492,10 @@ function initializeSeedStore(): MemoryRelationalStore {
         supportingExcerpt: e.summary,
         contradictsClaimId: null,
         contestationNotes: null,
+        legalStatus: null,
+        isAttributedOnly: false,
+        attributionSpeakerId: null,
+        createdAt: new Date(),
       };
     })
   );
@@ -501,6 +521,10 @@ function initializeSeedStore(): MemoryRelationalStore {
     description: m.description,
     metricOrStat: m.metricOrStat,
     sourceId: m.sourceId || null,
+    recordStatus: "active",
+    supersededById: null,
+    supersededAt: null,
+    correctionReason: null,
     createdAt: new Date(),
   }));
 
@@ -542,6 +566,8 @@ function initializeSeedStore(): MemoryRelationalStore {
       id: eventTopicCounter++,
       eventId: e.id,
       topicId,
+      relationshipType: "primary-topic",
+      relevance: 1.0,
     }));
   });
 
@@ -555,6 +581,7 @@ function initializeSeedStore(): MemoryRelationalStore {
     places: seedPlaces,
     events: seedEvents,
     sources: seedSources,
+    sourceFetches: [],
     claims: seedClaims,
     candidateEvents: [],
     auditLog: [],

@@ -12,10 +12,12 @@ flowchart TD
     ARC_GEO_001["ARC-GEO-001"]
     ARC_OVW_001["ARC-OVW-001"]
     ARC_SYS_001["ARC-SYS-001"]
+    ARC_TAX_001["ARC-TAX-001"]
     CHR_STD_001["CHR-STD-001"]
     DB_SCH_001["DB-SCH-001"]
     DES_A11Y_001["DES-A11Y-001"]
     DES_KEY_001["DES-KEY-001"]
+    DES_SYS_001["DES-SYS-001"]
     EVD_CLM_001["EVD-CLM-001"]
     EVD_COR_001["EVD-COR-001"]
     EVD_MTH_001["EVD-MTH-001"]
@@ -41,6 +43,7 @@ flowchart TD
     NAV_ROOT_001["NAV-ROOT-001"]
     OPS_CNT_001["OPS-CNT-001"]
     OPS_DEV_001["OPS-DEV-001"]
+    OPS_IDE_001["OPS-IDE-001"]
     PER_BIO_001["PER-BIO-001"]
     PER_ELG_001["PER-ELG-001"]
     PER_INC_001["PER-INC-001"]
@@ -56,10 +59,12 @@ flowchart TD
     ARC_OVW_001 -->|governed_by| GOV_AGT_001
     ARC_OVW_001 -->|depends_on| ARC_SYS_001
     ARC_SYS_001 -->|governed_by| GOV_AGT_001
+    ARC_TAX_001 -->|governed_by| GOV_AGT_001
     CHR_STD_001 -->|governed_by| GOV_RES_001
     DB_SCH_001 -->|governed_by| GOV_AGT_001
     DES_A11Y_001 -->|governed_by| GOV_AGT_001
     DES_KEY_001 -->|governed_by| DES_A11Y_001
+    DES_SYS_001 -->|governed_by| GOV_AGT_001
     EVD_CLM_001 -->|governed_by| GOV_RES_001
     EVD_CLM_001 -->|depends_on| EVD_STD_001
     EVD_COR_001 -->|governed_by| GOV_RES_001
@@ -108,6 +113,7 @@ flowchart TD
     NAV_ROOT_001 -->|depends_on| GOV_CTX_001
     OPS_CNT_001 -->|governed_by| GOV_AGT_001
     OPS_DEV_001 -->|governed_by| GOV_AGT_001
+    OPS_IDE_001 -->|governed_by| GOV_AGT_001
     PER_BIO_001 -->|governed_by| GOV_AGT_001
     PER_BIO_001 -->|governed_by| GOV_RES_001
     PER_BIO_001 -->|depends_on| PER_INC_001
@@ -136,10 +142,12 @@ flowchart TD
 | [ARC-GEO-001](../architecture/GEOSPATIAL_AND_MAP_MODES.md) | `architecture` | [GOV-AGT-001](../../AGENTS.md) | [GEO-LOC-001](../standards/LOCATION_STANDARD.md) | [EVT-VEN-001](../standards/EVENT_AND_VENUE_STANDARD.md), [DES-A11Y-001](../ACCESSIBILITY.md) |
 | [ARC-OVW-001](../architecture/system-overview.md) | `architecture` | [GOV-AGT-001](../../AGENTS.md) | [ARC-SYS-001](../ARCHITECTURE.md) | [PLN-RDM-001](../architecture/REPO_GROWTH_AND_ROADMAP.md) |
 | [ARC-SYS-001](../ARCHITECTURE.md) | `architecture` | [GOV-AGT-001](../../AGENTS.md) | — | [ARC-OVW-001](../architecture/system-overview.md), [ARC-EV2-001](../architecture/EVENT_MODEL_V2.md), [ARC-GEO-001](../architecture/GEOSPATIAL_AND_MAP_MODES.md), [DB-SCH-001](../DATA_SCHEMA.md) |
+| [ARC-TAX-001](../standards/TAXONOMY_AND_SYSTEM_FUNCTIONS.md) | `architecture` | [GOV-AGT-001](../../AGENTS.md) | — | [ARC-SYS-001](../ARCHITECTURE.md), [PER-BIO-001](../standards/BIOGRAPHICAL_STANDARD.md), [GEO-LOC-001](../standards/LOCATION_STANDARD.md), [CHR-STD-001](../standards/TEMPORAL_STANDARD.md) |
 | [CHR-STD-001](../standards/TEMPORAL_STANDARD.md) | `chronology` | [GOV-RES-001](../standards/RESEARCH_INTEGRITY.md) | — | [EVT-INC-001](../policy/EVENT_INCLUSION_POLICY.md), [EVT-VEN-001](../standards/EVENT_AND_VENUE_STANDARD.md), [GEO-LOC-001](../standards/LOCATION_STANDARD.md) |
 | [DB-SCH-001](../DATA_SCHEMA.md) | `database` | [GOV-AGT-001](../../AGENTS.md) | — | [ARC-EV2-001](../architecture/EVENT_MODEL_V2.md), [EVT-VEN-001](../standards/EVENT_AND_VENUE_STANDARD.md), [PER-BIO-001](../standards/BIOGRAPHICAL_STANDARD.md) |
 | [DES-A11Y-001](../ACCESSIBILITY.md) | `design` | [GOV-AGT-001](../../AGENTS.md) | — | [DES-KEY-001](../guides/keyboard-shortcuts.md), [ARC-SYS-001](../ARCHITECTURE.md) |
 | [DES-KEY-001](../guides/keyboard-shortcuts.md) | `design` | [DES-A11Y-001](../ACCESSIBILITY.md) | — | [ARC-SYS-001](../ARCHITECTURE.md) |
+| [DES-SYS-001](../architecture/DESIGN_SYSTEM_AND_ALIGNMENT.md) | `design` | [GOV-AGT-001](../../AGENTS.md) | — | [DES-A11Y-001](../ACCESSIBILITY.md), [ARC-GEO-001](../architecture/GEOSPATIAL_AND_MAP_MODES.md) |
 | [EVD-CLM-001](../standards/FACT_AND_CLAIM_STANDARD.md) | `evidence` | [GOV-RES-001](../standards/RESEARCH_INTEGRITY.md) | [EVD-STD-001](../standards/EVIDENCE_STANDARD.md) | [EVD-VER-001](../standards/VERIFICATION_STANDARD.md), [EVD-COR-001](../standards/CORRECTIONS_AND_DISPUTES.md) |
 | [EVD-COR-001](../standards/CORRECTIONS_AND_DISPUTES.md) | `evidence` | [GOV-RES-001](../standards/RESEARCH_INTEGRITY.md) | [EVD-STD-001](../standards/EVIDENCE_STANDARD.md), [EVD-CLM-001](../standards/FACT_AND_CLAIM_STANDARD.md) | [EVD-VER-001](../standards/VERIFICATION_STANDARD.md), [EVD-MTH-001](../METHODOLOGY.md) |
 | [EVD-MTH-001](../METHODOLOGY.md) | `evidence` | [GOV-RES-001](../standards/RESEARCH_INTEGRITY.md) | [EVD-STD-001](../standards/EVIDENCE_STANDARD.md), [EVD-SRC-001](../standards/SOURCE_CLASSIFICATION.md) | [EVD-VER-001](../standards/VERIFICATION_STANDARD.md), [EVT-VEN-001](../standards/EVENT_AND_VENUE_STANDARD.md) |
@@ -165,6 +173,7 @@ flowchart TD
 | [NAV-ROOT-001](../INDEX.md) | `navigation` | [GOV-AUTH-001](../governance/DOCUMENT_AUTHORITY.md) | [GOV-CTX-001](../governance/CONTEXT_MANAGEMENT.md) | [NAV-IDX-001](README.md), [GOV-IDX-001](../governance/README.md) |
 | [OPS-CNT-001](../CONTRIBUTING.md) | `operations` | [GOV-AGT-001](../../AGENTS.md) | — | [OPS-DEV-001](../guides/getting-started.md) |
 | [OPS-DEV-001](../guides/getting-started.md) | `operations` | [GOV-AGT-001](../../AGENTS.md) | — | [OPS-CNT-001](../CONTRIBUTING.md), [NAV-RDM-001](../../README.md) |
+| [OPS-IDE-001](../guides/ide-extensions-and-mcp-setup.md) | `operations` | [GOV-AGT-001](../../AGENTS.md) | — | [OPS-DEV-001](../guides/getting-started.md) |
 | [PER-BIO-001](../standards/BIOGRAPHICAL_STANDARD.md) | `people` | [GOV-AGT-001](../../AGENTS.md), [GOV-RES-001](../standards/RESEARCH_INTEGRITY.md) | [PER-INC-001](../standards/PEOPLE_AND_INCLUSION_STANDARD.md) | [PER-ELG-001](../policy/PERSON_ELIGIBILITY_POLICY.md), [DB-SCH-001](../DATA_SCHEMA.md) |
 | [PER-ELG-001](../policy/PERSON_ELIGIBILITY_POLICY.md) | `people` | [GOV-RES-001](../standards/RESEARCH_INTEGRITY.md) | [PER-INC-001](../standards/PEOPLE_AND_INCLUSION_STANDARD.md) | [PER-BIO-001](../standards/BIOGRAPHICAL_STANDARD.md) |
 | [PER-INC-001](../standards/PEOPLE_AND_INCLUSION_STANDARD.md) | `people` | [GOV-RES-001](../standards/RESEARCH_INTEGRITY.md) | [EVD-STD-001](../standards/EVIDENCE_STANDARD.md) | [PER-ELG-001](../policy/PERSON_ELIGIBILITY_POLICY.md), [PER-BIO-001](../standards/BIOGRAPHICAL_STANDARD.md) |

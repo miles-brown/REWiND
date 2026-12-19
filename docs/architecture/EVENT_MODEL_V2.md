@@ -213,7 +213,7 @@ Internal workflow controls isolate research management from public output:
    - `lib/adapters/event-v2-adapter.ts` provides zero-downtime projection between legacy `EventRecord` and `EventV2`.
    - All existing front-end pages (`/person/[slug]`, `/event/[slug]`, `/sources`, `/compare`) continue functioning without breaking changes.
 2. **Neutral Title Transition**:
-   - The 206 seed records in `data/rewind.ts` are upgraded incrementally.
+   - Seed records in `data/rewind-seed.ts` (and modular registers in `data/seeds/*`) are upgraded incrementally.
    - `canonicalTitle` is populated with neutral descriptive names, while legacy `eventName` is maintained as a fallback.
 3. **Database Schema Harmonization**:
    - `db/schema-v2.ts` introduces normalized relational tables for Postgres/Supabase without destroying legacy table structures.

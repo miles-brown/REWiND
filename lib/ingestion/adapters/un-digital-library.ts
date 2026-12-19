@@ -1,4 +1,4 @@
-import type { RawEvidenceItem, ExtractedCandidateEvent } from "../types";
+import type { RawEvidenceItem, ExtractedCandidateEvent, SourceFetchResult } from "../types";
 import { processCandidateEvent } from "../pipeline";
 
 export interface UNDocumentRecord {
@@ -12,6 +12,7 @@ export interface UNDocumentRecord {
   venue?: string;
   url: string;
   verbatimExcerpt: string;
+  fetchResult?: SourceFetchResult;
 }
 
 function resolveUNLocation(body: string, location?: string, venue?: string) {
@@ -69,9 +70,10 @@ export function ingestUNDocument(doc: UNDocumentRecord) {
     publisher: "United Nations Digital Library",
     sourceType: "official-transcript",
     sourceTier: "tier-a",
-    url: doc.url,
+    url: doc.url || doc.fetchResult?.requestedUrl || doc.fetchResult?.url,
     rawText: doc.verbatimExcerpt,
     fetchedAt: new Date().toISOString(),
+    ...(doc.fetchResult ? { fetchResult: doc.fetchResult } : {}),
   };
 
   const loc = resolveUNLocation(doc.body, doc.location, doc.venue);

@@ -6,7 +6,7 @@ const TITLE_HONORIFIC_PREFIX_REGEX =
   /^(King|Queen|Prince|Princess|Duke|Duchess|Grand\s+Duke|Grand\s+Duchess|Count|Countess|Pope|Archbishop|Infanta|Infante|Rabbi|Father|Pastor|Sheikh|Ayatollah|President|Prime\s+Minister|Senator|Governor|Ambassador|General|Admiral|Justice|Judge|Secretary|Director|Sir|Lord|Lady|Dame|Dr|Dr\.)\s+/i;
 
 const REGNAL_ORDINAL_REGEX =
-  /^(I|II|III|IV|V|VI|VII|VIII|IX|X|XI|XII|XIII|XIV|XV|XVI|XVII|XVIII|XIX|XX|1st|2nd|3rd|4th|5th|6th|7th|8th|9th|10th)$/i;
+  /^(?:X{1,3}(?:IX|IV|V?I{0,3})?|IX|IV|VI{0,3}|I{1,3}|1st|2nd|3rd|4th|5th|6th|7th|8th|9th|10th)$/i;
 
 /**
  * Generates a 2-character uppercase monogram for a person or entity name.
@@ -99,15 +99,198 @@ export function formatEventLocation(event: { venueName?: string | null; subvenue
   return parts.filter(Boolean).join(", ") || "Recorded Location";
 }
 
+export interface EventDisplayLocation {
+  primaryVenueLabel: string;
+  linkedVenueLabel: string | null;
+  fullLocationLabel: string;
+}
+
+/**
+ * Resolves the primary documented position for an event, separating an explicit
+ * street/formatted address override from the linked venue when they diverge.
+ */
+export function resolveEventDisplayLocation(event: {
+  venueName?: string | null;
+  subvenue?: string | null;
+  address?: string | null;
+  city?: string | null;
+  country?: string | null;
+  locationIsFallback?: boolean;
+}): EventDisplayLocation {
+  const venueLabel = formatEventVenue(event);
+  const explicitAddress = !event.locationIsFallback ? event.address?.trim() || "" : "";
+  const rawVenue = event.venueName?.trim() || "";
+
+  const normalize = (value: string) =>
+    value
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+
+  const normAddr = normalize(explicitAddress);
+  const normVenue = normalize(rawVenue);
+  const knownLocalities = [event.city, event.country];
+  const hasDistinctExplicitAddress =
+    Boolean(normAddr) &&
+    (
+      !normVenue ||
+      (
+        normAddr !== normVenue &&
+        !matchesStreetAddressIdentity(explicitAddress, rawVenue, knownLocalities)
+      )
+    );
+
+  if (hasDistinctExplicitAddress) {
+    const cityStr = event.city?.trim() || "";
+    const countryStr = event.country?.trim() || "";
+    const parts: string[] = [explicitAddress];
+    const localityComponents = new Set(
+      explicitAddress
+        .split(",")
+        .map((seg) => stripTrailingPostalSuffix(foldLocationDiacritics(seg)))
+        .filter(Boolean)
+    );
+    const hasLocalityComponent = (value: string): boolean => {
+      const folded = stripTrailingPostalSuffix(foldLocationDiacritics(value));
+      return Boolean(folded) && localityComponents.has(folded);
+    };
+    if (cityStr && !hasLocalityComponent(cityStr)) {
+      parts.push(cityStr);
+    }
+    if (
+      countryStr &&
+      countryStr.toLowerCase() !== cityStr.toLowerCase() &&
+      !hasLocalityComponent(countryStr)
+    ) {
+      parts.push(countryStr);
+    }
+    return {
+      primaryVenueLabel: explicitAddress,
+      linkedVenueLabel: rawVenue ? venueLabel : null,
+      fullLocationLabel: parts.join(", "),
+    };
+  }
+
+  return {
+    primaryVenueLabel: venueLabel,
+    linkedVenueLabel: null,
+    fullLocationLabel: formatEventLocation(event),
+  };
+}
+
+const ROYAL_NAME_OVERRIDES: Record<string, string> = {
+  "charles-iii": "King Charles III",
+  "king-charles-iii": "King Charles III",
+  "david-armstrong-jones-snowdon": "David Armstrong-Jones",
+  "peter-phillips": "Peter Phillips",
+  "zara-tindall": "Zara Tindall",
+  "lady-sarah-chatto": "Lady Sarah Chatto",
+  "lady-louise-windsor": "Lady Louise Windsor",
+  "james-earl-of-wessex": "James Mountbatten-Windsor",
+  "prince-edward-duke-of-kent": "Prince Edward of Kent",
+  "nicholas-medforth-mills": "Nicholas Medforth-Mills",
+  "karl-von-habsburg": "Karl von Habsburg",
+  "georg-von-habsburg": "Georg von Habsburg",
+  "ferdinand-zvonimir-habsburg": "Ferdinand Zvonimir von Habsburg",
+  "archduke-eduard-of-austria": "Archduke Eduard",
+  "archduke-lorenz-of-austria-este": "Archduke Lorenz",
+  "archduke-martin-of-austria-este": "Archduke Martin",
+  "joan-enric-vives-sicilia": "Joan-Enric Vives i Sicília",
+  "margareta-custodian-of-the-crown-romania": "Princess Margareta",
+  "heinrich-donatus-landgrave-of-hesse": "Landgrave Donatus",
+  "bernhard-margrave-of-baden": "Margrave Bernhard",
+  "jean-count-of-paris": "Prince Jean d'Orléans",
+  "philomena-countess-of-paris": "Countess Philomena d'Orléans",
+  "prince-gaston-of-orleans": "Prince Gaston d'Orléans",
+  "louis-alphonse-duke-of-anjou": "Prince Louis Alphonse",
+  "marie-marguerite-duchess-of-anjou": "Duchess Marie-Marguerite",
+  "jean-christophe-prince-napoleon": "Prince Jean-Christophe Napoléon",
+  "olympia-princess-napoleon": "Princess Olympia Napoléon",
+  "franz-duke-of-bavaria": "Duke Franz of Bavaria",
+  "duarte-pio-duke-of-braganza": "Duke Duarte Pio",
+  "isabel-duchess-of-braganza": "Duchess Isabel",
+  "afonso-prince-of-beira": "Prince Afonso",
+  "camilla-duchess-of-castro": "Princess Camilla of Bourbon-Two Sicilies",
+  "carlo-duke-of-castro": "Prince Carlo of Bourbon-Two Sicilies",
+  "pedro-duke-of-calabria": "Prince Pedro of Bourbon-Two Sicilies",
+  "carlos-duke-of-parma": "Prince Carlos of Bourbon-Parma",
+  "aimone-duke-of-aosta": "Prince Aimone of Savoy",
+  "princess-olga-of-savoy-aosta": "Princess Olga of Savoy",
+  "emanuele-filiberto-of-savoy": "Prince Emanuele Filiberto of Savoy",
+  "sophie-princess-of-prussia": "Princess Sophie of Prussia",
+  "sophie-hereditary-princess-liechtenstein": "Hereditary Princess Sophie",
+};
+
+const ROYAL_TITLE_START_REGEX =
+  /^(King|Queen|Crown\s+Prince|Crown\s+Princess|Hereditary\s+Grand\s+Duke|Hereditary\s+Grand\s+Duchess|Hereditary\s+Prince|Hereditary\s+Princess|Grand\s+Duke|Grand\s+Duchess|Prince|Princess|Infanta|Infante|Archduke|Archduchess|Duke|Duchess|Count|Countess|Margrave|Landgrave|Tsar)\b/i;
+
+/**
+ * Formats a person's display name according to the REWiND Universal Naming Standard:
+ * - Standard figures use clean personal + surname ("Benjamin Netanyahu", "David Armstrong-Jones").
+ * - Royal family members ("monarch-royal") use a single uniform "[Primary Title] [Given Name]" format
+ *   without comma-chained subsidiary titles, married styles ("Mrs ..."), or lengthy territorial suffixes,
+ *   preserving fuller titles and styles for their profile page biography and aliases.
+ */
+export function formatStandardPersonName(person: {
+  slug?: string;
+  id?: string;
+  name?: string;
+  displayName?: string;
+  canonicalName?: string;
+  classification?: string;
+}): string {
+  const key = (person.slug || person.id || "").trim();
+  if (key && Object.hasOwn(ROYAL_NAME_OVERRIDES, key)) {
+    return ROYAL_NAME_OVERRIDES[key];
+  }
+
+  let raw = (person.displayName || person.canonicalName || person.name || "").trim();
+  if (!raw) return "";
+
+  const isRoyal =
+    person.classification === "monarch-royal" ||
+    ROYAL_TITLE_START_REGEX.test(raw) ||
+    /,\s*(King|Queen|Crown\s+Prince|Crown\s+Princess|Hereditary\s+Grand\s+Duke|Hereditary\s+Grand\s+Duchess|Hereditary\s+Prince|Hereditary\s+Princess|Grand\s+Duke|Grand\s+Duchess|Prince|Princess|Duchess|Duke|Countess|Count|Margrave|Landgrave|Earl|Custodian)\b/i.test(
+      raw
+    );
+
+  if (!isRoyal) return raw;
+
+  if (raw.includes(",")) {
+    const [firstPart, secondPart] = raw.split(",").map((s) => s.trim());
+    if (ROYAL_TITLE_START_REGEX.test(firstPart)) {
+      raw = firstPart;
+    } else {
+      const titleMatch = secondPart.match(
+        /^(King|Queen|Crown\s+Princess|Crown\s+Prince|Hereditary\s+Grand\s+Duchess|Hereditary\s+Grand\s+Duke|Hereditary\s+Princess|Hereditary\s+Prince|Grand\s+Duchess|Grand\s+Duke|Princess|Prince|Duchess|Duke|Countess|Count|Margrave|Landgrave|Earl|Custodian)\b/i
+      );
+      const title = titleMatch
+        ? titleMatch[1].toLowerCase() === "custodian"
+          ? "Princess"
+          : titleMatch[1]
+        : "Prince";
+      raw = `${title} ${firstPart}`;
+    }
+  }
+
+  return raw.replace(/\s+of\s+.+$/i, "").trim();
+}
+
 /**
  * Extracts first name, last name, and display name for sorting and display.
  * Handles titular suffixes, commas, and royal honorifics.
+ * For royal family members without a civil family surname, both firstName and lastName
+ * resolve to their personal given name so they sort predictably under their known name.
  */
 export function extractPersonNameParts(person: {
+  slug?: string;
+  id?: string;
   name?: string;
   canonicalName?: string;
   displayName?: string;
   fullBirthName?: string | null;
+  classification?: string;
 }): { firstName: string; lastName: string; displayName: string } {
   const displayName = (person.displayName || person.canonicalName || person.name || "").trim();
 
@@ -122,13 +305,61 @@ export function extractPersonNameParts(person: {
     return { firstName, lastName, displayName };
   }
 
-  const tokens = displayName.split(/\s+/).filter(Boolean);
-  const cleanTokens = tokens.filter(
-    (t) =>
-      !/^(King|Queen|Prince|Princess|Duke|Duchess|Grand|Tsar|Emperor|Empress|Archbishop|Pope|Sir|Lord|Lady|Dame|Infanta|Infante|Rabbi|Father|Pastor|Sheikh|Ayatollah|President|Prime|Minister|Senator|Governor|Ambassador|General|Admiral|Justice|Judge|Secretary|Director|Dr|Dr\.)$/i.test(
+  // Strip trailing "of <Territory>" on royal title names (e.g. "Prince Edward of Kent" -> "Prince Edward")
+  const isRoyal = person.classification === "monarch-royal";
+  const hasRoyalTitlePrefix =
+    ROYAL_TITLE_START_REGEX.test(displayName) ||
+    (Boolean(isRoyal) && /^Earl\b/i.test(displayName));
+
+  const baseForTokens = (isRoyal || hasRoyalTitlePrefix)
+    ? displayName.replace(/\s+of\s+.+$/i, "").trim()
+    : displayName;
+
+  const tokens = baseForTokens.split(/\s+/).filter(Boolean);
+
+  // Strip leading honorific/title tokens ONLY from the start of the token array.
+  // When person is not classified as royal, "Earl" is treated as a personal given name (e.g. "Earl Warren"),
+  // and tokens at later positions are preserved (e.g. "Sam Earl" -> lastName: "Earl").
+  let startIndex = 0;
+  while (startIndex < tokens.length - 1) {
+    const t = tokens[startIndex];
+    if (REGNAL_ORDINAL_REGEX.test(t)) {
+      startIndex++;
+      continue;
+    }
+    if (/^Earl$/i.test(t)) {
+      if (isRoyal) {
+        startIndex++;
+        continue;
+      }
+      break;
+    }
+    if (
+      /^(King|Queen|Prince|Princess|Duke|Duchess|Grand|Crown|Hereditary|Tsar|Emperor|Empress|Archduke|Archduchess|Margrave|Landgrave|Count|Countess|Archbishop|Pope|Sir|Lord|Lady|Dame|Infanta|Infante|Rabbi|Father|Pastor|Sheikh|Ayatollah|President|Prime|Minister|Senator|Governor|Ambassador|General|Admiral|Justice|Judge|Secretary|Director|Dr|Dr\.)$/i.test(
         t
-      ) && !REGNAL_ORDINAL_REGEX.test(t)
-  );
+      )
+    ) {
+      startIndex++;
+      continue;
+    }
+    break;
+  }
+
+  // Also strip trailing regnal ordinals from the end of name tokens (e.g. "King Charles III" -> "Charles")
+  let endIndex = tokens.length;
+  while (endIndex > startIndex + 1) {
+    const last = tokens[endIndex - 1];
+    if (REGNAL_ORDINAL_REGEX.test(last)) {
+      endIndex--;
+    } else {
+      break;
+    }
+  }
+
+  // When sorting royals or royal-titled figures, remove regnal ordinal tokens wherever they occur (e.g. "King Carl XVI Gustaf" -> "Carl Gustaf")
+  const cleanTokens = tokens
+    .slice(startIndex, endIndex)
+    .filter((tok) => !(isRoyal || hasRoyalTitlePrefix) || !REGNAL_ORDINAL_REGEX.test(tok));
 
   if (cleanTokens.length === 0) {
     return { firstName: tokens[0] || displayName, lastName: tokens[tokens.length - 1] || displayName, displayName };
@@ -138,19 +369,203 @@ export function extractPersonNameParts(person: {
     return { firstName: cleanTokens[0], lastName: cleanTokens[0], displayName };
   }
 
+  // Royals with a title prefix (unless bearing an explicit dynastic or civil surname)
+  // use compound given names ("King Juan Carlos I", "King Carl XVI Gustaf", "Princess Ingrid Alexandra")
+  // and should sort by their given name under both First Name and Last Name sort modes.
+  // Royals without a title prefix (or with civil surnames like Joan-Enric Vives i Sicília, David Armstrong-Jones)
+  // retain their civil surname under Last Name mode.
+  const lastToken = cleanTokens[cleanTokens.length - 1];
+  const hasDynasticSurname = /^(d'Orléans|Napoléon|Windsor|Mountbatten-Windsor|Chatto|Phillips|Tindall|Armstrong-Jones|Habsburg|Medforth-Mills|Sicília)$/i.test(
+    lastToken
+  );
+  if (hasRoyalTitlePrefix && !hasDynasticSurname) {
+    const givenName = cleanTokens.join(" ");
+    return { firstName: givenName, lastName: givenName, displayName };
+  }
+
   const firstName = cleanTokens[0];
   const lastName = cleanTokens[cleanTokens.length - 1];
 
   return { firstName, lastName, displayName };
 }
 
-import type { EventRecord, PersonRecord } from "./types";
+import type { EventRecord, PersonAward, PersonRecord } from "./types";
+
+const GENERIC_HONOR_STOPWORDS = new Set([
+  "academic", "achievement", "achievements", "alliance", "american", "and",
+  "architectural", "architecture", "award", "awarded", "awards", "bravery",
+  "british", "ceremony", "citation", "civil", "civilian", "commander",
+  "commendation", "committee", "companion", "conferred", "congress",
+  "congressional", "contributions", "cooperation", "council", "counter",
+  "courage", "cross", "cultural", "culture", "decorated", "decoration",
+  "defense", "democratic", "department", "diplomacy", "diplomatic",
+  "director", "distinguished", "during", "economic", "economics",
+  "education", "educational", "efforts", "engineering", "environment",
+  "environmental", "excellence", "extraordinary", "fellow", "fellowship",
+  "first", "flight", "for", "foreign", "foundation", "freedom", "from",
+  "friendship", "gallantry", "global", "gold", "government", "grand",
+  "great", "highest", "historic", "historical", "honor", "honors", "honour",
+  "honours", "hostage", "hostages", "human", "humanitarian", "institute",
+  "international", "israel", "israeli", "journalism", "justice", "knight",
+  "leader", "leadership", "liberty", "liberties", "lifetime", "literary",
+  "literature", "medal", "medals", "medical", "medicine", "member", "merit",
+  "middle", "military", "minister", "ministry", "modern", "most", "nation",
+  "national", "nations", "noble", "operation", "operations", "order",
+  "orders", "peace", "people", "political", "present", "presented", "press",
+  "president", "presidential", "prime", "prize", "prizes", "public",
+  "received", "recipient", "recognition", "republic", "rescue", "rights",
+  "royal", "scholarship", "science", "scientific", "security", "senior",
+  "service", "services", "society", "special", "state", "statecraft",
+  "states", "statesmanship", "support", "supreme", "terrorist", "terrorism",
+  "the", "trophy", "united", "valor", "valour", "visionary", "with",
+  "world", "years",
+]);
+
+function extractAwardClassNouns(text: string): Set<string> {
+  const classes = new Set<string>();
+  const words = text.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/);
+  for (const w of words) {
+    if (w === "award" || w === "awards") classes.add("award");
+    else if (w === "medal" || w === "medals") classes.add("medal");
+    else if (w === "prize" || w === "prizes") classes.add("prize");
+    else if (w === "order" || w === "orders") classes.add("order");
+    else if (w === "cross" || w === "crosses") classes.add("cross");
+    else if (w === "trophy" || w === "trophies") classes.add("trophy");
+    else if (w === "fellowship" || w === "fellowships") classes.add("fellowship");
+    else if (w === "scholarship" || w === "scholarships") classes.add("scholarship");
+  }
+  return classes;
+}
+
+/**
+ * Filters structured awards to exclude honors already represented in milestones,
+ * preventing double-counting of identical decorations across Record Summary and workspace tabs.
+ */
+export function filterDistinctAwards<T extends Partial<PersonAward> & { title?: string; yearReceived?: string | number; citation?: string }>(
+  milestones: Array<{
+    id?: string | number;
+    awardIds?: Array<string | number>;
+    title: string;
+    category?: string;
+    date?: string | null;
+    year?: number | null;
+    description?: string | null;
+  }>,
+  awards?: T[] | null
+): T[] {
+  if (!awards || awards.length === 0) return [];
+  if (!milestones || milestones.length === 0) return [...awards];
+
+  return awards.filter((award) => {
+    const aName = (award.awardName || award.title || "").toLowerCase().trim();
+    const aYear = String(award.awardYear ?? award.yearReceived ?? "").trim().slice(0, 4);
+    const hasValidAwardYear = /^\d{4}$/.test(aYear);
+    const aCitation = (award.citationReason || award.citation || "").toLowerCase().trim();
+    const awardNameWords = aName.replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(Boolean);
+    const awardNameTokens = awardNameWords.filter(
+      (tok) => tok.length >= 4 && !GENERIC_HONOR_STOPWORDS.has(tok)
+    );
+    const awardSpecificTokens = `${aName} ${aCitation}`
+      .replace(/[^a-z0-9\s]/g, " ")
+      .split(/\s+/)
+      .filter((tok) => (tok.length >= 4 || /^\d{2,}$/.test(tok)) && !GENERIC_HONOR_STOPWORDS.has(tok));
+    const escapedNameRegex =
+      aName.includes(" ") && (awardNameTokens.length >= 1 || awardNameWords.length >= 3)
+        ? new RegExp(`(^|[^a-z0-9])${aName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z0-9]|$)`, "i")
+        : null;
+
+    return !milestones.some((m) => {
+      if (award.id && m.id && String(award.id) === String(m.id)) return true;
+      if (
+        award.id &&
+        Array.isArray(m.awardIds) &&
+        m.awardIds.some((linkedId) => String(linkedId) === String(award.id))
+      ) {
+        return true;
+      }
+
+      const mYear = m.year ? String(m.year).slice(0, 4) : (m.date || "").slice(0, 4);
+      const hasValidMilestoneYear = /^\d{4}$/.test(mYear);
+      // Require both years to be present and equal before matching by title, phrase, or honor tokens
+      if (!hasValidAwardYear || !hasValidMilestoneYear || aYear !== mYear) {
+        return false;
+      }
+
+      const mTitle = (m.title || "").toLowerCase().trim();
+      if (aName && mTitle === aName) return true;
+
+      // Match same-year composite honor milestone titles that explicitly name a full decoration verbatim
+      if (m.category === "honor" && escapedNameRegex && escapedNameRegex.test(mTitle)) {
+        return true;
+      }
+
+      // Require specific decoration-name or named-incident evidence (never two shared generic words alone)
+      if (m.category === "honor" && awardSpecificTokens.length > 0) {
+        const awardClasses = extractAwardClassNouns(aName);
+        const milestoneClasses = extractAwardClassNouns(mTitle);
+        if (awardClasses.size > 0 && milestoneClasses.size > 0) {
+          let sharesAwardClass = false;
+          for (const cls of awardClasses) {
+            if (milestoneClasses.has(cls)) {
+              sharesAwardClass = true;
+              break;
+            }
+          }
+          if (!sharesAwardClass) {
+            return false;
+          }
+        }
+
+        const mTitleTokenSet = new Set(
+          mTitle
+            .replace(/[^a-z0-9\s]/g, " ")
+            .split(/\s+/)
+            .filter((tok) => (tok.length >= 4 || /^\d{2,}$/.test(tok)) && !GENERIC_HONOR_STOPWORDS.has(tok))
+        );
+        const uniqueAwardNameTokens = new Set(awardNameTokens);
+        let sharedDecorationNameCount = 0;
+        for (const tok of uniqueAwardNameTokens) {
+          if (mTitleTokenSet.has(tok)) sharedDecorationNameCount++;
+        }
+        // Only treat shared decoration-name tokens as identical when the two titles share the complete
+        // non-stopword decoration identity (prevents "Order of Saint George" matching "Order of Saint Michael and Saint George").
+        if (
+          uniqueAwardNameTokens.size >= 2 &&
+          sharedDecorationNameCount === uniqueAwardNameTokens.size &&
+          mTitleTokenSet.size === uniqueAwardNameTokens.size
+        ) {
+          return true;
+        }
+        let sharedSpecificCount = 0;
+        let hasNumericDesignatorMatch = false;
+        for (const tok of new Set(awardSpecificTokens)) {
+          if (mTitleTokenSet.has(tok)) {
+            sharedSpecificCount++;
+            if (/^\d{2,}$/.test(tok)) hasNumericDesignatorMatch = true;
+          }
+        }
+        if (sharedSpecificCount >= 2 && hasNumericDesignatorMatch) {
+          return true;
+        }
+      }
+      return false;
+    });
+  });
+}
 
 /**
  * Checks whether a participant's attendance record qualifies as verified physical presence.
  * Filters out remote/virtual attendance, written statements, proxy attendance, and disputed presence.
  */
-export function isPhysicalConfirmedParticipant(p: { attendanceMode?: string; presenceConfidence?: string }): boolean {
+export function isPhysicalConfirmedParticipant(p: {
+  attendanceMode?: string;
+  presenceConfidence?: string;
+  fromMismatchedMerge?: boolean;
+  notes?: string | null;
+}): boolean {
+  if (p.fromMismatchedMerge || p.notes === "merged-candidate-mismatch") {
+    return false;
+  }
   const isPhysical = !p.attendanceMode || p.attendanceMode === "physical";
   const isNotDisputed = !p.presenceConfidence || p.presenceConfidence !== "disputed";
   return isPhysical && isNotDisputed;
@@ -209,14 +624,14 @@ export function findTopCoAttendee(
     people = isArg2People
       ? (arg2 as PersonRecord[])
       : isArg3People
-      ? (arg3 as PersonRecord[])
-      : ((arg2 as PersonRecord[]) || []);
+        ? (arg3 as PersonRecord[])
+        : ((arg2 as PersonRecord[]) || []);
 
     events = isArg2People
       ? (arg3 as EventRecord[])
       : isArg3People
-      ? ((arg2 as EventRecord[]) || [])
-      : ((arg3 as EventRecord[]) || (arg2 as EventRecord[]) || []);
+        ? ((arg2 as EventRecord[]) || [])
+        : ((arg3 as EventRecord[]) || (arg2 as EventRecord[]) || []);
   }
 
   if (!target || events.length === 0) {
@@ -271,4 +686,175 @@ export function findTopCoAttendee(
 
   // Graceful fallback: return the next distinct person in the register if no co-attendees exist
   return people.find((p) => p.slug !== targetSlug && p.id !== targetId)?.slug;
+}
+
+/**
+ * Deterministically sanitizes place, city, and country strings into URL-safe canonical slugs.
+ */
+export function sanitizePlaceSlug(str: string): string {
+  return (
+    str
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9_-]+/g, "-")
+      .replace(/-+/g, "-")
+      .replace(/^-|-$/g, "") || "unknown"
+  );
+}
+
+function foldLocationDiacritics(str: string): string {
+  return str
+    .toLowerCase()
+    .trim()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/ð/g, "d")
+    .replace(/þ/g, "th")
+    .replace(/æ/g, "ae")
+    .replace(/œ/g, "oe")
+    .replace(/ß/g, "ss");
+}
+
+/**
+ * Deterministically computes the canonical city slug for a given country and city.
+ * Normalizes city aliases (e.g. "Washington", "Washington DC", "Washington, D.C." -> "washington-d-c")
+ * and folds diacritics (e.g. "Zürich" and "Zurich" -> "switzerland-zurich")
+ * so client filters and server hierarchy nodes produce identical slugs.
+ */
+export function getCanonicalCitySlug(country?: string | null, city?: string | null): string {
+  const rawCountry = foldLocationDiacritics(country || "unknown");
+  const countrySlug = sanitizePlaceSlug(rawCountry);
+  const rawCity = (city || "unknown").trim();
+  const strippedSuffix = rawCity.replace(/,\s*(?:[A-Z]{2}|[A-Z][a-z]+)$/i, "").trim();
+  let normalizedCity = foldLocationDiacritics(strippedSuffix || "unknown");
+  const cleanedAliasKey = normalizedCity.replace(/[.,]/g, " ").replace(/\s+/g, " ").trim();
+
+  if (
+    normalizedCity === "washington" ||
+    cleanedAliasKey === "washington dc" ||
+    cleanedAliasKey === "washington d c" ||
+    cleanedAliasKey === "district of columbia"
+  ) {
+    normalizedCity = "washington-d-c";
+  } else if (normalizedCity === "reykjavik") {
+    normalizedCity = "reykjavik";
+  } else if (normalizedCity === "keflavik") {
+    normalizedCity = "keflavik";
+  } else if (cleanedAliasKey === "lod area") {
+    normalizedCity = "lod";
+  } else if (normalizedCity === "wye") {
+    normalizedCity = "queenstown";
+  } else if (
+    normalizedCity === "nyc" ||
+    cleanedAliasKey === "new york" ||
+    cleanedAliasKey === "new york city"
+  ) {
+    normalizedCity = "new-york-city";
+  } else if (normalizedCity === "la" || cleanedAliasKey === "los angeles") {
+    normalizedCity = "los-angeles";
+  } else if (normalizedCity === "westminster" || cleanedAliasKey === "city of westminster") {
+    normalizedCity = "london";
+  } else if (
+    cleanedAliasKey === "the hague" ||
+    normalizedCity === "'s-gravenhage" ||
+    cleanedAliasKey === "s-gravenhage" ||
+    cleanedAliasKey === "den haag"
+  ) {
+    normalizedCity = "the-hague";
+  }
+  return `${countrySlug}-${sanitizePlaceSlug(normalizedCity)}`;
+}
+
+const BARE_UNIT_DESIGNATOR_RE =
+  /^(?:(?:suite|ste|apt|apartment|unit|floor|fl|room|rm|flat|building|bldg|wing|tower|block|lot|no\.?)(?:\s*#)?|#)$/i;
+
+function stripTrailingPostalSuffix(segment: string): string {
+  const m = segment.match(/^(.+?)\s+(?:[a-z]{1,2}\d[a-z\d]?\s*\d[a-z]{2}|\d{5}(?:-\d{4})?)$/i);
+  if (!m) return segment.trim();
+  const prefix = m[1].trim();
+  if (!/[a-z]/i.test(prefix) || BARE_UNIT_DESIGNATOR_RE.test(prefix)) {
+    return segment.trim();
+  }
+  return prefix;
+}
+
+const SUB_UNIT_DESIGNATOR_RE =
+  /^(?:(?:suite|ste|apt|apartment|unit|floor|fl|room|rm|flat|building|bldg|no)\b\.?|#(?:\s+(?=\S)|\b)|(?:wing|tower|block|lot)\b\.?\s+(?:(?:#\s*)?\d+[a-z0-9-]*|[a-z](?:\d+[a-z0-9-]*)?|[ivx]{1,4}|north|south|east|west|central)(?:\s|$))/i;
+
+function splitStreetAndLocalitySegments(normalized: string): {
+  core: string;
+  trailingSegments: string[];
+} {
+  const parts = normalized.split(",").map((p) => p.trim()).filter(Boolean);
+  const firstSegment = parts[0] || normalized;
+  return {
+    core: stripTrailingPostalSuffix(firstSegment),
+    trailingSegments: parts.slice(1).map((p) => stripTrailingPostalSuffix(p)).filter(Boolean),
+  };
+}
+
+/**
+ * Extracts the core street segment (before comma-delimited locality/postal suffixes)
+ * for prefix-based database candidate queries while keeping street numbers intact.
+ */
+export function extractStreetAddressCore(address?: string | null): string {
+  if (!address) return "";
+  const trimmed = address.replace(/\s+/g, " ").trim();
+  if (!trimmed) return "";
+  const firstCommaIdx = trimmed.indexOf(",");
+  const head = firstCommaIdx === -1 ? trimmed : trimmed.slice(0, firstCommaIdx).trim();
+  return stripTrailingPostalSuffix(head) || trimmed;
+}
+
+/**
+ * Compares two street address strings by normalized street identity rather than substring containment,
+ * keeping distinct street numbers (e.g. "10" vs "110", "Bahnhofstrasse 1" vs "Bahnhofstrasse 10") separate
+ * while symmetrically supporting bare streets against comma- or postcode-suffixed locality records.
+ */
+export function matchesStreetAddressIdentity(
+  candidateAddress?: string | null,
+  targetStreetAddress?: string | null,
+  knownLocalities?: Array<string | null | undefined>
+): boolean {
+  if (!candidateAddress || !targetStreetAddress) return false;
+  const normCandFull = foldLocationDiacritics(candidateAddress).replace(/\s+/g, " ").trim();
+  const normTargetFull = foldLocationDiacritics(targetStreetAddress).replace(/\s+/g, " ").trim();
+  if (!normCandFull || !normTargetFull) return false;
+
+  if (normCandFull === normTargetFull) return true;
+
+  const candParts = splitStreetAndLocalitySegments(normCandFull);
+  const targetParts = splitStreetAndLocalitySegments(normTargetFull);
+
+  if (!candParts.core || !targetParts.core || candParts.core !== targetParts.core) {
+    return false;
+  }
+
+  const localitySet = new Set<string>();
+  if (Array.isArray(knownLocalities)) {
+    for (const loc of knownLocalities) {
+      if (!loc || typeof loc !== "string") continue;
+      const foldedFull = stripTrailingPostalSuffix(foldLocationDiacritics(loc).replace(/\s+/g, " ").trim());
+      if (foldedFull) localitySet.add(foldedFull);
+      for (const piece of loc.split(",")) {
+        const foldedPiece = stripTrailingPostalSuffix(foldLocationDiacritics(piece).replace(/\s+/g, " ").trim());
+        if (foldedPiece) localitySet.add(foldedPiece);
+      }
+    }
+  }
+
+  const isSubUnitSegment = (seg: string): boolean => {
+    const cleaned = seg.replace(/\s+/g, " ").trim();
+    if (!cleaned || localitySet.has(cleaned)) return false;
+    return SUB_UNIT_DESIGNATOR_RE.test(cleaned);
+  };
+
+  const candSubUnits = candParts.trailingSegments.filter(isSubUnitSegment);
+  const targetSubUnits = targetParts.trailingSegments.filter(isSubUnitSegment);
+
+  if (candSubUnits.length !== targetSubUnits.length) {
+    return false;
+  }
+
+  return candSubUnits.every((seg, idx) => seg === targetSubUnits[idx]);
 }

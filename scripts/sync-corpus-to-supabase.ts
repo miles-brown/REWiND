@@ -21,6 +21,14 @@ import * as schema from "../db/schema";
 import { getPostgresSslConfig } from "../lib/db/client";
 import { normalizePlaceCountry } from "../lib/ingestion/resolve";
 import {
+  GLOBAL_GAZETTEER_METADATA,
+  resolveVenueMetadata,
+  getCanonicalVenueId,
+  isSameCity,
+  resolveCanonicalCountryName,
+} from "../lib/rewind/places";
+import { sanitizePlaceSlug } from "../lib/rewind/utils";
+import {
   masterPeopleSeed,
   officialRolesSeed,
   milestonesSeed,
@@ -38,10 +46,10 @@ import { events as legacyEvents, sources as legacySources } from "../archive/leg
 if (typeof (process as unknown as { loadEnvFile?: (path?: string) => void }).loadEnvFile === "function") {
   try {
     (process as unknown as { loadEnvFile: (path?: string) => void }).loadEnvFile(".env.local");
-  } catch {}
+  } catch { }
   try {
     (process as unknown as { loadEnvFile: (path?: string) => void }).loadEnvFile();
-  } catch {}
+  } catch { }
 }
 
 const isDryRun = process.argv.includes("--dry-run");
@@ -62,11 +70,11 @@ console.log("===================================================================
 
 const client = connectionString
   ? postgres(connectionString, {
-      max: 10,
-      idle_timeout: 60,
-      connect_timeout: 30,
-      ssl: getPostgresSslConfig(isLocal),
-    })
+    max: 10,
+    idle_timeout: 60,
+    connect_timeout: 30,
+    ssl: getPostgresSslConfig(isLocal),
+  })
   : null;
 
 const db = client ? drizzle(client, { schema }) : null;
@@ -222,6 +230,14 @@ async function syncCorpus() {
       isActive: true,
     },
     {
+      id: "prog-parliamentary-and-constitutional-leaders",
+      name: "Constitutional Deputies & Parliamentary Presiding Officers",
+      description: "Official public timeline coverage of constitutional vice presidents, legislative speakers, parliamentary presiding officers, and senior foreign-relations chairs.",
+      criteria: "Hold recognized constitutional vice-presidential mandate, parliamentary presiding office, or senior legislative foreign-relations leadership",
+      autoQualify: true,
+      isActive: true,
+    },
+    {
       id: "prog-senior-diplomats",
       name: "Foreign Ministers & Senior Diplomats",
       description: "Coverage of bilateral treaties, multilateral summits, and diplomatic envoys.",
@@ -316,7 +332,7 @@ async function syncCorpus() {
   // 2. Canonical People Catalog
   // ---------------------------------------------------------
   console.log(`\n👤 2. Synchronizing ${masterPeopleSeed.length} Canonical Public Figures...`);
-  
+
   // Load existing people to match by ID or slug to avoid duplicate key violations
   const existingDbPeople = await db.select().from(schema.people);
   const existingPersonBySlug = new Map(existingDbPeople.map((p) => [p.slug, p]));
@@ -335,6 +351,11 @@ async function syncCorpus() {
     const existingBySlug = existingPersonBySlug.get(p.slug);
     const existingById = existingPersonById.get(p.id);
     const targetId = existingBySlug?.id || existingById?.id || p.id;
+    const existingPublicationStatus = existingBySlug?.publicationStatus || existingById?.publicationStatus;
+    const resolvedPublicationStatus =
+      existingPublicationStatus && existingPublicationStatus !== "published"
+        ? existingPublicationStatus
+        : (p.publicationStatus || existingPublicationStatus || "published");
 
     resolvedPersonIdMap.set(p.id, targetId);
     resolvedPersonIdMap.set(p.slug, targetId);
@@ -371,7 +392,7 @@ async function syncCorpus() {
       programmeId: p.programmeId || "prog-heads-of-state",
       isLiving: p.isLiving,
       monitoringPriority: p.monitoringPriority || "normal",
-      publicationStatus: p.publicationStatus || existingBySlug?.publicationStatus || existingById?.publicationStatus || "published",
+      publicationStatus: resolvedPublicationStatus,
       wikidataId: p.wikidataId || null,
       viafId: p.viafId || null,
       avatarUrl: p.avatarUrl || null,
@@ -551,15 +572,26 @@ async function syncCorpus() {
   // 4. Places & Venues Gazetteer
   // ---------------------------------------------------------
   console.log(`\n📍 4. Synchronizing Places Gazetteer...`);
+  const existingPlaces = await db
+    .select({ id: schema.places.id, slug: schema.places.slug })
+    .from(schema.places);
+  const existingPlacesMap = new Map<string, string>();
+  for (const p of existingPlaces) {
+    existingPlacesMap.set(p.id, p.id);
+    if (p.slug) existingPlacesMap.set(p.slug, p.id);
+  }
+
   const allRawEvents = [...eventsCorpus, ...legacyEvents];
   const placesMap = new Map<string, typeof schema.places.$inferInsert>();
 
   for (const e of allRawEvents) {
     const city = (e.city || "Unknown").trim();
-    const venue = ((e as { venueName?: string }).venueName || (e as { venue?: string }).venue || city).trim();
+    const rawVenue = ((e as { venueName?: string }).venueName || (e as { venue?: string }).venue || "").trim();
+    const venue = rawVenue || city;
     const country = normalizePlaceCountry(e.country);
     const placeSlug = `${city.toLowerCase().replace(/\s+/g, "-")}-${venue.toLowerCase().replace(/[^\w]/g, "-").slice(0, 25)}`;
-    const placeId = `plc-${placeSlug}`;
+    const existingIdForSlug = existingPlacesMap.get(placeSlug);
+    const placeId = existingIdForSlug || `plc-${placeSlug}`;
 
     if (!placesMap.has(placeId)) {
       placesMap.set(placeId, {
@@ -576,6 +608,31 @@ async function syncCorpus() {
   }
 
   const placeList = Array.from(placesMap.values());
+  // Ensure prerequisite maintenance/home bases exist in places, reusing existing ID when slug 'wolverton-works' is present
+  const existingWolvertonId =
+    existingPlacesMap.get("wolverton-works") ||
+    existingPlacesMap.get("plc-wolverton-works") ||
+    placeList.find((p) => p.slug === "wolverton-works" || p.id === "plc-wolverton-works")?.id ||
+    null;
+
+  if (!existingWolvertonId) {
+    placeList.push({
+      id: "plc-wolverton-works",
+      slug: "wolverton-works",
+      venue: "Wolverton Works",
+      city: "Milton Keynes",
+      country: "United Kingdom",
+      latitude: 52.0622,
+      longitude: -0.8142,
+      placeType: "maintenance-depot",
+    });
+    existingPlacesMap.set("plc-wolverton-works", "plc-wolverton-works");
+    existingPlacesMap.set("wolverton-works", "plc-wolverton-works");
+  } else {
+    existingPlacesMap.set("wolverton-works", existingWolvertonId);
+    existingPlacesMap.set("plc-wolverton-works", existingWolvertonId);
+  }
+
   for (let i = 0; i < placeList.length; i += 50) {
     const chunk = placeList.slice(i, i + 50);
     await db
@@ -593,7 +650,163 @@ async function syncCorpus() {
         },
       });
   }
-  console.log(`✅ ${placesMap.size} Places synchronized.`);
+  for (const p of placeList) {
+    if (!existingPlacesMap.has(p.id)) existingPlacesMap.set(p.id, p.id);
+    if (p.slug && !existingPlacesMap.has(p.slug)) existingPlacesMap.set(p.slug, p.id);
+  }
+  console.log(`✅ ${placeList.length} Places synchronized.`);
+
+  // Synchronize Canonical Venues, Addresses, and Venue Areas from GLOBAL_GAZETTEER_METADATA
+  console.log("   Synchronizing Canonical Addresses & Venues Gazetteer Hierarchy...");
+
+  const uniqueVenues = new Map<string, typeof GLOBAL_GAZETTEER_METADATA[string]>();
+  for (const [, meta] of Object.entries(GLOBAL_GAZETTEER_METADATA)) {
+    if (!uniqueVenues.has(meta.canonicalVenue)) {
+      uniqueVenues.set(meta.canonicalVenue, meta);
+    }
+  }
+
+  const addressesToInsert = [];
+  const venuesToInsert = [];
+  const venueAreasToInsert = [];
+
+  for (const [, meta] of uniqueVenues) {
+    const venueId = getCanonicalVenueId(meta);
+
+    let addressId: string | null = null;
+    if (!meta.isMobileVessel) {
+      const venueSlug = sanitizePlaceSlug(meta.canonicalVenue);
+      const citySlug = sanitizePlaceSlug(meta.city);
+      const countrySlug = sanitizePlaceSlug(meta.country);
+      addressId = `addr-${countrySlug}-${citySlug}-${venueSlug}`;
+      const formatted = `${meta.streetAddress ? meta.streetAddress + ", " : ""}${meta.city}, ${meta.country}`;
+      addressesToInsert.push({
+        id: addressId,
+        countryCode: meta.countryCode,
+        buildingName: meta.canonicalVenue,
+        streetName: meta.streetAddress || null,
+        district: meta.district || null,
+        city: meta.city,
+        formattedLocal: formatted,
+        formattedEnglish: formatted,
+        latitude: meta.latitude,
+        longitude: meta.longitude,
+      });
+    }
+
+    let resolvedHomeBaseId: string | null = null;
+    if (meta.homeBasePlaceId) {
+      const rawHomeBase = meta.homeBasePlaceId;
+      const cleanSlug = rawHomeBase.replace(/^plc-/, "");
+      const matchedPlace = placeList.find(
+        (p) => p.id === rawHomeBase || p.slug === cleanSlug || p.slug === rawHomeBase
+      );
+      resolvedHomeBaseId = matchedPlace
+        ? matchedPlace.id
+        : (existingPlacesMap.get(rawHomeBase) || existingPlacesMap.get(cleanSlug) || null);
+    }
+
+    venuesToInsert.push({
+      id: venueId,
+      name: meta.canonicalVenue,
+      addressId,
+      isMobileVessel: Boolean(meta.isMobileVessel),
+      homeBasePlaceId: resolvedHomeBaseId,
+      vesselType: meta.vesselType || null,
+      latitude: meta.isMobileVessel ? null : meta.latitude,
+      longitude: meta.isMobileVessel ? null : meta.longitude,
+    });
+
+    for (const area of meta.venueAreas || []) {
+      const explicitLat = (area as { latitude?: number | null }).latitude ?? null;
+      const explicitLng = (area as { longitude?: number | null }).longitude ?? null;
+      const hasSpecificCoords = explicitLat != null && explicitLng != null;
+      venueAreasToInsert.push({
+        id: area.id,
+        venueId,
+        name: area.name,
+        areaType: area.areaType,
+        latitude: meta.isMobileVessel ? null : (hasSpecificCoords ? explicitLat : meta.latitude),
+        longitude: meta.isMobileVessel ? null : (hasSpecificCoords ? explicitLng : meta.longitude),
+      });
+    }
+  }
+
+  for (let i = 0; i < addressesToInsert.length; i += 50) {
+    await db
+      .insert(schema.addresses)
+      .values(addressesToInsert.slice(i, i + 50))
+      .onConflictDoUpdate({
+        target: schema.addresses.id,
+        set: {
+          countryCode: sql`COALESCE(public.addresses.country_code, excluded.country_code)`,
+          buildingName: sql`COALESCE(public.addresses.building_name, excluded.building_name)`,
+          streetName: sql`COALESCE(public.addresses.street_name, excluded.street_name)`,
+          district: sql`COALESCE(public.addresses.district, excluded.district)`,
+          city: sql`COALESCE(public.addresses.city, excluded.city)`,
+          formattedLocal: sql`COALESCE(public.addresses.formatted_local, excluded.formatted_local)`,
+          formattedEnglish: sql`COALESCE(public.addresses.formatted_english, excluded.formatted_english)`,
+          latitude: sql`CASE WHEN public.addresses.latitude IS NOT NULL AND public.addresses.longitude IS NOT NULL THEN public.addresses.latitude ELSE excluded.latitude END`,
+          longitude: sql`CASE WHEN public.addresses.latitude IS NOT NULL AND public.addresses.longitude IS NOT NULL THEN public.addresses.longitude ELSE excluded.longitude END`,
+        },
+      });
+  }
+  console.log(`   ✅ ${addressesToInsert.length} Physical Addresses synchronized.`);
+
+  for (let i = 0; i < venuesToInsert.length; i += 50) {
+    await db
+      .insert(schema.venues)
+      .values(venuesToInsert.slice(i, i + 50))
+      .onConflictDoUpdate({
+        target: schema.venues.id,
+        set: {
+          name: sql`excluded.name`,
+          addressId: sql`CASE WHEN excluded.is_mobile_vessel THEN NULL ELSE COALESCE(public.venues.address_id, excluded.address_id) END`,
+          isMobileVessel: sql`excluded.is_mobile_vessel`,
+          homeBasePlaceId: sql`COALESCE(excluded.home_base_place_id, public.venues.home_base_place_id)`,
+          vesselType: sql`excluded.vessel_type`,
+          latitude: sql`excluded.latitude`,
+          longitude: sql`excluded.longitude`,
+        },
+      });
+  }
+  console.log(`   ✅ ${venuesToInsert.length} Canonical Venues synchronized.`);
+
+  const persistedVenues = await db
+    .select({
+      id: schema.venues.id,
+      addressId: schema.venues.addressId,
+      isMobileVessel: schema.venues.isMobileVessel,
+    })
+    .from(schema.venues);
+  const persistedVenueAddressMap = new Map<string, string | null>(
+    persistedVenues.map((v) => [v.id, v.isMobileVessel ? null : (v.addressId || null)])
+  );
+
+  for (let i = 0; i < venueAreasToInsert.length; i += 50) {
+    await db
+      .insert(schema.venueAreas)
+      .values(venueAreasToInsert.slice(i, i + 50))
+      .onConflictDoUpdate({
+        target: schema.venueAreas.id,
+        set: {
+          venueId: sql`excluded.venue_id`,
+          name: sql`excluded.name`,
+          areaType: sql`excluded.area_type`,
+          latitude: sql`CASE
+            WHEN excluded.latitude IS NULL OR excluded.longitude IS NULL THEN NULL
+            WHEN public.venue_areas.latitude IS NOT NULL AND public.venue_areas.longitude IS NOT NULL THEN public.venue_areas.latitude
+            ELSE excluded.latitude
+          END`,
+          longitude: sql`CASE
+            WHEN excluded.latitude IS NULL OR excluded.longitude IS NULL THEN NULL
+            WHEN public.venue_areas.latitude IS NOT NULL AND public.venue_areas.longitude IS NOT NULL THEN public.venue_areas.longitude
+            ELSE excluded.longitude
+          END`,
+        },
+      });
+  }
+  console.log(`   ✅ ${venueAreasToInsert.length} Venue Areas synchronized.`);
 
   // ---------------------------------------------------------
   // 5. Historical Events Corpus
@@ -601,9 +814,32 @@ async function syncCorpus() {
   console.log(`\n🗓️ 5. Synchronizing Historical Events Corpus (${eventsCorpus.length} Events)...`);
   for (const evt of eventsCorpus) {
     const city = (evt.city || "Unknown").trim();
-    const venue = (evt.venueName || city).trim();
+    const rawVenue = (evt.venueName || "").trim();
+    const venue = rawVenue || city;
     const placeSlug = `${city.toLowerCase().replace(/\s+/g, "-")}-${venue.toLowerCase().replace(/[^\w]/g, "-").slice(0, 25)}`;
-    const placeId = `plc-${placeSlug}`;
+    const existingIdForSlug = existingPlacesMap.get(placeSlug);
+    const placeId = existingIdForSlug || `plc-${placeSlug}`;
+
+    // Only resolve physical venue metadata when explicit venueName evidence exists; do not infer physical venues from city alone
+    const venueMeta = rawVenue ? resolveVenueMetadata(rawVenue) : null;
+    let venueId: string | null = null;
+    let addressId: string | null = null;
+    if (venueMeta) {
+      const isMobile = Boolean(venueMeta.isMobileVessel);
+      const isCityMatch = !evt.city || evt.city === "Unknown" || isSameCity(city, venueMeta.city);
+      const isCountryMatch =
+        !evt.country ||
+        evt.country === "Unknown" ||
+        resolveCanonicalCountryName(evt.country).toLowerCase() ===
+        resolveCanonicalCountryName(venueMeta.country).toLowerCase();
+
+      if (isMobile || (isCityMatch && isCountryMatch)) {
+        venueId = getCanonicalVenueId(venueMeta);
+        if (!venueMeta.isMobileVessel) {
+          addressId = persistedVenueAddressMap.get(venueId) ?? null;
+        }
+      }
+    }
 
     const eventValues = {
       id: evt.id,
@@ -651,6 +887,8 @@ async function syncCorpus() {
       journeyLegs: evt.journeyLegs || null,
 
       placeId,
+      venueId,
+      addressId,
       subvenue: evt.subvenue || null,
       verificationStatus: evt.verificationStatus || "verified",
       confidenceScore: evt.confidenceScore ?? (evt.confidence === "confirmed" ? 1.0 : (evt.confidence === "strong" ? 0.85 : 0.7)),
@@ -660,6 +898,23 @@ async function syncCorpus() {
       updatedAt: new Date(),
     };
 
+    const updateSet: Record<string, unknown> = {
+      ...eventValues,
+    };
+    if (!venueId) {
+      // Failed or mismatched corpus venue lookup: preserve existing verified links instead of overwriting with null
+      delete updateSet.venueId;
+      delete updateSet.addressId;
+    } else if (venueMeta?.isMobileVessel) {
+      // Matched mobile vessel on conflict: fill missing venue_id while preserving any curated address_id
+      updateSet.venueId = sql`COALESCE(public.events.venue_id, ${venueId})`;
+      delete updateSet.addressId;
+    } else {
+      // Non-mobile matched venue on conflict: fill missing venue_id/address_id from the matched venue's persisted address without replacing curated links
+      updateSet.venueId = sql`COALESCE(public.events.venue_id, ${venueId})`;
+      updateSet.addressId = sql`CASE WHEN public.events.venue_id IS NULL OR public.events.venue_id = ${venueId} THEN COALESCE(public.events.address_id, (SELECT v.address_id FROM public.venues v WHERE v.id = ${venueId} AND COALESCE(v.is_mobile_vessel, FALSE) = FALSE)) ELSE public.events.address_id END`;
+    }
+
     // Execute in a transaction so deferred trigger trg_verify_published_event_sources passes upon commit
     await db.transaction(async (tx) => {
       await tx
@@ -667,7 +922,7 @@ async function syncCorpus() {
         .values(eventValues)
         .onConflictDoUpdate({
           target: schema.events.id,
-          set: eventValues,
+          set: updateSet,
         });
 
       // Reconcile and synchronize event sources (event_sources)
@@ -680,6 +935,7 @@ async function syncCorpus() {
             eventId: evt.id,
             sourceId: sId,
             isPrimary: isPrimarySource,
+            verificationEligible: true,
           });
         isPrimarySource = false;
       }
@@ -707,41 +963,41 @@ async function syncCorpus() {
           prominence: part.prominence || (part.isCentralFigure ? "central" : "participant"),
           remoteLocation: part.remoteLocation
             ? (() => {
-                const vis = part.remoteLocation.publicVisibility;
-                const isRestricted =
-                  vis === "restricted" || vis === "internal" || vis === "private";
-                const allowExact = vis === "public-exact";
-                return {
-                  ...(isRestricted
-                    ? {}
-                    : {
-                        ...(part.remoteLocation.venueName
-                          ? { venueName: part.remoteLocation.venueName }
-                          : {}),
-                        ...(part.remoteLocation.city
-                          ? { city: part.remoteLocation.city }
-                          : {}),
-                        ...(part.remoteLocation.country
-                          ? { country: part.remoteLocation.country }
-                          : {}),
-                        ...(part.remoteLocation.label
-                          ? { label: part.remoteLocation.label }
-                          : {}),
-                        ...(part.remoteLocation.overlayText
-                          ? { overlayText: part.remoteLocation.overlayText }
-                          : {}),
-                        ...(part.remoteLocation.visibleLocationNotes
-                          ? { visibleLocationNotes: part.remoteLocation.visibleLocationNotes }
-                          : {}),
-                      }),
-                  ...(part.remoteLocation.connectionType
-                    ? { connectionType: part.remoteLocation.connectionType }
-                    : {}),
-                  ...(vis ? { publicVisibility: vis } : {}),
-                  latitude: allowExact ? (part.remoteLocation.latitude ?? null) : null,
-                  longitude: allowExact ? (part.remoteLocation.longitude ?? null) : null,
-                };
-              })()
+              const vis = part.remoteLocation.publicVisibility;
+              const isRestricted =
+                vis === "restricted" || vis === "internal" || vis === "private";
+              const allowExact = vis === "public-exact";
+              return {
+                ...(isRestricted
+                  ? {}
+                  : {
+                    ...(part.remoteLocation.venueName
+                      ? { venueName: part.remoteLocation.venueName }
+                      : {}),
+                    ...(part.remoteLocation.city
+                      ? { city: part.remoteLocation.city }
+                      : {}),
+                    ...(part.remoteLocation.country
+                      ? { country: part.remoteLocation.country }
+                      : {}),
+                    ...(part.remoteLocation.label
+                      ? { label: part.remoteLocation.label }
+                      : {}),
+                    ...(part.remoteLocation.overlayText
+                      ? { overlayText: part.remoteLocation.overlayText }
+                      : {}),
+                    ...(part.remoteLocation.visibleLocationNotes
+                      ? { visibleLocationNotes: part.remoteLocation.visibleLocationNotes }
+                      : {}),
+                  }),
+                ...(part.remoteLocation.connectionType
+                  ? { connectionType: part.remoteLocation.connectionType }
+                  : {}),
+                ...(vis ? { publicVisibility: vis } : {}),
+                latitude: allowExact ? (part.remoteLocation.latitude ?? null) : null,
+                longitude: allowExact ? (part.remoteLocation.longitude ?? null) : null,
+              };
+            })()
             : null,
         };
 
@@ -867,44 +1123,125 @@ async function syncCorpus() {
       .onConflictDoNothing();
   }
 
-  const rolesToInsert = (officialRolesSeed || [])
-    .map((role) => {
-      const dbPersonId = resolvedPersonIdMap.get(role.personId);
-      if (!dbPersonId) return null;
-      return {
+  const existingRoleRows = await db
+    .select({
+      id: schema.personRoles.id,
+      personId: schema.personRoles.personId,
+      title: schema.personRoles.title,
+      startDate: schema.personRoles.startDate,
+    })
+    .from(schema.personRoles);
+
+  const buildRoleNaturalKey = (personId: string, title: string, startDate: string | null) =>
+    `${personId}\0${title}\0${startDate ?? ""}`;
+
+  const existingRoleIdByNaturalKey = new Map<string, number>();
+  const occupiedRoleIds = new Set<number>();
+  let maxExistingRoleId = 0;
+
+  for (const existing of existingRoleRows) {
+    occupiedRoleIds.add(existing.id);
+    if (existing.id > maxExistingRoleId) maxExistingRoleId = existing.id;
+    const natKey = buildRoleNaturalKey(existing.personId, existing.title, existing.startDate ?? null);
+    if (!existingRoleIdByNaturalKey.has(natKey)) {
+      existingRoleIdByNaturalKey.set(natKey, existing.id);
+    }
+  }
+
+  const maxSeedRoleId = (officialRolesSeed || []).reduce(
+    (max, r) => (typeof r.id === "number" && r.id > max ? r.id : max),
+    0
+  );
+
+  const rolesToUpdate: Array<{ id: number; endDate: string | null; isCurrent: boolean }> = [];
+  const rolesToInsertWithId: Array<{
+    id: number;
+    personId: string;
+    title: string;
+    startDate: string | null;
+    endDate: string | null;
+    isCurrent: boolean;
+  }> = [];
+  const rolesToInsertSerial: Array<{
+    personId: string;
+    title: string;
+    startDate: string | null;
+    endDate: string | null;
+    isCurrent: boolean;
+  }> = [];
+
+  for (const role of officialRolesSeed || []) {
+    const dbPersonId = resolvedPersonIdMap.get(role.personId);
+    if (!dbPersonId) continue;
+    const natKey = buildRoleNaturalKey(dbPersonId, role.title, role.startDate ?? null);
+    const matchedExistingId = existingRoleIdByNaturalKey.get(natKey);
+    if (matchedExistingId !== undefined) {
+      rolesToUpdate.push({
+        id: matchedExistingId,
+        endDate: role.endDate,
+        isCurrent: role.isCurrent,
+      });
+    } else if (!occupiedRoleIds.has(role.id)) {
+      occupiedRoleIds.add(role.id);
+      rolesToInsertWithId.push({
         id: role.id,
         personId: dbPersonId,
         title: role.title,
         startDate: role.startDate,
         endDate: role.endDate,
         isCurrent: role.isCurrent,
-      };
-    })
-    .filter((r): r is NonNullable<typeof r> => r !== null);
-
-  for (let i = 0; i < rolesToInsert.length; i += 50) {
-    await db
-      .insert(schema.personRoles)
-      .values(rolesToInsert.slice(i, i + 50))
-      .onConflictDoUpdate({
-        target: schema.personRoles.id,
-        set: {
-          personId: sql`excluded.person_id`,
-          title: sql`excluded.title`,
-          startDate: sql`excluded.start_date`,
-          endDate: sql`excluded.end_date`,
-          isCurrent: sql`excluded.is_current`,
-        },
       });
+    } else {
+      // Seed numeric ID is already held by another role (e.g. serial insert from enrichment);
+      // never repurpose that ID—allocate a fresh serial ID instead.
+      rolesToInsertSerial.push({
+        personId: dbPersonId,
+        title: role.title,
+        startDate: role.startDate,
+        endDate: role.endDate,
+        isCurrent: role.isCurrent,
+      });
+    }
   }
 
-  if (!isDryRun && rolesToInsert.length > 0) {
+  for (const upd of rolesToUpdate) {
+    await db
+      .update(schema.personRoles)
+      .set({
+        endDate: upd.endDate,
+        isCurrent: upd.isCurrent,
+      })
+      .where(eq(schema.personRoles.id, upd.id));
+  }
+
+  for (let i = 0; i < rolesToInsertWithId.length; i += 50) {
+    await db
+      .insert(schema.personRoles)
+      .values(rolesToInsertWithId.slice(i, i + 50))
+      .onConflictDoNothing();
+  }
+
+  if (!isDryRun && (rolesToInsertWithId.length > 0 || rolesToInsertSerial.length > 0)) {
     try {
       await db.execute(
-        sql`SELECT setval(pg_get_serial_sequence('public.person_roles', 'id'), COALESCE(max(id), 1) + 1, false) FROM public.person_roles;`
+        sql`SELECT setval(pg_get_serial_sequence('public.person_roles', 'id'), GREATEST((SELECT last_value FROM public.person_roles_id_seq), COALESCE((SELECT max(id) FROM public.person_roles), 0), ${maxExistingRoleId}, ${maxSeedRoleId}), true);`
       );
     } catch {
       // Sequence alignment warning non-blocking if permissions restricted
+    }
+  }
+
+  for (let i = 0; i < rolesToInsertSerial.length; i += 50) {
+    const chunk = rolesToInsertSerial.slice(i, i + 50);
+    for (const role of chunk) {
+      await db.execute(sql`
+        INSERT INTO public.person_roles (person_id, title, start_date, end_date, is_current)
+        VALUES (${role.personId}, ${role.title}, ${role.startDate ?? null}, ${role.endDate ?? null}, ${role.isCurrent ?? false})
+        ON CONFLICT (person_id, title, COALESCE(start_date, ''))
+        DO UPDATE SET
+          end_date = COALESCE(public.person_roles.end_date, EXCLUDED.end_date),
+          is_current = public.person_roles.is_current OR EXCLUDED.is_current;
+      `);
     }
   }
 

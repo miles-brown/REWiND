@@ -1,5 +1,20 @@
 import { z } from "zod";
 
+export const SHA256_HEX_RE = /^[a-f0-9]{64}$/i;
+
+export const SourceFetchResultSchema = z.object({
+  url: z.string().url(),
+  requestedUrl: z.string().url().optional(),
+  httpStatus: z.number().int().min(100).max(599),
+  sha256: z.string().regex(SHA256_HEX_RE, "sha256 must be a 64-character hex digest").optional(),
+  contentType: z.string().optional(),
+  fetchedAt: z.string().optional(),
+  rawContent: z.string().optional(),
+  bodyOmittedForMemory: z.boolean().optional(),
+});
+
+export type SourceFetchResult = z.infer<typeof SourceFetchResultSchema>;
+
 export const RawEvidenceItemSchema = z.object({
   sourceId: z.string(),
   sourceTitle: z.string(),
@@ -15,7 +30,9 @@ export const RawEvidenceItemSchema = z.object({
   sourceTier: z.enum(["tier-a", "tier-b", "tier-c", "tier-d"]),
   url: z.string().url().optional(),
   rawText: z.string().min(10).optional(),
+  manualExcerpt: z.string().min(10).optional(),
   fetchedAt: z.string().optional(),
+  fetchResult: SourceFetchResultSchema.optional(),
 });
 
 export type RawEvidenceItem = z.infer<typeof RawEvidenceItemSchema>;
@@ -140,6 +157,7 @@ export interface DeduplicationMatch {
   similarity: number;
   matchedEventId?: string;
   matchedEventTitle?: string;
+  resolvedCandidateParticipants?: Array<{ personId: string | null; names: string[] }>;
 }
 
 export interface PolicyEvaluationResult {

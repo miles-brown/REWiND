@@ -4,8 +4,15 @@ import { eventsCorpus } from "@/data/seeds/events-corpus";
 import { sourcesCorpus } from "@/data/seeds/sources-corpus";
 import { mapDatabaseSource } from "./sources";
 import { normalizeIsoDate } from "./dates";
-import { escapePostgrestValue } from "./search";
-import { resolveGazetteerCoordinates } from "./places";
+import { escapeIlikePattern, escapePostgrestValue } from "./search";
+import {
+  getCountryMatchVariants,
+  getHierarchyCityVariants,
+  isSameHierarchyCity,
+  resolveCanonicalCountryName,
+  resolveGazetteerCoordinates,
+} from "./places";
+import { extractStreetAddressCore, matchesStreetAddressIdentity } from "./utils";
 import type {
   AttendanceMode,
   Confidence,
@@ -119,7 +126,7 @@ export function normalizeRemoteLocation(value: unknown): RemoteLocation | undefi
       : null;
   const connectionType =
     typeof raw.connectionType === "string" &&
-    VALID_REMOTE_CONNECTION_TYPES.has(raw.connectionType as RemoteConnectionType)
+      VALID_REMOTE_CONNECTION_TYPES.has(raw.connectionType as RemoteConnectionType)
       ? (raw.connectionType as RemoteConnectionType)
       : undefined;
 
@@ -165,8 +172,8 @@ export function allowsPrincipalCoordinateFallback(rawRemote: unknown): boolean {
     typeof raw.publicVisibility === "string"
       ? raw.publicVisibility.trim()
       : typeof raw.public_visibility === "string"
-      ? raw.public_visibility.trim()
-      : "";
+        ? raw.public_visibility.trim()
+        : "";
   if (!vis) {
     return true;
   }
@@ -367,6 +374,23 @@ function mapFallbackEvent(e: EventRecord): EventRecord {
  * Filters the bundled event corpus and returns a normalized page, newest first.
  * Invalid years or unknown people yield an empty result without querying the database.
  */
+function pickCoordinatePair(
+  ...sources: Array<{ latitude?: unknown; longitude?: unknown } | null | undefined>
+): { latitude: number; longitude: number } | null {
+  for (const src of sources) {
+    if (!src) continue;
+    if (
+      typeof src.latitude === "number" &&
+      Number.isFinite(src.latitude) &&
+      typeof src.longitude === "number" &&
+      Number.isFinite(src.longitude)
+    ) {
+      return { latitude: src.latitude, longitude: src.longitude };
+    }
+  }
+  return null;
+}
+
 export function getFallbackEventsResult(params: EventFilters = {}): PaginatedResult<EventRecord> {
   const page = Math.max(1, params.page || 1);
   const pageSize = Math.min(100, Math.max(1, params.limit || 50));
@@ -384,7 +408,7 @@ export function getFallbackEventsResult(params: EventFilters = {}): PaginatedRes
     );
   }
 
-  if (params.year) {
+  if (params.year !== undefined) {
     const yr = params.year.trim();
     if (!/^\d{4}$/.test(yr)) {
       return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
@@ -412,6 +436,80 @@ export function getFallbackEventsResult(params: EventFilters = {}): PaginatedRes
     filtered = filtered.filter((e) =>
       (e.participants || []).some((p) => p.personId === person.id || p.personId === person.slug)
     );
+  }
+
+  if (params.placeId !== undefined) {
+    if (!/^[a-zA-Z0-9_-]+$/.test(params.placeId)) {
+      return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
+    }
+    filtered = filtered.filter((e) => (e as { placeId?: string | null }).placeId === params.placeId);
+  }
+
+  if (params.venueId !== undefined) {
+    if (!/^[a-zA-Z0-9_-]+$/.test(params.venueId)) {
+      return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
+    }
+    filtered = filtered.filter((e) => (e as { venueId?: string | null }).venueId === params.venueId);
+  }
+
+  if (params.country !== undefined) {
+    const rawCountry = params.country.trim();
+    const canonCountry = resolveCanonicalCountryName(rawCountry);
+    if (!rawCountry || canonCountry === "Unknown") {
+      return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
+    }
+    const targetCountryNorm = canonCountry.toLowerCase();
+    filtered = filtered.filter(
+      (e) => resolveCanonicalCountryName(e.country).toLowerCase() === targetCountryNorm
+    );
+  }
+
+  if (params.city !== undefined) {
+    const rawCity = params.city.trim();
+    if (!rawCity || rawCity === "Unknown") {
+      return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
+    }
+    filtered = filtered.filter((e) => isSameHierarchyCity(e.city, rawCity));
+  }
+
+  if (params.addressIds) {
+    const validIds = params.addressIds.filter((id) => /^[a-zA-Z0-9_-]+$/.test(id));
+    if (validIds.length === 0) {
+      return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
+    }
+    const idSet = new Set(validIds);
+    filtered = filtered.filter((e) => {
+      const aId = (e as { addressId?: string | null }).addressId;
+      return Boolean(aId && idSet.has(aId));
+    });
+  }
+
+  if (params.legacyAddressQuery) {
+    const streetTerm = params.legacyAddressQuery.streetAddress.trim();
+    const rawCity = (params.legacyAddressQuery.city || "").trim();
+    const rawCountry = (params.legacyAddressQuery.country || "").trim();
+    if (!streetTerm) {
+      return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
+    }
+    const targetCountryNorm = rawCountry
+      ? resolveCanonicalCountryName(rawCountry).toLowerCase()
+      : "";
+    if (rawCountry && targetCountryNorm === "unknown") {
+      return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
+    }
+    filtered = filtered.filter((e) => {
+      if ((e as { addressId?: string | null }).addressId) return false;
+      if (!matchesStreetAddressIdentity(e.address, streetTerm, [rawCity || e.city, rawCountry || e.country])) return false;
+      if (rawCountry) {
+        if (resolveCanonicalCountryName(e.country).toLowerCase() !== targetCountryNorm) {
+          return false;
+        }
+      }
+      if (rawCity && rawCity.toLowerCase() !== "unknown") {
+        return isSameHierarchyCity(e.city, rawCity);
+      }
+      return true;
+    });
   }
 
   if (params.placeSlug) {
@@ -491,7 +589,18 @@ export function deriveLocationPrecision(
  */
 export function mapDatabaseEvent(
   row: Record<string, unknown>,
-  placesMap: Map<string, { venue?: string; city?: string; country?: string; latitude?: number | null; longitude?: number | null }> = new Map(),
+  placesMap: Map<
+    string,
+    {
+      venue?: string;
+      city?: string;
+      country?: string;
+      streetAddress?: string | null;
+      isAddressFallback?: boolean;
+      latitude?: number | null;
+      longitude?: number | null;
+    }
+  > = new Map(),
   participantsMap: Map<string, Participant[]> = new Map(),
   sourcesMap: Map<string, string[]> = new Map(),
   sourceEntitiesMap?: Map<string, SourceRecord>,
@@ -501,30 +610,148 @@ export function mapDatabaseEvent(
   const placeId = row.place_id ? String(row.place_id) : "";
   const venueId = row.venue_id ? String(row.venue_id) : "";
   const addressId = row.address_id ? String(row.address_id) : "";
-  const place = (placeId && placesMap.get(placeId)) || (venueId && placesMap.get(venueId)) || (addressId && placesMap.get(addressId)) || {};
+  type MappedPlaceEntry = {
+    venue?: string;
+    city?: string;
+    country?: string;
+    streetAddress?: string | null;
+    isAddressFallback?: boolean;
+    latitude?: number | null;
+    longitude?: number | null;
+  };
+  const placeEntry = placeId ? (placesMap.get(placeId) as MappedPlaceEntry | undefined) : undefined;
+  const venueEntry = venueId ? (placesMap.get(venueId) as MappedPlaceEntry | undefined) : undefined;
+  const explicitAddressPlace = addressId ? (placesMap.get(addressId) as MappedPlaceEntry | undefined) : undefined;
+
+  const isUsableGeoValue = (v?: string | null): boolean => {
+    const t = typeof v === "string" ? v.trim() : "";
+    return Boolean(t && t !== "Unknown" && t !== "Location not established" && t !== "National Jurisdiction");
+  };
+
+  // Explicit venue_id takes priority over a broader place_id (e.g. country/city place) for venue
+  // identity, geography, and coordinates; fill missing fields from placeEntry.
+  const venuePlacePair = venueEntry
+    ? pickCoordinatePair(venueEntry, placeEntry)
+    : pickCoordinatePair(placeEntry || explicitAddressPlace);
+  const venuePlace: MappedPlaceEntry = venueEntry
+    ? {
+        venue: venueEntry.venue || placeEntry?.venue,
+        city: isUsableGeoValue(venueEntry.city) ? venueEntry.city : placeEntry?.city,
+        country: isUsableGeoValue(venueEntry.country) ? venueEntry.country : placeEntry?.country,
+        streetAddress: venueEntry.streetAddress || placeEntry?.streetAddress || null,
+        isAddressFallback: venueEntry.isAddressFallback ?? placeEntry?.isAddressFallback,
+        latitude: venuePlacePair?.latitude ?? null,
+        longitude: venuePlacePair?.longitude ?? null,
+      }
+    : placeEntry || explicitAddressPlace || {};
+  const explicitHasUsableCity = isUsableGeoValue(explicitAddressPlace?.city);
+  const explicitHasUsableCountry = isUsableGeoValue(explicitAddressPlace?.country);
+  const explicitAddressCoordPair = pickCoordinatePair(explicitAddressPlace);
+  const explicitHasCoords = Boolean(explicitAddressCoordPair);
+  const hasExplicitAddressGeoOverride = Boolean(
+    explicitAddressPlace && (explicitHasUsableCity || explicitHasUsableCountry || explicitHasCoords)
+  );
+  const explicitCityConflictsWithVenue = Boolean(
+    explicitHasUsableCity &&
+      isUsableGeoValue(venuePlace.city) &&
+      !isSameHierarchyCity(explicitAddressPlace!.city, venuePlace.city)
+  );
+  const explicitCountryConflictsWithVenue = Boolean(
+    explicitHasUsableCountry &&
+      isUsableGeoValue(venuePlace.country) &&
+      resolveCanonicalCountryName(explicitAddressPlace!.country).toLowerCase() !==
+        resolveCanonicalCountryName(venuePlace.country).toLowerCase()
+  );
+  const geoPlace: MappedPlaceEntry = hasExplicitAddressGeoOverride ? explicitAddressPlace! : venuePlace;
+
+  const explicitAddressText =
+    typeof explicitAddressPlace?.streetAddress === "string" && explicitAddressPlace.streetAddress.trim()
+      ? explicitAddressPlace.streetAddress.trim()
+      : null;
   const participants = participantsMap.get(id) || [];
   const sourceIds = sourcesMap.get(id) || [];
-  const rowVenue = typeof row.venue === "string" && row.venue.trim() ? row.venue.trim() : undefined;
+  const rowVenue =
+    typeof row.venue_name === "string" && row.venue_name.trim()
+      ? row.venue_name.trim()
+      : typeof row.venue === "string" && row.venue.trim()
+        ? row.venue.trim()
+        : undefined;
+  const rowAddress =
+    typeof row.address === "string" && row.address.trim() ? row.address.trim() : null;
   const rowCity = typeof row.city === "string" && row.city.trim() ? row.city.trim() : undefined;
   const rowCountry = typeof row.country === "string" && row.country.trim() ? row.country.trim() : undefined;
-  const directLat = typeof place.latitude === "number" ? place.latitude : typeof row.latitude === "number" ? row.latitude : null;
-  const directLng = typeof place.longitude === "number" ? place.longitude : typeof row.longitude === "number" ? row.longitude : null;
-  const gazetteerMatch = (directLat == null || directLng == null)
-    ? resolveGazetteerCoordinates({
-        venue: place.venue || rowVenue,
-        city: place.city || rowCity,
-        country: place.country || rowCountry,
-      })
-    : null;
-  const finalLat = directLat ?? gazetteerMatch?.latitude ?? null;
-  const finalLng = directLng ?? gazetteerMatch?.longitude ?? null;
-  const derivedPrecision = deriveLocationPrecision(row.location_precision, place, participants);
+
+  const resolvedVenueName = venuePlace.isAddressFallback
+    ? (rowVenue || venuePlace.venue || undefined)
+    : (venuePlace.venue || venueEntry?.venue || rowVenue || undefined);
+  const resolvedCity = explicitHasUsableCity
+    ? explicitAddressPlace!.city!.trim()
+    : !explicitCountryConflictsWithVenue && isUsableGeoValue(venuePlace.city)
+      ? venuePlace.city!.trim()
+      : (rowCity || "Unknown");
+  const resolvedCountry = explicitHasUsableCountry
+    ? explicitAddressPlace!.country!.trim()
+    : !explicitCityConflictsWithVenue && isUsableGeoValue(venuePlace.country)
+      ? venuePlace.country!.trim()
+      : (rowCountry || "Unknown");
+
+  const rowCoordPair = pickCoordinatePair(row);
+  const venueCoordPair = pickCoordinatePair(venuePlace);
+  const rowCityConflictsWithResolved = Boolean(
+    isUsableGeoValue(rowCity) &&
+      resolvedCity !== "Unknown" &&
+      !isSameHierarchyCity(rowCity, resolvedCity)
+  );
+  const rowCountryConflictsWithResolved = Boolean(
+    isUsableGeoValue(rowCountry) &&
+      resolvedCountry !== "Unknown" &&
+      resolveCanonicalCountryName(rowCountry).toLowerCase() !==
+        resolveCanonicalCountryName(resolvedCountry).toLowerCase()
+  );
+  const explicitGeoConflictsWithPrior =
+    explicitCityConflictsWithVenue ||
+    explicitCountryConflictsWithVenue ||
+    rowCityConflictsWithResolved ||
+    rowCountryConflictsWithResolved;
+
+  const directCoordPair = explicitAddressCoordPair
+    ? explicitAddressCoordPair
+    : hasExplicitAddressGeoOverride
+      ? (explicitGeoConflictsWithPrior ? null : rowCoordPair)
+      : (venueCoordPair || rowCoordPair);
+  const canQueryCityFallback =
+    !hasExplicitAddressGeoOverride || (resolvedCity !== "Unknown" && resolvedCountry !== "Unknown");
+  const gazetteerMatch =
+    !directCoordPair && canQueryCityFallback
+      ? resolveGazetteerCoordinates({
+          venue: hasExplicitAddressGeoOverride ? undefined : resolvedVenueName,
+          city: resolvedCity === "Unknown" ? undefined : resolvedCity,
+          country: resolvedCountry === "Unknown" ? undefined : resolvedCountry,
+        })
+      : null;
+  const finalCoordPair = directCoordPair || pickCoordinatePair(gazetteerMatch);
+  const finalLat = finalCoordPair?.latitude ?? null;
+  const finalLng = finalCoordPair?.longitude ?? null;
+  const derivedPrecision = deriveLocationPrecision(
+    row.location_precision,
+    {
+      ...geoPlace,
+      venue: hasExplicitAddressGeoOverride && !explicitHasCoords && !directCoordPair ? undefined : resolvedVenueName,
+      city: resolvedCity === "Unknown" ? undefined : resolvedCity,
+      country: resolvedCountry === "Unknown" ? undefined : resolvedCountry,
+    },
+    participants
+  );
   const locationPrecision: LocationPrecision =
     (!row.location_precision && gazetteerMatch?.source === "city" && derivedPrecision === "venue")
       ? "city"
       : (finalLat == null || finalLng == null) && derivedPrecision === "venue"
-      ? "unknown"
-      : derivedPrecision;
+        ? "unknown"
+        : derivedPrecision;
+  const venueFallbackAddress =
+    !addressId && typeof venuePlace.streetAddress === "string" && venuePlace.streetAddress.trim()
+      ? venuePlace.streetAddress.trim()
+      : null;
   const sources = sourceEntitiesMap
     ? sourceIds.map((sId) => sourceEntitiesMap.get(sId)).filter((s): s is SourceRecord => Boolean(s))
     : [];
@@ -557,10 +784,12 @@ export function mapDatabaseEvent(
     holidayType: row.holiday_type ? String(row.holiday_type) : undefined,
     holidayJurisdiction: row.holiday_jurisdiction ? String(row.holiday_jurisdiction) : undefined,
     locationPrecision,
-    city: place.city || rowCity || "Unknown",
-    country: place.country || rowCountry || "Unknown",
-    venueName: place.venue || rowVenue || undefined,
+    city: resolvedCity,
+    country: resolvedCountry,
+    venueName: resolvedVenueName,
     subvenue: row.subvenue ? String(row.subvenue) : undefined,
+    address: explicitAddressText || rowAddress || venueFallbackAddress || null,
+    addressId: addressId || undefined,
     latitude: finalLat,
     longitude: finalLng,
     summary: String(row.summary || ""),
@@ -571,8 +800,8 @@ export function mapDatabaseEvent(
     reviewedAt: row.reviewed_at
       ? String(row.reviewed_at)
       : row.reviewedAt
-      ? String(row.reviewedAt)
-      : undefined,
+        ? String(row.reviewedAt)
+        : undefined,
     sourceIds: Array.isArray(sourceIds) ? sourceIds : [],
     sources: sources,
     participants: Array.isArray(participants) ? participants : [],
@@ -606,7 +835,18 @@ async function hydrateEventRows(
   const directAddressIds = Array.from(new Set(eventRows.map((e) => e.address_id ? String(e.address_id) : "").filter(Boolean)));
 
   // Fetch places with chunking
-  const placesMap = new Map<string, { venue?: string; city?: string; country?: string; latitude?: number | null; longitude?: number | null }>();
+  const placesMap = new Map<
+    string,
+    {
+      venue?: string;
+      city?: string;
+      country?: string;
+      streetAddress?: string | null;
+      isAddressFallback?: boolean;
+      latitude?: number | null;
+      longitude?: number | null;
+    }
+  >();
   if (placeIds.length > 0) {
     const chunkSize = 500;
     for (let i = 0; i < placeIds.length; i += chunkSize) {
@@ -646,22 +886,24 @@ async function hydrateEventRows(
 
   // Fetch Event Model v2 addresses
   const allAddressIds = Array.from(new Set([...directAddressIds, ...venueAddressIds]));
-  const addressesMap = new Map<string, { id: string; city?: string | null; country?: string | null; latitude?: number | null; longitude?: number | null; formatted_english?: string | null; descriptive_location?: string | null }>();
+  const addressesMap = new Map<string, { id: string; city?: string | null; country?: string | null; latitude?: number | null; longitude?: number | null; formatted_english?: string | null; formatted_local?: string | null; descriptive_location?: string | null }>();
   if (allAddressIds.length > 0) {
     const chunkSize = 500;
     for (let i = 0; i < allAddressIds.length; i += chunkSize) {
       const chunk = allAddressIds.slice(i, i + chunkSize);
       const { data: addressRows, error: addressError } = await supabase
         .from("addresses")
-        .select("id, city, country_code, latitude, longitude, formatted_english, descriptive_location")
+        .select("id, city, country_code, latitude, longitude, formatted_english, formatted_local, descriptive_location")
         .in("id", chunk);
       if (addressError) {
         throw addressError;
       } else if (addressRows) {
         addressRows.forEach((a) => {
+          const rawCode = (a as { country_code?: string | null }).country_code || null;
+          const resolvedCountry = rawCode ? resolveCanonicalCountryName(rawCode) : null;
           addressesMap.set(a.id, {
             ...a,
-            country: (a as { country_code?: string | null }).country_code || null,
+            country: resolvedCountry && resolvedCountry !== "Unknown" ? resolvedCountry : rawCode,
           });
         });
       }
@@ -671,19 +913,25 @@ async function hydrateEventRows(
   // Synthesize venues and addresses into placesMap for unified location resolution
   venuesMap.forEach((v) => {
     const addr = v.address_id ? addressesMap.get(v.address_id) : undefined;
+    const addrStreet = (addr?.formatted_english || "").trim() || (addr?.formatted_local || "").trim() || null;
+    const vCoordPair = pickCoordinatePair(v, addr);
     placesMap.set(v.id, {
       venue: v.name,
       city: addr?.city || "Unknown",
       country: addr?.country || "Unknown",
-      latitude: typeof v.latitude === "number" ? v.latitude : (typeof addr?.latitude === "number" ? addr.latitude : null),
-      longitude: typeof v.longitude === "number" ? v.longitude : (typeof addr?.longitude === "number" ? addr.longitude : null),
+      streetAddress: addrStreet,
+      latitude: vCoordPair?.latitude ?? null,
+      longitude: vCoordPair?.longitude ?? null,
     });
   });
 
   addressesMap.forEach((a) => {
     if (!placesMap.has(a.id)) {
+      const addrStreet = (a.formatted_english || "").trim() || (a.formatted_local || "").trim() || null;
       placesMap.set(a.id, {
-        venue: a.descriptive_location || a.formatted_english || undefined,
+        venue: a.descriptive_location || undefined,
+        streetAddress: addrStreet,
+        isAddressFallback: true,
         city: a.city || "Unknown",
         country: a.country || "Unknown",
         latitude: typeof a.latitude === "number" ? a.latitude : null,
@@ -706,7 +954,7 @@ async function hydrateEventRows(
       const to = from + batchSize - 1;
       const { data, error } = await supabase
         .from("event_people")
-        .select("id, event_id, person_id, role_label, presence_confidence, capacity_title, attendance_mode, is_central_figure, precedence_order, prominence, remote_location")
+        .select("id, event_id, person_id, role_label, presence_confidence, capacity_title, attendance_mode, is_central_figure, precedence_order, prominence, remote_location, notes")
         .in("event_id", eventIdChunk)
         .order("event_id", { ascending: true })
         .order("person_id", { ascending: true })
@@ -738,6 +986,7 @@ async function hydrateEventRows(
     precedence_order?: number | null;
     prominence?: string;
     remote_location?: RemoteLocation | null;
+    notes?: string | null;
   }[];
 
   const personIds = Array.from(new Set(typedParticipants.map((p) => p.person_id)));
@@ -812,6 +1061,7 @@ async function hydrateEventRows(
       remoteLocation: normalizedRemote,
       latitude: normalizedRemote?.latitude ?? (allowPrincipalCoords ? principal?.latitude : null) ?? null,
       longitude: normalizedRemote?.longitude ?? (allowPrincipalCoords ? principal?.longitude : null) ?? null,
+      ...(p.notes === "merged-candidate-mismatch" ? { fromMismatchedMerge: true } : {}),
     });
     participantsMap.set(p.event_id, list);
   });
@@ -955,13 +1205,17 @@ async function hydrateEventRows(
 /**
  * Retrieves a paginated list of published events with optional filtering.
  */
-export async function getEvents(params: EventFilters = {}): Promise<PaginatedResult<EventRecord>> {
+export async function getEvents(
+  params: EventFilters = {},
+  supabaseClient?: unknown
+): Promise<PaginatedResult<EventRecord>> {
   const page = Math.max(1, params.page || 1);
   const pageSize = Math.min(100, Math.max(1, params.limit || 50));
   const offset = (page - 1) * pageSize;
 
   try {
-    const supabase = await createClient();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const supabase = (supabaseClient !== undefined ? supabaseClient : (await createClient())) as any;
     if (!supabase) {
       if (process.env.NODE_ENV === "production") {
         return {
@@ -980,35 +1234,15 @@ export async function getEvents(params: EventFilters = {}): Promise<PaginatedRes
       ? "*, event_people!inner(person_id)"
       : "*";
 
-    let query = supabase
-      .from("events")
-      .select(selectColumns, { count: "exact" })
-      .eq("publication_status", "published")
-      .order("start_date", { ascending: false })
-      .order("id", { ascending: true });
-
-    if (params.search && params.search.trim()) {
-      const escaped = escapePostgrestValue(params.search.trim());
-      query = query.or(`title.ilike."%${escaped}%",summary.ilike."%${escaped}%"`);
-    }
-
-    if (params.year) {
+    // Fail-closed parameter validations before constructing or executing event queries
+    if (params.year !== undefined) {
       const yr = params.year.trim();
       if (!/^\d{4}$/.test(yr)) {
         return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
       }
-      query = query.like("start_date", `${yr}%`);
     }
 
-    if (params.verification) {
-      query = query.eq("verification_status", params.verification);
-    }
-
-    if (params.category && params.category !== "All") {
-      const escaped = escapePostgrestValue(params.category.trim());
-      query = query.or(`event_type.ilike."%${escaped}%",title.ilike."%${escaped}%"`);
-    }
-
+    let resolvedPersonData: { id: string } | null = null;
     if (params.personSlug) {
       const { data: personData, error: personError } = await supabase
         .from("people")
@@ -1038,9 +1272,64 @@ export async function getEvents(params: EventFilters = {}): Promise<PaginatedRes
         };
       }
 
-      query = query.eq("event_people.person_id", personData.id);
+      resolvedPersonData = personData;
     }
 
+    if (params.placeId !== undefined && !/^[a-zA-Z0-9_-]+$/.test(params.placeId)) {
+      return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
+    }
+
+    if (params.venueId !== undefined && !/^[a-zA-Z0-9_-]+$/.test(params.venueId)) {
+      return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
+    }
+
+    let countryVariants: string[] = [];
+    if (params.country !== undefined) {
+      const rawCountry = params.country.trim();
+      countryVariants = getCountryMatchVariants(rawCountry);
+      if (!rawCountry || countryVariants.length === 0) {
+        return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
+      }
+    }
+
+    let cityVariants: string[] = [];
+    if (params.city !== undefined) {
+      const rawCity = params.city.trim();
+      cityVariants = getHierarchyCityVariants(rawCity);
+      if (!rawCity || cityVariants.length === 0) {
+        return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
+      }
+    }
+
+    let validAddressIds: string[] = [];
+    if (params.addressIds) {
+      validAddressIds = params.addressIds.filter((id) => /^[a-zA-Z0-9_-]+$/.test(id));
+      if (validAddressIds.length === 0) {
+        return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
+      }
+    }
+
+    let legacyStreet = "";
+    let legacyCountryVariants: string[] = [];
+    let legacyCityVariants: string[] = [];
+    let legacyRawCity = "";
+    if (params.legacyAddressQuery) {
+      legacyStreet = params.legacyAddressQuery.streetAddress.trim();
+      if (!legacyStreet) {
+        return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
+      }
+      const rawLegacyCountry = (params.legacyAddressQuery.country || "").trim();
+      legacyCountryVariants = rawLegacyCountry ? getCountryMatchVariants(rawLegacyCountry) : [];
+      if (rawLegacyCountry && legacyCountryVariants.length === 0) {
+        return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
+      }
+      legacyRawCity = (params.legacyAddressQuery.city || "").trim();
+      if (legacyRawCity && legacyRawCity !== "Unknown") {
+        legacyCityVariants = getHierarchyCityVariants(legacyRawCity);
+      }
+    }
+
+    let resolvedPlaceSlugFilter: { pId?: string; vId?: string; cleanPattern?: string } | null = null;
     if (params.placeSlug) {
       if (!/^[a-zA-Z0-9_-]+$/.test(params.placeSlug)) {
         return {
@@ -1088,51 +1377,333 @@ export async function getEvents(params: EventFilters = {}): Promise<PaginatedRes
         };
       }
 
-      const pId = placeData?.id;
-      const vId = venueData?.id;
-
-      if (pId && vId) {
-        query = query.or(`place_id.eq.${pId},venue_id.eq.${vId}`);
-      } else if (pId) {
-        query = query.eq("place_id", pId);
-      } else if (vId) {
-        query = query.eq("venue_id", vId);
-      } else {
-        const cleanPattern = params.placeSlug.replace(/[-_]+/g, " ").trim();
-        query = query.or(`country.ilike.%${cleanPattern}%,city.ilike.%${cleanPattern}%,address.ilike.%${cleanPattern}%,venue_name.ilike.%${cleanPattern}%`);
-      }
-    }
-
-    query = query.range(offset, offset + pageSize - 1);
-
-    const { data: eventRows, count, error } = await query;
-
-    if (error) {
-      return {
-        data: [],
-        count: 0,
-        page,
-        pageSize,
-        totalPages: 0,
-        error: error.message,
+      resolvedPlaceSlugFilter = {
+        pId: placeData?.id,
+        vId: venueData?.id,
+        cleanPattern: params.placeSlug.replace(/[-_]+/g, " ").trim(),
       };
     }
 
-    if (!eventRows || eventRows.length === 0) {
-      const total = count || 0;
+    const buildQuery = () => {
+      let query = supabase
+        .from("events")
+        .select(selectColumns, { count: "exact" })
+        .eq("publication_status", "published")
+        .order("start_date", { ascending: false })
+        .order("id", { ascending: true });
+
+      if (params.search && params.search.trim()) {
+        const escaped = escapePostgrestValue(params.search.trim());
+        query = query.or(`title.ilike."%${escaped}%",summary.ilike."%${escaped}%"`);
+      }
+
+      if (params.year !== undefined) {
+        query = query.like("start_date", `${params.year.trim()}%`);
+      }
+
+      if (params.verification) {
+        query = query.eq("verification_status", params.verification);
+      }
+
+      if (params.category && params.category !== "All") {
+        const escaped = escapePostgrestValue(params.category.trim());
+        query = query.or(`event_type.ilike."%${escaped}%",title.ilike."%${escaped}%"`);
+      }
+
+      if (resolvedPersonData) {
+        const personData = resolvedPersonData;
+        query = query.eq("event_people.person_id", personData.id);
+      }
+
+      if (params.placeId !== undefined) {
+        query = query.eq("place_id", params.placeId);
+      }
+
+      if (params.venueId !== undefined) {
+        query = query.eq("venue_id", params.venueId);
+      }
+
+      if (params.country !== undefined) {
+        if (countryVariants.length === 1) {
+          query = query.eq("country", countryVariants[0]);
+        } else if (typeof query.in === "function") {
+          query = query.in("country", countryVariants);
+        } else if (typeof query.or === "function") {
+          query = query.or(
+            countryVariants.map((c) => `country.eq."${escapePostgrestValue(c)}"`).join(",")
+          );
+        } else {
+          query = query.eq("country", countryVariants[0]);
+        }
+      }
+
+      if (params.city !== undefined) {
+        if (cityVariants.length > 1 && typeof query.or === "function") {
+          query = query.or(
+            cityVariants.map((c) => `city.ilike."${escapePostgrestValue(c)}"`).join(",")
+          );
+        } else if (cityVariants.length > 1 && typeof query.in === "function") {
+          query = query.in("city", cityVariants);
+        } else if (typeof query.ilike === "function") {
+          query = query.ilike("city", escapePostgrestValue(cityVariants[0]));
+        } else {
+          query = query.eq("city", cityVariants[0]);
+        }
+      }
+
+      if (params.addressIds) {
+        if (validAddressIds.length === 1) {
+          query = query.eq("address_id", validAddressIds[0]);
+        } else if (typeof query.in === "function") {
+          query = query.in("address_id", validAddressIds);
+        } else {
+          query = query.or(validAddressIds.map((id) => `address_id.eq.${id}`).join(","));
+        }
+      }
+
+      if (params.legacyAddressQuery) {
+        query = typeof query.is === "function" ? query.is("address_id", null) : query.eq("address_id", null);
+        const streetCore = extractStreetAddressCore(legacyStreet);
+        const toWhitespaceFlexibleIlike = (raw: string, forPostgrestOr: boolean): string =>
+          raw
+            .trim()
+            .split(/\s+/)
+            .filter(Boolean)
+            .map((tok) => {
+              const ilikeEscaped = escapeIlikePattern(tok);
+              return forPostgrestOr ? escapePostgrestValue(ilikeEscaped) : ilikeEscaped;
+            })
+            .join("%");
+        const streetPatternClauses = new Set<string>();
+        for (const cand of [legacyStreet, streetCore]) {
+          const trimmedCand = cand.trim();
+          if (!trimmedCand) continue;
+          const wsCand = toWhitespaceFlexibleIlike(trimmedCand, true);
+          if (!wsCand) continue;
+          streetPatternClauses.add(`address.ilike."${wsCand}"`);
+          streetPatternClauses.add(`address.ilike."${wsCand},%"`);
+          streetPatternClauses.add(`address.ilike."${wsCand} %"`);
+        }
+        const fallbackStreetPattern = toWhitespaceFlexibleIlike(streetCore || legacyStreet, false);
+        if (typeof query.or === "function") {
+          query = query.or(Array.from(streetPatternClauses).join(","));
+        } else if (typeof query.ilike === "function") {
+          query = query.ilike("address", fallbackStreetPattern);
+        } else {
+          query = query.eq("address", streetCore || legacyStreet);
+        }
+        if (legacyRawCity && legacyRawCity !== "Unknown") {
+          if (legacyCityVariants.length > 1 && typeof query.or === "function") {
+            query = query.or(
+              legacyCityVariants.map((c) => `city.ilike."${escapePostgrestValue(c)}"`).join(",")
+            );
+          } else if (typeof query.ilike === "function") {
+            query = query.ilike("city", escapePostgrestValue(legacyRawCity));
+          } else {
+            query = query.eq("city", legacyRawCity);
+          }
+        }
+        if (legacyCountryVariants.length > 0) {
+          if (legacyCountryVariants.length === 1) {
+            query = query.eq("country", legacyCountryVariants[0]);
+          } else if (typeof query.in === "function") {
+            query = query.in("country", legacyCountryVariants);
+          } else if (typeof query.or === "function") {
+            query = query.or(
+              legacyCountryVariants.map((c) => `country.eq."${escapePostgrestValue(c)}"`).join(",")
+            );
+          } else {
+            query = query.eq("country", legacyCountryVariants[0]);
+          }
+        }
+      }
+
+      if (resolvedPlaceSlugFilter) {
+        const { pId, vId, cleanPattern } = resolvedPlaceSlugFilter;
+        if (pId && vId) {
+          query = query.or(`place_id.eq.${pId},venue_id.eq.${vId}`);
+        } else if (pId) {
+          query = query.eq("place_id", pId);
+        } else if (vId) {
+          query = query.eq("venue_id", vId);
+        } else if (cleanPattern) {
+          query = query.or(`country.ilike.%${cleanPattern}%,city.ilike.%${cleanPattern}%,address.ilike.%${cleanPattern}%,venue_name.ilike.%${cleanPattern}%`);
+        }
+      }
+
+      return query;
+    };
+
+    const needsExactPostFilter = Boolean(
+      params.legacyAddressQuery || params.city !== undefined || params.country !== undefined
+    );
+
+    const legacyTargetCountryNorm =
+      params.legacyAddressQuery?.country?.trim()
+        ? resolveCanonicalCountryName(params.legacyAddressQuery.country.trim()).toLowerCase()
+        : "";
+    const legacyTargetCity = (params.legacyAddressQuery?.city || "").trim();
+    const filterTargetCity = params.city !== undefined ? params.city.trim() : "";
+    const filterTargetCountryNorm =
+      params.country !== undefined ? resolveCanonicalCountryName(params.country).toLowerCase() : "";
+
+    const matchesExactEventRowFilters = (r: Record<string, unknown>): boolean => {
+      if (params.legacyAddressQuery) {
+        if (r.address_id) return false;
+        if (
+          !matchesStreetAddressIdentity(
+            typeof r.address === "string" ? r.address : null,
+            legacyStreet,
+            [
+              legacyTargetCity || (typeof r.city === "string" ? r.city : null),
+              params.legacyAddressQuery.country || (typeof r.country === "string" ? r.country : null),
+            ]
+          )
+        ) {
+          return false;
+        }
+        if (legacyTargetCountryNorm) {
+          const rowCountryNorm = resolveCanonicalCountryName(
+            typeof r.country === "string" ? r.country : null
+          ).toLowerCase();
+          if (rowCountryNorm !== legacyTargetCountryNorm) return false;
+        }
+        if (legacyTargetCity && legacyTargetCity.toLowerCase() !== "unknown") {
+          if (!isSameHierarchyCity(typeof r.city === "string" ? r.city : null, legacyTargetCity)) {
+            return false;
+          }
+        }
+      }
+      if (params.city !== undefined) {
+        if (!isSameHierarchyCity(typeof r.city === "string" ? r.city : null, filterTargetCity)) {
+          return false;
+        }
+      }
+      if (params.country !== undefined) {
+        const rowCountryNorm = resolveCanonicalCountryName(
+          typeof r.country === "string" ? r.country : null
+        ).toLowerCase();
+        if (rowCountryNorm !== filterTargetCountryNorm) return false;
+      }
+      return true;
+    };
+
+    let filteredEventRows: Record<string, unknown>[] = [];
+    let totalExactCount = 0;
+
+    if (!needsExactPostFilter) {
+      const { data: eventRows, count, error } = await buildQuery().range(offset, offset + pageSize - 1);
+      if (error) {
+        return {
+          data: [],
+          count: 0,
+          page,
+          pageSize,
+          totalPages: 0,
+          error: error.message,
+        };
+      }
+      filteredEventRows = (eventRows || []) as unknown as Record<string, unknown>[];
+      totalExactCount = count ?? filteredEventRows.length;
+    } else {
+      // Page through SQL candidates using keyset cursor pagination over (start_date DESC, id ASC)
+      // so concurrent withdrawal of an earlier row cannot shift offsets and skip still-published events.
+      const SQL_BATCH_SIZE = Math.max(pageSize, 500);
+      let sqlOffset = 0;
+      let cursorStartDate: string | null = null;
+      let cursorId: string | null = null;
+      const seenSqlRowIds = new Set<string>();
+      let reportedTotal: number | null = null;
+
+      while (true) {
+        const query = buildQuery();
+        const canUseKeysetCursor =
+          cursorStartDate !== null &&
+          cursorId !== null &&
+          typeof query.or === "function" &&
+          typeof query.limit === "function";
+
+        const batchPromise = canUseKeysetCursor
+          ? query
+              .or(`start_date.lt.${cursorStartDate},and(start_date.eq.${cursorStartDate},id.gt.${cursorId})`)
+              .limit(SQL_BATCH_SIZE)
+          : cursorStartDate === null && typeof query.limit === "function"
+            ? query.limit(SQL_BATCH_SIZE)
+            : query.range(sqlOffset, sqlOffset + SQL_BATCH_SIZE - 1);
+
+        const { data: batchRows, count: batchCount, error: batchError } = await batchPromise;
+        if (batchError) {
+          return {
+            data: [],
+            count: 0,
+            page,
+            pageSize,
+            totalPages: 0,
+            error: batchError.message,
+          };
+        }
+        if (typeof batchCount === "number" && reportedTotal === null) {
+          reportedTotal = batchCount;
+        }
+        const rawRows = (batchRows || []) as unknown as Record<string, unknown>[];
+        if (rawRows.length === 0) break;
+
+        let addedInBatch = 0;
+        for (const r of rawRows) {
+          const rowKey = r.id != null ? String(r.id) : "";
+          if (rowKey) {
+            if (seenSqlRowIds.has(rowKey)) continue;
+            seenSqlRowIds.add(rowKey);
+          }
+          addedInBatch++;
+          if (matchesExactEventRowFilters(r)) {
+            if (totalExactCount >= offset && filteredEventRows.length < pageSize) {
+              filteredEventRows.push(r);
+            }
+            totalExactCount++;
+          }
+        }
+
+        const lastRow = rawRows[rawRows.length - 1];
+        const nextStartDate =
+          lastRow && typeof lastRow.start_date === "string" && lastRow.start_date.trim()
+            ? lastRow.start_date.trim()
+            : null;
+        const nextId =
+          lastRow && lastRow.id != null && String(lastRow.id).trim()
+            ? String(lastRow.id).trim()
+            : null;
+
+        if (addedInBatch === 0) break;
+        if (nextStartDate !== null && nextId !== null && typeof query.or === "function" && typeof query.limit === "function") {
+          cursorStartDate = nextStartDate;
+          cursorId = nextId;
+        } else {
+          sqlOffset += rawRows.length;
+        }
+        if (rawRows.length < SQL_BATCH_SIZE && !canUseKeysetCursor && (reportedTotal === null || sqlOffset >= reportedTotal)) {
+          break;
+        }
+        if (rawRows.length < SQL_BATCH_SIZE && canUseKeysetCursor) {
+          break;
+        }
+      }
+    }
+
+    if (filteredEventRows.length === 0) {
       return {
         data: [],
-        count: total,
+        count: totalExactCount,
         page,
         pageSize,
-        totalPages: Math.ceil(total / pageSize),
+        totalPages: Math.ceil(totalExactCount / pageSize),
         error: null,
       };
     }
 
     try {
-      const events = await hydrateEventRows(supabase, eventRows as unknown as Record<string, unknown>[]);
-      const total = count || 0;
+      const events = await hydrateEventRows(supabase, filteredEventRows);
+      const total = Math.max(events.length, totalExactCount);
 
       return {
         data: events,
@@ -1145,10 +1716,10 @@ export async function getEvents(params: EventFilters = {}): Promise<PaginatedRes
     } catch (hydrateError: unknown) {
       return {
         data: [],
-        count: count || 0,
+        count: totalExactCount,
         page,
         pageSize,
-        totalPages: Math.ceil((count || 0) / pageSize),
+        totalPages: Math.ceil(totalExactCount / pageSize),
         error: hydrateError instanceof Error ? hydrateError.message : "Failed to hydrate events",
       };
     }
@@ -1177,31 +1748,86 @@ export async function getEventsByIds(ids: string[], supabaseClient?: unknown): P
     const supabase = (supabaseClient !== undefined ? supabaseClient : (await createClient())) as any;
     if (!supabase) return [];
 
+    const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
     const CHUNK_SIZE = 500;
+    const PAGE_SIZE = 500;
     const allEventRows: Record<string, unknown>[] = [];
+    const seenRowIds = new Set<string>();
 
-    for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
-      const chunk = ids.slice(i, i + CHUNK_SIZE);
-      const { data: eventRows, error } = await supabase
-        .from("events")
-        .select("*")
-        .in("id", chunk)
-        .eq("publication_status", "published")
-        .order("start_date", { ascending: false });
+    for (let i = 0; i < uniqueIds.length; i += CHUNK_SIZE) {
+      const chunk = uniqueIds.slice(i, i + CHUNK_SIZE);
+      const chunkRemaining = new Set(chunk);
+      let lastId: string | null = null;
+      let offset = 0;
 
-      if (error) {
-        console.error("Error querying events by IDs chunk:", error);
-        throw new Error(`Failed to query events chunk: ${error.message || JSON.stringify(error)}`);
-      }
-      if (eventRows) {
-        allEventRows.push(...eventRows);
+      while (chunkRemaining.size > 0) {
+        let query = supabase
+          .from("events")
+          .select("*")
+          .in("id", chunk)
+          .eq("publication_status", "published")
+          .order("id", { ascending: true });
+
+        const supportsKeyset = typeof query?.gt === "function";
+        if (supportsKeyset && lastId !== null) {
+          query = query.gt("id", lastId);
+        }
+
+        const supportsLimit = typeof query?.limit === "function";
+        const supportsRange = typeof query?.range === "function";
+        if (supportsKeyset && supportsLimit) {
+          query = query.limit(PAGE_SIZE);
+        } else if (supportsRange) {
+          query = supportsKeyset ? query.range(0, PAGE_SIZE - 1) : query.range(offset, offset + PAGE_SIZE - 1);
+        }
+
+        const { data: eventRows, error } = await query;
+
+        if (error) {
+          console.error("Error querying events by IDs chunk:", error);
+          throw new Error(`Failed to query events chunk: ${error.message || JSON.stringify(error)}`);
+        }
+        if (!eventRows || eventRows.length === 0) {
+          break;
+        }
+
+        let addedInPage = 0;
+        let nextLastId: string | null = lastId;
+        for (const row of eventRows as Record<string, unknown>[]) {
+          const rowId = row?.id != null ? String(row.id) : "";
+          if (rowId) {
+            nextLastId = rowId;
+            chunkRemaining.delete(rowId);
+            if (seenRowIds.has(rowId)) continue;
+            seenRowIds.add(rowId);
+          }
+          allEventRows.push(row);
+          addedInPage++;
+        }
+
+        if (chunkRemaining.size === 0) {
+          break;
+        }
+        if (supportsKeyset) {
+          if (!nextLastId || nextLastId === lastId || (!supportsLimit && !supportsRange)) {
+            break;
+          }
+          lastId = nextLastId;
+        } else {
+          if (!supportsRange || addedInPage === 0) {
+            break;
+          }
+          offset += eventRows.length;
+        }
       }
     }
 
     if (allEventRows.length === 0) return [];
-    allEventRows.sort((a, b) =>
-      String(b.start_date || "").localeCompare(String(a.start_date || ""))
-    );
+    allEventRows.sort((a, b) => {
+      const dateCmp = String(b.start_date || "").localeCompare(String(a.start_date || ""));
+      if (dateCmp !== 0) return dateCmp;
+      return String(a.id || "").localeCompare(String(b.id || ""));
+    });
 
     const HYDRATE_CHUNK_SIZE = 500;
     const hydratedEvents: EventRecord[] = [];
@@ -1249,8 +1875,36 @@ export async function getEventBySlug(
 
       const eventId = eventRow.id;
 
-      // Fetch place, venue, or address location
-      let placeData: { venue?: string; city?: string; country?: string; latitude?: number | null; longitude?: number | null } = {};
+      // Fetch place, venue, and explicit address independently for unified location resolution
+      const placesMap = new Map<
+        string,
+        {
+          venue?: string;
+          city?: string;
+          country?: string;
+          streetAddress?: string | null;
+          isAddressFallback?: boolean;
+          latitude?: number | null;
+          longitude?: number | null;
+        }
+      >();
+      let venueLinkedAddressId: string | null = null;
+      let venueLinkedAddressRow: {
+        id: string;
+        city?: string | null;
+        country_code?: string | null;
+        latitude?: number | null;
+        longitude?: number | null;
+        formatted_english?: string | null;
+        formatted_local?: string | null;
+        descriptive_location?: string | null;
+      } | null = null;
+
+      let hasUsableLocation = false;
+      let requiredLookupFailed = false;
+      let explicitAddressFailed = false;
+      const unresolvedLocationFailures = new Set<string>();
+
       if (eventRow.place_id) {
         const { data: p, error: pError } = await supabase
           .from("places")
@@ -1259,10 +1913,14 @@ export async function getEventBySlug(
           .maybeSingle();
         if (pError) {
           console.error("Failed to query place for event:", pError);
-          return { data: null, error: "The requested event record could not be loaded. Please try again later." };
+          requiredLookupFailed = true;
+          unresolvedLocationFailures.add(`place:${String(eventRow.place_id)}`);
+        } else if (p) {
+          placesMap.set(String(eventRow.place_id), p);
+          hasUsableLocation = true;
         }
-        if (p) placeData = p;
-      } else if (eventRow.venue_id) {
+      }
+      if (eventRow.venue_id) {
         const { data: v, error: vError } = await supabase
           .from("venues")
           .select("name, address_id, latitude, longitude")
@@ -1270,49 +1928,87 @@ export async function getEventBySlug(
           .maybeSingle();
         if (vError) {
           console.error("Failed to query venue for event:", vError);
-          return { data: null, error: "The requested event record could not be loaded. Please try again later." };
-        }
-        if (v) {
-          let addr: { city?: string | null; country?: string | null; latitude?: number | null; longitude?: number | null } | null = null;
+          unresolvedLocationFailures.add(`venue:${String(eventRow.venue_id)}`);
+          if (!hasUsableLocation) {
+            requiredLookupFailed = true;
+          }
+        } else if (v) {
+          let addr: { city?: string | null; country?: string | null; latitude?: number | null; longitude?: number | null; formatted_english?: string | null; formatted_local?: string | null } | null = null;
           if (v.address_id) {
             const { data: a, error: aError } = await supabase
               .from("addresses")
-              .select("city, country_code, latitude, longitude")
+              .select("id, city, country_code, latitude, longitude, formatted_english, formatted_local, descriptive_location")
               .eq("id", v.address_id)
               .maybeSingle();
             if (aError) {
               console.error("Failed to query address for venue:", aError);
-              return { data: null, error: "The requested event record could not be loaded. Please try again later." };
+              unresolvedLocationFailures.add(`address:${String(v.address_id)}`);
+            } else if (a) {
+              venueLinkedAddressId = String(v.address_id);
+              venueLinkedAddressRow = a;
+              const rawCode = (a as { country_code?: string | null }).country_code || null;
+              const resolvedCountry = rawCode ? resolveCanonicalCountryName(rawCode) : null;
+              addr = {
+                city: a.city,
+                country: resolvedCountry && resolvedCountry !== "Unknown" ? resolvedCountry : rawCode,
+                latitude: a.latitude,
+                longitude: a.longitude,
+                formatted_english: a.formatted_english,
+                formatted_local: a.formatted_local,
+              };
             }
-            addr = a ? { city: a.city, country: a.country_code, latitude: a.latitude, longitude: a.longitude } : null;
           }
-          placeData = {
+          const singleVenueCoordPair = pickCoordinatePair(v, addr);
+          placesMap.set(String(eventRow.venue_id), {
             venue: v.name,
             city: addr?.city || "Unknown",
             country: addr?.country || "Unknown",
-            latitude: typeof v.latitude === "number" ? v.latitude : (typeof addr?.latitude === "number" ? addr.latitude : null),
-            longitude: typeof v.longitude === "number" ? v.longitude : (typeof addr?.longitude === "number" ? addr.longitude : null),
-          };
+            streetAddress: (addr?.formatted_english || "").trim() || (addr?.formatted_local || "").trim() || null,
+            latitude: singleVenueCoordPair?.latitude ?? null,
+            longitude: singleVenueCoordPair?.longitude ?? null,
+          });
+          hasUsableLocation = true;
         }
-      } else if (eventRow.address_id) {
-        const { data: a, error: aError } = await supabase
-          .from("addresses")
-          .select("city, country_code, latitude, longitude, formatted_english, descriptive_location")
-          .eq("id", eventRow.address_id)
-          .maybeSingle();
-        if (aError) {
-          console.error("Failed to query address for event:", aError);
-          return { data: null, error: "The requested event record could not be loaded. Please try again later." };
+      }
+      if (eventRow.address_id) {
+        const addrIdStr = String(eventRow.address_id);
+        let addrRow = addrIdStr === venueLinkedAddressId ? venueLinkedAddressRow : null;
+        if (!addrRow) {
+          const { data: a, error: aError } = await supabase
+            .from("addresses")
+            .select("city, country_code, latitude, longitude, formatted_english, formatted_local, descriptive_location")
+            .eq("id", eventRow.address_id)
+            .maybeSingle();
+          if (aError) {
+            console.error("Failed to query address for event:", aError);
+            explicitAddressFailed = true;
+            unresolvedLocationFailures.add(`address:${addrIdStr}`);
+            if (!hasUsableLocation) {
+              requiredLookupFailed = true;
+            }
+          } else {
+            addrRow = a || null;
+          }
         }
-        if (a) {
-          placeData = {
-            venue: a.descriptive_location || a.formatted_english || undefined,
-            city: a.city || "Unknown",
-            country: a.country_code || "Unknown",
-            latitude: typeof a.latitude === "number" ? a.latitude : null,
-            longitude: typeof a.longitude === "number" ? a.longitude : null,
-          };
+        if (addrRow && !placesMap.has(addrIdStr)) {
+          unresolvedLocationFailures.delete(`address:${addrIdStr}`);
+          const rawCode = (addrRow as { country_code?: string | null }).country_code || null;
+          const resolvedCountry = rawCode ? resolveCanonicalCountryName(rawCode) : null;
+          placesMap.set(addrIdStr, {
+            venue: addrRow.descriptive_location || undefined,
+            streetAddress: (addrRow.formatted_english || "").trim() || (addrRow.formatted_local || "").trim() || null,
+            isAddressFallback: true,
+            city: addrRow.city || "Unknown",
+            country: (resolvedCountry && resolvedCountry !== "Unknown" ? resolvedCountry : rawCode) || "Unknown",
+            latitude: typeof addrRow.latitude === "number" ? addrRow.latitude : null,
+            longitude: typeof addrRow.longitude === "number" ? addrRow.longitude : null,
+          });
+          hasUsableLocation = true;
         }
+      }
+
+      if (!hasUsableLocation && requiredLookupFailed) {
+        return { data: null, error: "The requested event record could not be loaded. Please try again later." };
       }
 
       // Fetch participants and precise location coords
@@ -1327,6 +2023,7 @@ export async function getEventBySlug(
         precedence_order?: number | null;
         prominence?: string | null;
         remote_location?: unknown;
+        notes?: string | null;
       }> = [];
       {
         const batchSize = 1000;
@@ -1337,7 +2034,7 @@ export async function getEventBySlug(
           const to = from + batchSize - 1;
           const { data, error: partError } = await supabase
             .from("event_people")
-            .select("id, person_id, role_label, presence_confidence, capacity_title, attendance_mode, is_central_figure, precedence_order, prominence, remote_location")
+            .select("id, person_id, role_label, presence_confidence, capacity_title, attendance_mode, is_central_figure, precedence_order, prominence, remote_location, notes")
             .eq("event_id", eventId)
             .order("id", { ascending: true })
             .range(from, to);
@@ -1433,6 +2130,7 @@ export async function getEventBySlug(
             latitude: normalizedRemote?.latitude ?? (allowPrincipalCoords ? loc?.latitude : null) ?? null,
             longitude: normalizedRemote?.longitude ?? (allowPrincipalCoords ? loc?.longitude : null) ?? null,
             coordinatePrecision: allowPrincipalCoords ? loc?.coordinate_precision : undefined,
+            ...(p.notes === "merged-candidate-mismatch" ? { fromMismatchedMerge: true } : {}),
           };
         })
       );
@@ -1570,12 +2268,19 @@ export async function getEventBySlug(
         quotesMap.set(eventId, quotesList);
       }
 
-      const locationKey = String(eventRow.place_id || eventRow.venue_id || eventRow.address_id || "");
-      const placesMap = new Map([[locationKey, placeData]]);
       const participantsMap = new Map([[eventId, participants]]);
       const sourcesMap = new Map([[eventId, sourceIds]]);
 
       const eventRecord = mapDatabaseEvent(eventRow, placesMap, participantsMap, sourcesMap, sourceEntitiesMap, quotesMap);
+      if (explicitAddressFailed) {
+        eventRecord.latitude = null;
+        eventRecord.longitude = null;
+        eventRecord.locationPrecision = "unknown";
+        eventRecord.locationIsFallback = true;
+        eventRecord.supplementalLocationUnavailable = true;
+      } else if (unresolvedLocationFailures.size > 0) {
+        eventRecord.supplementalLocationUnavailable = true;
+      }
       try {
         const claims = await getClaimsByEvent(eventId, supabase);
         eventRecord.claims = claims;
@@ -1682,7 +2387,7 @@ export function localizeEventForPersonParticipant(
     const hasRemoteOrigin = hasRemotePlace || hasRemoteCoordinates;
     const remoteVenue = hasRemoteOrigin
       ? loc?.venueName ||
-        (loc?.city ? `Remote: ${loc.city}` : loc?.country ? `Remote: ${loc.country}` : undefined)
+      (loc?.city ? `Remote: ${loc.city}` : loc?.country ? `Remote: ${loc.country}` : undefined)
       : event.venueName ?? undefined;
     const remoteCity = hasRemoteOrigin ? loc?.city || "" : event.city;
     const remoteCountry = hasRemoteOrigin ? loc?.country || "" : event.country;
@@ -1693,8 +2398,8 @@ export function localizeEventForPersonParticipant(
           allowParticipantCoords &&
           typeof participant.latitude === "number" &&
           typeof participant.longitude === "number"
-        ? participant.latitude
-        : null;
+          ? participant.latitude
+          : null;
     const remoteLng =
       typeof loc?.latitude === "number" && typeof loc?.longitude === "number"
         ? loc.longitude
@@ -1702,8 +2407,8 @@ export function localizeEventForPersonParticipant(
           allowParticipantCoords &&
           typeof participant.latitude === "number" &&
           typeof participant.longitude === "number"
-        ? participant.longitude
-        : null;
+          ? participant.longitude
+          : null;
 
     const narrative = formatParticipantTimelineNarrative(participant, {
       eventName: event.eventName,
@@ -1729,14 +2434,14 @@ export function localizeEventForPersonParticipant(
         country: "",
         latitude:
           allowParticipantCoords &&
-          typeof participant.latitude === "number" &&
-          typeof participant.longitude === "number"
+            typeof participant.latitude === "number" &&
+            typeof participant.longitude === "number"
             ? participant.latitude
             : null,
         longitude:
           allowParticipantCoords &&
-          typeof participant.latitude === "number" &&
-          typeof participant.longitude === "number"
+            typeof participant.latitude === "number" &&
+            typeof participant.longitude === "number"
             ? participant.longitude
             : null,
         subvenue: undefined,
@@ -1764,10 +2469,10 @@ export function localizeEventForPersonParticipant(
       locationPrecision: loc?.venueName
         ? "venue"
         : loc?.city
-        ? "city"
-        : loc?.country
-        ? "country"
-        : "unknown",
+          ? "city"
+          : loc?.country
+            ? "country"
+            : "unknown",
       participantNarrative: narrative,
     };
   }

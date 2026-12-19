@@ -8,6 +8,7 @@ permissions:
   contents: read
   pull-requests: write
   issues: write
+  models: read
 
 jobs:
   gemini-review:
@@ -28,6 +29,8 @@ jobs:
 
       - name: Execute Gemini PR Code Review
         env:
+          CI: "true"
+          GITHUB_MODELS_FALLBACK: "true"
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}

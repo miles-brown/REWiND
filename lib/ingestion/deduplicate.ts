@@ -3,6 +3,7 @@ import * as schema from "@/db/schema";
 import { eq, inArray, like } from "drizzle-orm";
 import type { ExtractedCandidateEvent, DeduplicationMatch } from "./types";
 import { resolveEntity, resolveEntityAsync } from "./resolve";
+import { hasHardEventIdentityConflict } from "./source-verification";
 
 interface ParticipantIdentity {
   personId: string | null;
@@ -103,20 +104,24 @@ export function findDuplicateEvent(
     const textSim = Math.max(titleSim, summarySim);
     const textScore = textSim * 0.35;
 
-    // 5. Participants check & similarity
-    const existingParticipants = (
-      (existing as { participants?: Array<{ personId?: string; name?: string }> }).participants || []
-    ).map((participant) => {
-      const normalizedName = normalizeParticipantName(participant.name || "");
-      return {
-        personId: participant.personId || null,
-        names: normalizedName ? [normalizedName] : [],
-      };
-    });
+    // 5. Participants check & similarity (exclude mismatch-marked rows while keeping them for review)
+    const rawExistingParticipants =
+      (existing as {
+        participants?: Array<{ personId?: string; name?: string; fromMismatchedMerge?: boolean; notes?: string | null }>;
+      }).participants || [];
+    const existingParticipants = rawExistingParticipants
+      .filter((participant) => participant.fromMismatchedMerge !== true && participant.notes !== "merged-candidate-mismatch")
+      .map((participant) => {
+        const normalizedName = normalizeParticipantName(participant.name || "");
+        return {
+          personId: participant.personId || null,
+          names: normalizedName ? [normalizedName] : [],
+        };
+      });
 
-    if (candidateParticipants.length > 0 && existingParticipants.length > 0) {
-      if (!participantsOverlap(candidateParticipants, existingParticipants)) {
-        // Disjoint participant sets on same date/city -> distinct events (e.g. separate press conferences)
+    if (candidateParticipants.length > 0 && rawExistingParticipants.length > 0) {
+      if (existingParticipants.length === 0 || !participantsOverlap(candidateParticipants, existingParticipants)) {
+        // Disjoint or unestablished participant sets on same date/city -> distinct events
         continue;
       }
     }
@@ -127,12 +132,38 @@ export function findDuplicateEvent(
     const hasSufficientLexicalAgreement = textSim >= 0.20 || candidate.title.toLowerCase() === existing.title.toLowerCase();
 
     if (combinedScore >= 0.70 && hasSufficientLexicalAgreement) {
+      const existingVenueName =
+        existingPlace?.venue ||
+        (existing as { venueName?: string | null }).venueName ||
+        null;
+      const hardConflict = hasHardEventIdentityConflict({
+        candidate: {
+          suggestedTitle: candidate.title,
+          suggestedDate: candidate.startDate,
+          suggestedPlace: `${candidate.venue}, ${candidate.city}, ${candidate.country}`,
+        },
+        data: candidate as unknown as Record<string, unknown>,
+        targetEvent: existing,
+        targetCity: existingPlace?.city || null,
+        targetCountry: existingPlace?.country || null,
+        targetVenue: existingVenueName,
+        targetVenueId: existing.venueId || null,
+        targetSubvenue: existing.subvenue || null,
+        candidateCity: candidate.city,
+        candidateCountry: candidate.country,
+        candidateVenue: candidate.venue,
+        candidateSubvenue: candidate.subvenue || null,
+      });
+      if (hardConflict) {
+        continue;
+      }
       if (combinedScore > highestMatch.similarity) {
         highestMatch = {
           isDuplicate: true,
           similarity: Math.min(1.0, combinedScore),
           matchedEventId: existing.id,
           matchedEventTitle: existing.title,
+          resolvedCandidateParticipants: candidateParticipants,
         };
       }
     }
@@ -168,7 +199,16 @@ export async function findDuplicateEventAsync(
       summary: schema.events.summary,
       eventType: schema.events.eventType,
       startDate: schema.events.startDate,
+      endDate: schema.events.endDate,
+      temporalPrecision: schema.events.temporalPrecision,
+      localStartTime: schema.events.localStartTime,
+      localEndTime: schema.events.localEndTime,
+      utcStartTime: schema.events.utcStartTime,
+      utcEndTime: schema.events.utcEndTime,
+      utcOffsetSeconds: schema.events.utcOffsetSeconds,
       placeId: schema.events.placeId,
+      venueId: schema.events.venueId,
+      subvenue: schema.events.subvenue,
     })
     .from(schema.events)
     .where(like(schema.events.startDate, `${candidateDate}%`));
@@ -189,15 +229,29 @@ export async function findDuplicateEventAsync(
     })
   );
 
-  // Load places for matching events to check city alignment
+  // Load places and venues for matching events to check city, country, and venue/subvenue alignment
   const placeIds = Array.from(new Set(matchingDateEvents.map((e) => e.placeId).filter(Boolean))) as string[];
   const places = placeIds.length > 0
     ? await db
-        .select({ id: schema.places.id, city: schema.places.city })
+        .select({
+          id: schema.places.id,
+          city: schema.places.city,
+          country: schema.places.country,
+          venue: schema.places.venue,
+        })
         .from(schema.places)
         .where(inArray(schema.places.id, placeIds))
     : [];
-  const placeMap = new Map(places.map((p) => [p.id, p.city]));
+  const placeMap = new Map(places.map((p) => [p.id, p]));
+
+  const venueIds = Array.from(new Set(matchingDateEvents.map((e) => e.venueId).filter(Boolean))) as string[];
+  const venueRows = venueIds.length > 0
+    ? await db
+        .select({ id: schema.venues.id, name: schema.venues.name })
+        .from(schema.venues)
+        .where(inArray(schema.venues.id, venueIds))
+    : [];
+  const venueMap = new Map(venueRows.map((v) => [v.id, v.name]));
 
   // Load participants for matching events to check participant alignment
   const participantsRows = matchingEventIds.length > 0
@@ -205,6 +259,7 @@ export async function findDuplicateEventAsync(
         .select({
           eventId: schema.eventPeople.eventId,
           personId: schema.eventPeople.personId,
+          notes: schema.eventPeople.notes,
           canonicalName: schema.people.canonicalName,
           displayName: schema.people.displayName,
         })
@@ -213,9 +268,14 @@ export async function findDuplicateEventAsync(
         .where(inArray(schema.eventPeople.eventId, matchingEventIds))
     : [];
 
+  const eventsWithAnyParticipantRows = new Set<string>();
   const participantsByEvent = new Map<string, ParticipantIdentity[]>();
   for (const row of participantsRows) {
     if (!row.eventId) continue;
+    eventsWithAnyParticipantRows.add(row.eventId);
+    if (row.notes === "merged-candidate-mismatch") {
+      continue;
+    }
     const participants = participantsByEvent.get(row.eventId) || [];
     const names = [row.displayName, row.canonicalName]
       .filter((name): name is string => Boolean(name))
@@ -229,7 +289,8 @@ export async function findDuplicateEventAsync(
 
   for (const existing of matchingDateEvents) {
     const existingDate = existing.startDate.slice(0, 10);
-    const existingCity = (placeMap.get(existing.placeId || "") || "").toLowerCase().replace(/[^\w\s]/g, "").trim();
+    const existingPlaceObj = placeMap.get(existing.placeId || "");
+    const existingCity = (existingPlaceObj?.city || "").toLowerCase().replace(/[^\w\s]/g, "").trim();
 
     if (existingDate !== candidateDate) continue;
     const dateScore = 0.30;
@@ -250,11 +311,11 @@ export async function findDuplicateEventAsync(
     const textSim = Math.max(titleSim, summarySim);
     const textScore = textSim * 0.35;
 
-    // Participant identity check: prevent false merge when candidate and existing event have disjoint participant sets
+    // Participant identity check: prevent false merge when candidate and existing event have disjoint or mismatch-only participant sets
     const existingParticipants = participantsByEvent.get(existing.id) || [];
-    if (candidateParticipants.length > 0 && existingParticipants.length > 0) {
-      if (!participantsOverlap(candidateParticipants, existingParticipants)) {
-        // Disjoint participants -> distinct historical events
+    if (candidateParticipants.length > 0 && eventsWithAnyParticipantRows.has(existing.id)) {
+      if (existingParticipants.length === 0 || !participantsOverlap(candidateParticipants, existingParticipants)) {
+        // Disjoint or mismatch-only participants -> distinct historical events
         continue;
       }
     }
@@ -263,12 +324,34 @@ export async function findDuplicateEventAsync(
     const hasSufficientLexicalAgreement = textSim >= 0.20 || candidate.title.toLowerCase() === existing.title.toLowerCase();
 
     if (combinedScore >= 0.70 && hasSufficientLexicalAgreement) {
+      const hardConflict = hasHardEventIdentityConflict({
+        candidate: {
+          suggestedTitle: candidate.title,
+          suggestedDate: candidate.startDate,
+          suggestedPlace: `${candidate.venue}, ${candidate.city}, ${candidate.country}`,
+        },
+        data: candidate as unknown as Record<string, unknown>,
+        targetEvent: existing,
+        targetCity: existingPlaceObj?.city || null,
+        targetCountry: existingPlaceObj?.country || null,
+        targetVenue: existingPlaceObj?.venue || venueMap.get(existing.venueId || "") || null,
+        targetVenueId: existing.venueId || null,
+        targetSubvenue: existing.subvenue || null,
+        candidateCity: candidate.city,
+        candidateCountry: candidate.country,
+        candidateVenue: candidate.venue,
+        candidateSubvenue: candidate.subvenue || null,
+      });
+      if (hardConflict) {
+        continue;
+      }
       if (combinedScore > highestMatch.similarity) {
         highestMatch = {
           isDuplicate: true,
           similarity: Math.min(1.0, combinedScore),
           matchedEventId: existing.id,
           matchedEventTitle: existing.title,
+          resolvedCandidateParticipants: candidateParticipants,
         };
       }
     }

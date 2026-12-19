@@ -1,4 +1,5 @@
 import { getRelationalStore } from "@/lib/db/client";
+import { milestonesSeed } from "@/data/seeds/milestones-seed";
 
 export interface PersonMilestoneRecord {
   id: string;
@@ -10,6 +11,7 @@ export interface PersonMilestoneRecord {
   description: string | null;
   metricOrStat: string | null;
   sourceId: string | null;
+  awardIds?: string[];
 }
 
 const VALID_MILESTONE_CATEGORIES: Set<PersonMilestoneRecord["category"]> = new Set([
@@ -33,16 +35,28 @@ export async function getPersonMilestones(personSlugOrId: string): Promise<Perso
   if (!person) return [];
 
   const milestones = store.personMilestones.filter((m) => m.personId === person.id || m.personId === person.slug);
-  return milestones.map((m) => ({
-    id: String(m.id),
-    personId: m.personId,
-    title: m.title,
-    category: parseMilestoneCategory(m.category),
-    date: m.date,
-    year: m.year,
-    description: m.description,
-    metricOrStat: m.metricOrStat,
-    sourceId: m.sourceId,
-  })).sort((a, b) => a.date.localeCompare(b.date));
+  const seedAwardIdsByKey = new Map<string, string[]>();
+  for (const sm of milestonesSeed || []) {
+    if (sm.awardIds && sm.awardIds.length > 0) {
+      seedAwardIdsByKey.set(`${sm.personId}::${sm.title.trim().toLowerCase()}::${sm.year}`, sm.awardIds);
+    }
+  }
+  return milestones.map((m) => {
+    const seedAwardIds =
+      seedAwardIdsByKey.get(`${person.id}::${m.title.trim().toLowerCase()}::${m.year}`) ||
+      seedAwardIdsByKey.get(`${person.slug}::${m.title.trim().toLowerCase()}::${m.year}`);
+    return {
+      id: String(m.id),
+      personId: m.personId,
+      title: m.title,
+      category: parseMilestoneCategory(m.category),
+      date: m.date,
+      year: m.year,
+      description: m.description,
+      metricOrStat: m.metricOrStat,
+      sourceId: m.sourceId,
+      ...(seedAwardIds ? { awardIds: seedAwardIds } : {}),
+    };
+  }).sort((a, b) => a.date.localeCompare(b.date));
 }
 
