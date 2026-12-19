@@ -29,12 +29,16 @@ The AI extractor transforms text into candidate objects. The **Deterministic Pol
 
 ### 🟢 Lane 1: Auto-Publish (Immediate)
 A candidate event is automatically published without human intervention ONLY when ALL of the following criteria are satisfied:
-1. **Primary Evidence**: Backed by at least 1 verified **Tier A** primary source (or verified **Tier B** + independent Tier C corroboration).
+1. **Primary Evidence**: Backed by at least 1 **Tier A** primary source (or **Tier B** + independent Tier C corroboration).
+   - **Verified Status Gate**: `verificationStatus = "verified"` (`confidence_score = 0.98`) and `event_sources.verification_eligible = true` are awarded **ONLY** when a qualifying primary source has a `verified-http-fetch` record whose fetched document body corroborates the candidate occurrence (`fetchedDocumentCorroboratesCandidate`).
+   - **Metadata-Only Fallback**: Tier-A candidates lacking a corroborating fetched document body may auto-publish only as `verificationStatus = "provisional"` (`confidence_score = 0.5`, claim `confidence = "limited"`, `verification_eligible = false`) until verified fetch proof is attached.
 2. **Entity Resolution**: All primary participants resolve to approved REWIND Subjects with confidence $\ge 0.98$.
 3. **Spatiotemporal Precision**: Location resolves to an authenticated gazetteer place; date precision is `exact-day` or `exact-minute`.
 4. **Allowed Event Type**: Event belongs to an established public diplomatic, governance, or speech taxonomy.
-5. **Zero Contradictions**: No conflicting primary claims detected for date or physical presence.
+5. **Zero Contradictions**: No conflicting primary claims or demonstrated fetch conflicts detected for date, venue, or physical presence. Demonstrated conflicts override the lane to **Lane 3 (`human-review`, rule `REW-POL-EVIDENCE-CONFLICT`)** before any public record is written.
 6. **No Sensitive Edge Cases**: Event does not involve sensitive legal, medical, or private-location flags.
+
+> **Confidence Field Distinction**: Qualitative claim/presence confidence uses the controlled enum `"limited" | "confirmed" | "reported" | "disputed" | "contradicted"` (default strictly `"limited"`), distinct from numeric `events.confidence_score` (`0.5` provisional / `0.98` verified).
 
 ---
 

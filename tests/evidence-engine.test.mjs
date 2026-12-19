@@ -126,9 +126,35 @@ test("evaluates publication lanes deterministically according to policy", async 
 });
 
 test("executes end-to-end ingestion pipeline with UN primary transcript adapter", async () => {
+  const crypto = await import("node:crypto");
   const { ingestUNDocument } = await vite.ssrLoadModule("/lib/ingestion/adapters/un-digital-library.ts");
   const { getRelationalStore } = await vite.ssrLoadModule("/lib/db/client.ts");
 
+  // 1. Metadata-only Tier-A UN submission without a verified HTTP fetch must publish as provisional (0.5)
+  const metadataResult = ingestUNDocument({
+    symbol: "A/66/PV.19-META",
+    title: "General Assembly 66th Session Metadata-Only Record",
+    meetingDate: "2011-09-22",
+    speaker: "Benjamin Netanyahu",
+    agendaItem: "Address by Prime Minister of Israel",
+    body: "UN General Assembly",
+    url: "https://digitallibrary.un.org/record/712344",
+    verbatimExcerpt: "Mr. President, ladies and gentlemen, Israel extends its hand in peace to all our neighbors...",
+  });
+
+  assert.equal(metadataResult.lane, "auto-publish");
+  assert.ok(metadataResult.publishedEventId);
+
+  const store = getRelationalStore();
+  const metadataEvent = store.events.find((e) => e.id === metadataResult.publishedEventId);
+  assert.ok(metadataEvent);
+  assert.equal(metadataEvent.verificationStatus, "provisional");
+  assert.equal(metadataEvent.confidenceScore, 0.5);
+
+  // 2. Corroborated Tier-A UN submission with a verified HTTP fetch must publish as verified (0.98)
+  const fetchedBody =
+    "Official UN Record A/66/PV.19, 2011-09-23. General Assembly 66th Session Official Plenary. Address by Prime Minister Benjamin Netanyahu at United Nations Headquarters, New York. Mr. President, ladies and gentlemen, Israel extends its hand in peace to all our neighbors...";
+  const sha256 = crypto.createHash("sha256").update(fetchedBody, "utf8").digest("hex");
   const result = ingestUNDocument({
     symbol: "A/66/PV.19",
     title: "General Assembly 66th Session Official Plenary",
@@ -138,15 +164,25 @@ test("executes end-to-end ingestion pipeline with UN primary transcript adapter"
     body: "UN General Assembly",
     url: "https://digitallibrary.un.org/record/712345",
     verbatimExcerpt: "Mr. President, ladies and gentlemen, Israel extends its hand in peace to all our neighbors...",
+    fetchResult: {
+      url: "https://digitallibrary.un.org/record/712345",
+      requestedUrl: "https://digitallibrary.un.org/record/712345",
+      httpStatus: 200,
+      contentType: "text/plain",
+      sha256,
+      rawContent: fetchedBody,
+      fetchedAt: "2026-12-19T00:00:00.000Z",
+      fetchProvenance: "verified-http-fetch",
+    },
   });
 
   assert.equal(result.lane, "auto-publish");
   assert.ok(result.publishedEventId);
 
-  const store = getRelationalStore();
   const event = store.events.find((e) => e.id === result.publishedEventId);
   assert.ok(event);
   assert.equal(event.verificationStatus, "verified");
+  assert.equal(event.confidenceScore, 0.98);
 });
 
 test("detects duplicate events and merges corroborating claims without duplicate creation", async () => {

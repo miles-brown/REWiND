@@ -92,14 +92,52 @@ function requiresAdminAuthentication(sessionSecret?: string): boolean {
   return Boolean(dbUrl && !isLocalDatabaseHost(dbUrl));
 }
 
-function authenticateAdminRequest(req: Request): { isAuthorized: boolean; editorActor: string } {
+function verifySameOriginCookiePost(req: Request): boolean {
+  const secFetchSite = (req.headers.get("sec-fetch-site") || "").trim().toLowerCase();
+  if (secFetchSite === "cross-site") {
+    return false;
+  }
+  let expectedOrigin = "";
+  try {
+    expectedOrigin = new URL(req.url).origin;
+  } catch {
+    return false;
+  }
+  const originHeader = req.headers.get("origin");
+  if (originHeader) {
+    try {
+      return new URL(originHeader).origin === expectedOrigin;
+    } catch {
+      return false;
+    }
+  }
+  const refererHeader = req.headers.get("referer");
+  if (refererHeader) {
+    try {
+      return new URL(refererHeader).origin === expectedOrigin;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function authenticateAdminRequest(req: Request): {
+  isAuthorized: boolean;
+  editorActor: string;
+  authMethod: "bearer" | "cookie" | "dev-bypass" | "none";
+} {
   const authHeader = req.headers.get("authorization");
   const sessionSecret = process.env.SESSION_SECRET;
 
   let token = "";
+  let authMethod: "bearer" | "cookie" | "dev-bypass" | "none" = "none";
   if (authHeader) {
     const match = authHeader.match(/^Bearer\s+(.+)$/i);
-    if (match) token = match[1].trim();
+    if (match) {
+      token = match[1].trim();
+      authMethod = "bearer";
+    }
   }
   if (!token) {
     const cookieHeader = req.headers.get("cookie") || "";
@@ -107,6 +145,7 @@ function authenticateAdminRequest(req: Request): { isAuthorized: boolean; editor
     if (matchCookie) {
       try {
         token = decodeURIComponent(matchCookie[1].trim());
+        if (token) authMethod = "cookie";
       } catch {
         token = "";
       }
@@ -116,23 +155,25 @@ function authenticateAdminRequest(req: Request): { isAuthorized: boolean; editor
   // Fail closed in production, hosted/preview runtimes (Vercel), whenever SESSION_SECRET is set, or whenever connected to a remote live database
   if (requiresAdminAuthentication(sessionSecret)) {
     if (!sessionSecret) {
-      return { isAuthorized: false, editorActor: "Unauthorized: Admin access not configured" };
+      return { isAuthorized: false, editorActor: "Unauthorized: Admin access not configured", authMethod: "none" };
     }
 
     if (!token) {
-      return { isAuthorized: false, editorActor: "Unauthorized" };
+      return { isAuthorized: false, editorActor: "Unauthorized", authMethod: "none" };
     }
 
     const isDirectMatch = timingSafeCompare(token, sessionSecret);
     const signedActor = verifySignedActor(token, sessionSecret);
 
     if (!isDirectMatch && !signedActor) {
-      return { isAuthorized: false, editorActor: "Unauthorized" };
+      return { isAuthorized: false, editorActor: "Unauthorized", authMethod: "none" };
     }
+  } else if (authMethod === "none") {
+    authMethod = "dev-bypass";
   }
 
   const editorActor = deriveVerifiedActor(req, token, sessionSecret);
-  return { isAuthorized: true, editorActor };
+  return { isAuthorized: true, editorActor, authMethod };
 }
 
 import type { ApiErrorResponse } from "@/lib/rewind";
@@ -149,17 +190,39 @@ export async function GET(req: Request) {
       return NextResponse.json(errorBody, { status: 401 });
     }
 
+    const url = new URL(req.url);
+    const provisionalPage = Number.parseInt(url.searchParams.get("provisionalPage") || "1", 10);
+    const provisionalPageSize = Number.parseInt(url.searchParams.get("provisionalPageSize") || "50", 10);
+    const provisionalQuery = url.searchParams.get("provisionalQuery") || "";
+
     const stats = await getEvidentiaryStats();
     const queue = await getCandidateQueue();
     const audit = await getAuditTrail();
-    const provisionalEvents = await getProvisionalPublishedEvents();
-
-    return NextResponse.json({
-      stats,
-      queue,
-      audit,
-      provisionalEvents,
+    const provisionalPageResult = await getProvisionalPublishedEvents({
+      page: Number.isFinite(provisionalPage) && provisionalPage > 0 ? provisionalPage : 1,
+      pageSize: Number.isFinite(provisionalPageSize) && provisionalPageSize > 0 ? provisionalPageSize : 50,
+      query: provisionalQuery,
     });
+
+    return NextResponse.json(
+      {
+        stats,
+        queue,
+        audit,
+        provisionalEvents: provisionalPageResult.items,
+        provisionalPagination: {
+          totalCount: provisionalPageResult.totalCount,
+          page: provisionalPageResult.page,
+          pageSize: provisionalPageResult.pageSize,
+          totalPages: provisionalPageResult.totalPages,
+        },
+      },
+      {
+        headers: {
+          "Cache-Control": "no-store, max-age=0",
+        },
+      }
+    );
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Internal Server Error";
     const errorBody: ApiErrorResponse = {
@@ -181,6 +244,15 @@ export async function POST(req: Request) {
         code: "UNAUTHORIZED",
       };
       return NextResponse.json(errorBody, { status: 401 });
+    }
+
+    if (auth.authMethod === "cookie" && !verifySameOriginCookiePost(req)) {
+      const errorBody: ApiErrorResponse = {
+        success: false,
+        error: "Forbidden: Cross-origin cookie-authenticated review request rejected",
+        code: "FORBIDDEN",
+      };
+      return NextResponse.json(errorBody, { status: 403 });
     }
 
     const body = await req.json();

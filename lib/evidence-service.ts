@@ -1,12 +1,13 @@
 import crypto from "node:crypto";
 import { getRelationalStore, getDb } from "@/lib/db/client";
 import * as schema from "@/db/schema";
-import { eq, desc, count, or, and, ilike, inArray, sql } from "drizzle-orm";
+import { eq, asc, desc, count, or, and, ilike, inArray, sql } from "drizzle-orm";
 import { recordAuditEvent, recordAuditEventInTransaction, recordAuditEventStoreOnly } from "@/lib/ingestion/audit";
 import { resolveEntity, resolveEntityAsync, createParticipantStubId, resolvePersonEntityInTransaction } from "@/lib/ingestion/resolve";
 import { deriveEventSlug } from "@/lib/ingestion/pipeline";
 import {
   candidateDescribesTargetEvent,
+  fetchedDocumentCorroboratesCandidate,
   isQualifyingPrimaryVerificationSource,
   normalizeHttpLocator,
   QUALIFYING_PRIMARY_SOURCE_TYPES,
@@ -118,8 +119,12 @@ export async function getEvidentiaryStats(): Promise<EvidenceStats> {
   };
 }
 
-export async function getProvisionalPublishedEvents(limit = 50): Promise<
-  Array<{
+export async function getProvisionalPublishedEvents(options?: {
+  page?: number;
+  pageSize?: number;
+  query?: string;
+}): Promise<{
+  items: Array<{
     id: string;
     slug: string;
     title: string;
@@ -127,13 +132,43 @@ export async function getProvisionalPublishedEvents(limit = 50): Promise<
     verificationStatus: string;
     publicationLane: string;
     updatedAt: string | Date;
-  }>
-> {
+  }>;
+  totalCount: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}> {
   const db = getDb();
   const store = getRelationalStore();
+  const pageSize = Math.max(1, Math.min(200, Math.floor(options?.pageSize ?? 50)));
+  const page = Math.max(1, Math.floor(options?.page ?? 1));
+  const rawQuery = (options?.query || "").trim();
+  const offset = (page - 1) * pageSize;
 
   if (db) {
     try {
+      const escapedQuery = rawQuery.replace(/[%_\\]/g, "\\$&");
+      const whereClause = rawQuery
+        ? and(
+            eq(schema.events.publicationStatus, "published"),
+            eq(schema.events.verificationStatus, "provisional"),
+            or(
+              ilike(schema.events.id, `%${escapedQuery}%`),
+              ilike(schema.events.slug, `%${escapedQuery}%`),
+              ilike(schema.events.title, `%${escapedQuery}%`)
+            )
+          )
+        : and(
+            eq(schema.events.publicationStatus, "published"),
+            eq(schema.events.verificationStatus, "provisional")
+          );
+
+      const [totalRow] = await db
+        .select({ total: count() })
+        .from(schema.events)
+        .where(whereClause);
+      const totalCount = Number(totalRow?.total ?? 0);
+
       const rows = await db
         .select({
           id: schema.events.id,
@@ -145,15 +180,18 @@ export async function getProvisionalPublishedEvents(limit = 50): Promise<
           updatedAt: schema.events.updatedAt,
         })
         .from(schema.events)
-        .where(
-          and(
-            eq(schema.events.publicationStatus, "published"),
-            eq(schema.events.verificationStatus, "provisional")
-          )
-        )
-        .orderBy(desc(schema.events.updatedAt))
-        .limit(limit);
-      return rows;
+        .where(whereClause)
+        .orderBy(desc(schema.events.updatedAt), asc(schema.events.id))
+        .limit(pageSize)
+        .offset(offset);
+
+      return {
+        items: rows,
+        totalCount,
+        page,
+        pageSize,
+        totalPages: Math.max(1, Math.ceil(totalCount / pageSize)),
+      };
     } catch (err) {
       if (process.env.NODE_ENV === "production") {
         throw new Error(`Failed to query provisional events from database: ${err instanceof Error ? err.message : String(err)}`);
@@ -162,11 +200,24 @@ export async function getProvisionalPublishedEvents(limit = 50): Promise<
     }
   }
 
-  return store.events
-    .filter((e) => e.publicationStatus === "published" && e.verificationStatus === "provisional")
-    .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
-    .slice(0, limit)
-    .map((e) => ({
+  const lowerQ = rawQuery.toLowerCase();
+  const filtered = store.events
+    .filter((e) => {
+      if (e.publicationStatus !== "published" || e.verificationStatus !== "provisional") return false;
+      if (!lowerQ) return true;
+      return (
+        e.id.toLowerCase().includes(lowerQ) ||
+        e.slug.toLowerCase().includes(lowerQ) ||
+        e.title.toLowerCase().includes(lowerQ)
+      );
+    })
+    .sort((a, b) => {
+      const diff = new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+      return diff !== 0 ? diff : a.id.localeCompare(b.id);
+    });
+  const totalCount = filtered.length;
+  return {
+    items: filtered.slice(offset, offset + pageSize).map((e) => ({
       id: e.id,
       slug: e.slug,
       title: e.title,
@@ -174,7 +225,12 @@ export async function getProvisionalPublishedEvents(limit = 50): Promise<
       verificationStatus: e.verificationStatus,
       publicationLane: e.publicationLane,
       updatedAt: e.updatedAt,
-    }));
+    })),
+    totalCount,
+    page,
+    pageSize,
+    totalPages: Math.max(1, Math.ceil(totalCount / pageSize)),
+  };
 }
 
 export async function getCandidateQueue() {
@@ -248,6 +304,7 @@ export function approveCandidate(candidateId: string, editorName = "Senior Histo
     | {
         success: true;
         eventId: string;
+        eventSlug: string;
         verificationStatus: "verified" | "provisional";
         verificationReason?: "missing-verified-fetch" | "non-qualifying-source";
         confidenceScore: number;
@@ -263,6 +320,7 @@ export function approveCandidate(candidateId: string, editorName = "Senior Histo
     : {
         success: true,
         eventId: `evt-${syncCandidate.suggestedDate.slice(0, 10)}-cand-sync`,
+        eventSlug: `evt-${syncCandidate.suggestedDate.slice(0, 10)}-cand-sync`,
         verificationStatus: "provisional",
         confidenceScore: 0.7,
       };
@@ -577,12 +635,12 @@ export function approveCandidate(candidateId: string, editorName = "Senior Histo
             significanceScore: 80,
           });
 
-          // 5. Insert evidence link before commit (Codex Issue 1)
+          // 5. Insert evidence link before commit; eligible only when verified status was established
           await tx.insert(schema.eventSources).values({
             eventId: eventSlug,
             sourceId,
             isPrimary: true,
-            verificationEligible: true,
+            verificationEligible: derivedVerificationStatus === "verified",
           });
 
           // 6. Persist approved candidate participants (Codex & Gemini: resolve person canonically and promote to published)
@@ -896,7 +954,7 @@ export function approveCandidate(candidateId: string, editorName = "Senior Histo
       significanceScore: 80,
       embedding: null,
       sourceIds: [sourceId],
-      verificationEligibleSourceIds: [sourceId],
+      verificationEligibleSourceIds: finalVerificationStatus === "verified" ? [sourceId] : [],
       participants: (Array.isArray(data.participants) ? data.participants : []).map((p: { name: string; role?: string; presenceMode?: string }) => {
         const canonicalId =
           resolvedParticipantMap.get(p.name?.toLowerCase().trim()) ||
@@ -949,6 +1007,10 @@ export function approveCandidate(candidateId: string, editorName = "Senior Histo
         supportingExcerpt: clm.supportingExcerpt || null,
         contradictsClaimId: clm.contradictsClaimId || null,
         contestationNotes: clm.contestationNotes || null,
+        legalStatus: null,
+        isAttributedOnly: false,
+        attributionSpeakerId: null,
+        createdAt: new Date(),
       };
       if (!store.claims.some((c) => c.id === inMem.id)) {
         store.claims.push(inMem);
@@ -972,6 +1034,7 @@ export function approveCandidate(candidateId: string, editorName = "Senior Histo
 
     if (syncFallback.success) {
       syncFallback.eventId = eventSlug;
+      syncFallback.eventSlug = eventSlug;
       syncFallback.verificationStatus = finalVerificationStatus;
       syncFallback.verificationReason = finalVerificationReason;
       syncFallback.confidenceScore = finalConfidenceScore;
@@ -979,6 +1042,7 @@ export function approveCandidate(candidateId: string, editorName = "Senior Histo
     return {
       success: true,
       eventId: eventSlug,
+      eventSlug,
       verificationStatus: finalVerificationStatus,
       ...(finalVerificationReason ? { verificationReason: finalVerificationReason } : {}),
       confidenceScore: finalConfidenceScore,
@@ -1006,6 +1070,7 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
     | {
         success: true;
         targetEventId: string;
+        eventSlug: string;
         claimsAddedCount: number;
         verificationStatus: string;
         promotedToVerified: boolean;
@@ -1022,6 +1087,7 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
     : {
         success: true,
         targetEventId,
+        eventSlug: syncTarget.slug || targetEventId,
         claimsAddedCount: 0,
         verificationStatus: syncTarget.verificationStatus,
         promotedToVerified: false,
@@ -1111,6 +1177,10 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
             supportingExcerpt: clm.supportingExcerpt || null,
             contradictsClaimId: clm.contradictsClaimId || null,
             contestationNotes: clm.contestationNotes || null,
+            legalStatus: null,
+            isAttributedOnly: false,
+            attributionSpeakerId: null,
+            createdAt: new Date(),
             subjectMention: clm.subjectMention,
           });
         }
@@ -1170,10 +1240,17 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
           const [lockedTarget] = await tx
             .select({
               id: schema.events.id,
+              slug: schema.events.slug,
               title: schema.events.title,
               summary: schema.events.summary,
               startDate: schema.events.startDate,
               endDate: schema.events.endDate,
+              temporalPrecision: schema.events.temporalPrecision,
+              localStartTime: schema.events.localStartTime,
+              localEndTime: schema.events.localEndTime,
+              utcStartTime: schema.events.utcStartTime,
+              utcEndTime: schema.events.utcEndTime,
+              utcOffsetSeconds: schema.events.utcOffsetSeconds,
               eventType: schema.events.eventType,
               placeId: schema.events.placeId,
               venueId: schema.events.venueId,
@@ -1257,7 +1334,45 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
           dbResult.describesTarget = describesTargetForDbMerge;
           dbResult.targetVerificationStatus = lockedTarget?.verificationStatus || null;
 
-          // 2. Link Source to Event (keep mismatched evidence linked for review, but ineligible for verification)
+          // Load source + fetch rows so eligibility and provisional->verified promotion both require document corroboration
+          const [mergedSourceRow] = await tx
+            .select({
+              id: schema.sources.id,
+              tier: schema.sources.tier,
+              sourceType: schema.sources.sourceType,
+              url: schema.sources.url,
+              archiveUrl: schema.sources.archiveUrl,
+            })
+            .from(schema.sources)
+            .where(eq(schema.sources.id, sourceId));
+          const mergedFetchRows = await tx
+            .select({
+              sourceId: schema.sourceFetches.sourceId,
+              url: schema.sourceFetches.url,
+              requestedUrl: schema.sourceFetches.requestedUrl,
+              sha256: schema.sourceFetches.sha256,
+              httpStatus: schema.sourceFetches.httpStatus,
+              fetchProvenance: schema.sourceFetches.fetchProvenance,
+              rawContent: schema.sourceFetches.rawContent,
+            })
+            .from(schema.sourceFetches)
+            .where(eq(schema.sourceFetches.sourceId, sourceId));
+          const mergeCorroborationTarget = {
+            title: lockedTarget?.title || candidate.suggestedTitle,
+            startDate: lockedTarget?.startDate || candidate.suggestedDate,
+            venue: typeof data?.venue === "string" ? data.venue : null,
+            city: typeof data?.city === "string" ? data.city : null,
+            participants: dbParticipantInputs,
+          };
+          const dbMergeRawExcerpt = typeof data?.rawText === "string" ? data.rawText : null;
+          const hasCorroboratingDbMergeFetch = mergedFetchRows.some(
+            (f) =>
+              isQualifyingPrimaryVerificationSource(mergedSourceRow, [f]) &&
+              fetchedDocumentCorroboratesCandidate(f, mergeCorroborationTarget, dbMergeRawExcerpt)
+          );
+          const dbLinkEligible = describesTargetForDbMerge && hasCorroboratingDbMergeFetch;
+
+          // 2. Link Source to Event (keep mismatched/uncorroborated evidence linked for review, ineligible until corroborated)
           const [existingLink] = await tx
             .select({
               eventId: schema.eventSources.eventId,
@@ -1275,9 +1390,9 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
               eventId: targetEventId,
               sourceId,
               isPrimary: false,
-              verificationEligible: describesTargetForDbMerge,
+              verificationEligible: dbLinkEligible,
             });
-          } else if (describesTargetForDbMerge && !existingLink.verificationEligible) {
+          } else if (dbLinkEligible && !existingLink.verificationEligible) {
             await tx
               .update(schema.eventSources)
               .set({ verificationEligible: true })
@@ -1289,56 +1404,32 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
               );
           }
 
-          // Re-evaluate provisional target events when a qualifying verified Tier-A source is merged and describes the target event
+          // Re-evaluate provisional target events when a qualifying verified Tier-A source is merged and corroborates the target event
           if (lockedTarget?.verificationStatus === "provisional") {
-            const [mergedSourceRow] = await tx
-              .select({
-                id: schema.sources.id,
-                tier: schema.sources.tier,
-                sourceType: schema.sources.sourceType,
-                url: schema.sources.url,
-                archiveUrl: schema.sources.archiveUrl,
-              })
-              .from(schema.sources)
-              .where(eq(schema.sources.id, sourceId));
-            const mergedFetchRows = await tx
-              .select({
-                sourceId: schema.sourceFetches.sourceId,
-                url: schema.sourceFetches.url,
-                requestedUrl: schema.sourceFetches.requestedUrl,
-                sha256: schema.sourceFetches.sha256,
-                httpStatus: schema.sourceFetches.httpStatus,
-                fetchProvenance: schema.sourceFetches.fetchProvenance,
-                rawContent: schema.sourceFetches.rawContent,
-              })
-              .from(schema.sourceFetches)
-              .where(eq(schema.sourceFetches.sourceId, sourceId));
-            if (isQualifyingPrimaryVerificationSource(mergedSourceRow, mergedFetchRows)) {
-              if (describesTargetForDbMerge) {
-                const promotedConfidence = Math.max(lockedTarget.confidenceScore ?? 0, 0.98);
-                const updatedRows = await tx
-                  .update(schema.events)
-                  .set({
-                    verificationStatus: "verified",
-                    confidenceScore: promotedConfidence,
-                    updatedAt: new Date(),
-                  })
-                  .where(
-                    and(
-                      eq(schema.events.id, targetEventId),
-                      eq(schema.events.verificationStatus, "provisional")
-                    )
+            if (dbLinkEligible) {
+              const promotedConfidence = Math.max(lockedTarget.confidenceScore ?? 0, 0.98);
+              const updatedRows = await tx
+                .update(schema.events)
+                .set({
+                  verificationStatus: "verified",
+                  confidenceScore: promotedConfidence,
+                  updatedAt: new Date(),
+                })
+                .where(
+                  and(
+                    eq(schema.events.id, targetEventId),
+                    eq(schema.events.verificationStatus, "provisional")
                   )
-                  .returning({ id: schema.events.id });
-                if (updatedRows.length > 0) {
-                  dbResult.promotedVerification = {
-                    verificationStatus: "verified",
-                    confidenceScore: promotedConfidence,
-                  };
-                }
-              } else {
-                dbResult.promotionSkippedReason = "candidate-target-mismatch";
+                )
+                .returning({ id: schema.events.id });
+              if (updatedRows.length > 0) {
+                dbResult.promotedVerification = {
+                  verificationStatus: "verified",
+                  confidenceScore: promotedConfidence,
+                };
               }
+            } else {
+              dbResult.promotionSkippedReason = "candidate-target-mismatch";
             }
           }
 
@@ -1640,6 +1731,12 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
         author: null,
         publicationDate: candidate.suggestedDate,
         trustScore: 0.95,
+        sourceLevel: null,
+        independenceStatus: null,
+        derivedFromSourceId: null,
+        sourceQuality: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
       };
       store.sources.push(existingSource);
     }
@@ -1666,15 +1763,30 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
           targetParticipants: (memTargetEvent.participants || []).filter((ep) => !ep.fromMismatchedMerge),
         });
       }
+      const memFetchesForMerge = (store.sourceFetches || []).filter(
+        (f) => f.sourceId === sourceId || f.sourceId === existingSource?.id
+      );
+      const memMergeCorroborationTarget = {
+        title: memTargetEvent.title || candidate.suggestedTitle,
+        startDate: memTargetEvent.startDate || candidate.suggestedDate,
+        venue: typeof data?.venue === "string" ? data.venue : null,
+        city: typeof data?.city === "string" ? data.city : null,
+        participants: Array.isArray(data?.participants)
+          ? (data.participants as Array<{ name?: string }>)
+          : [],
+      };
+      const memMergeRawExcerpt = typeof data?.rawText === "string" ? data.rawText : null;
+      const hasCorroboratingMemMergeFetch = memFetchesForMerge.some(
+        (f) =>
+          isQualifyingPrimaryVerificationSource(existingSource, [f]) &&
+          fetchedDocumentCorroboratesCandidate(f, memMergeCorroborationTarget, memMergeRawExcerpt)
+      );
       if (dbResult.promotedVerification) {
         memTargetEvent.verificationStatus = dbResult.promotedVerification.verificationStatus;
         memTargetEvent.confidenceScore = dbResult.promotedVerification.confidenceScore;
         promotedInMem = true;
       } else if (!db && memTargetEvent.verificationStatus === "provisional") {
-        const memFetches = (store.sourceFetches || []).filter(
-          (f) => f.sourceId === sourceId || f.sourceId === existingSource?.id
-        );
-        if (isQualifyingPrimaryVerificationSource(existingSource, memFetches)) {
+        if (hasCorroboratingMemMergeFetch) {
           if (describesTargetForMemMerge) {
             memTargetEvent.verificationStatus = "verified";
             memTargetEvent.confidenceScore = Math.max(memTargetEvent.confidenceScore ?? 0, 0.98);
@@ -1685,13 +1797,14 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
         }
       }
       const describesTargetForMerge = db ? dbResult.describesTarget : describesTargetForMemMerge;
+      const eligibleForMemMerge = db ? Boolean(dbResult.promotedVerification) : (describesTargetForMemMerge && hasCorroboratingMemMergeFetch);
       if (!Array.isArray(memTargetEvent.sourceIds)) {
         memTargetEvent.sourceIds = [];
       }
       if (!memTargetEvent.sourceIds.includes(sourceId)) {
         memTargetEvent.sourceIds.push(sourceId);
       }
-      if (describesTargetForMerge) {
+      if (describesTargetForMerge && eligibleForMemMerge) {
         if (!Array.isArray(memTargetEvent.verificationEligibleSourceIds)) {
           memTargetEvent.verificationEligibleSourceIds = [];
         }
@@ -1780,6 +1893,7 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
       candidateId
     );
     if (syncFallback.success) {
+      syncFallback.eventSlug = memTargetEvent?.slug || targetEvent.slug || targetEventId;
       syncFallback.claimsAddedCount = actualAddedCount;
       syncFallback.verificationStatus = resultingStatus;
       syncFallback.promotedToVerified = promotedToVerified;
@@ -1787,9 +1901,11 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
         syncFallback.promotionSkippedReason = promotionSkippedReason;
       }
     }
+    const mergedEventSlug = memTargetEvent?.slug || targetEvent.slug || targetEventId;
     return {
       success: true,
       targetEventId,
+      eventSlug: mergedEventSlug,
       claimsAddedCount: actualAddedCount,
       verificationStatus: resultingStatus,
       promotedToVerified,
@@ -2040,6 +2156,7 @@ export async function verifyEvent(
 ): Promise<{
   success: boolean;
   eventId?: string;
+  eventSlug?: string;
   verificationStatus?: string;
   verifiedBySourceId?: string;
   confidenceScore?: number;
@@ -2055,6 +2172,7 @@ export async function verifyEvent(
       let txResult: {
         success: boolean;
         eventId?: string;
+        eventSlug?: string;
         verificationStatus?: string;
         verifiedBySourceId?: string;
         confidenceScore?: number;
@@ -2068,6 +2186,11 @@ export async function verifyEvent(
         const [evt] = await tx
           .select({
             id: schema.events.id,
+            slug: schema.events.slug,
+            title: schema.events.title,
+            startDate: schema.events.startDate,
+            placeId: schema.events.placeId,
+            venueId: schema.events.venueId,
             verificationStatus: schema.events.verificationStatus,
             confidenceScore: schema.events.confidenceScore,
           })
@@ -2082,6 +2205,7 @@ export async function verifyEvent(
           txResult = {
             success: true,
             eventId: evt.id,
+            eventSlug: evt.slug,
             verificationStatus: "verified",
             confidenceScore: evt.confidenceScore ?? undefined,
             alreadyVerified: true,
@@ -2092,11 +2216,48 @@ export async function verifyEvent(
           txResult = {
             success: false,
             eventId: evt.id,
+            eventSlug: evt.slug,
             verificationStatus: evt.verificationStatus,
             error: `Event has status "${evt.verificationStatus}" and cannot be automatically verified`,
           };
           return;
         }
+
+        let targetVenueName: string | null = null;
+        let targetCityName: string | null = null;
+        if (evt.placeId) {
+          const [placeRow] = await tx
+            .select({ venue: schema.places.venue, city: schema.places.city })
+            .from(schema.places)
+            .where(eq(schema.places.id, evt.placeId));
+          targetVenueName = placeRow?.venue || null;
+          targetCityName = placeRow?.city || null;
+        }
+        if (evt.venueId && !targetVenueName) {
+          const [venueRow] = await tx
+            .select({ name: schema.venues.name })
+            .from(schema.venues)
+            .where(eq(schema.venues.id, evt.venueId));
+          targetVenueName = venueRow?.name || null;
+        }
+        const participantRows = await tx
+          .select({
+            notes: schema.eventPeople.notes,
+            displayName: schema.people.displayName,
+            canonicalName: schema.people.canonicalName,
+          })
+          .from(schema.eventPeople)
+          .leftJoin(schema.people, eq(schema.eventPeople.personId, schema.people.id))
+          .where(eq(schema.eventPeople.eventId, eventId));
+        const corroborationTarget = {
+          title: evt.title,
+          startDate: evt.startDate,
+          venue: targetVenueName,
+          city: targetCityName,
+          participants: participantRows
+            .filter((r) => r.notes !== "merged-candidate-mismatch")
+            .map((r) => ({ name: r.displayName || r.canonicalName || null })),
+        };
 
         const linkedSources = await tx
           .select({
@@ -2105,20 +2266,17 @@ export async function verifyEvent(
             sourceType: schema.sources.sourceType,
             url: schema.sources.url,
             archiveUrl: schema.sources.archiveUrl,
+            verificationEligible: schema.eventSources.verificationEligible,
           })
           .from(schema.eventSources)
           .innerJoin(schema.sources, eq(schema.eventSources.sourceId, schema.sources.id))
-          .where(
-            and(
-              eq(schema.eventSources.eventId, eventId),
-              eq(schema.eventSources.verificationEligible, true)
-            )
-          );
+          .where(eq(schema.eventSources.eventId, eventId));
 
         if (linkedSources.length === 0) {
           txResult = {
             success: false,
             eventId: evt.id,
+            eventSlug: evt.slug,
             verificationStatus: "provisional",
             error: "No linked Tier-A primary source has verified HTTP fetch provenance",
           };
@@ -2139,19 +2297,35 @@ export async function verifyEvent(
           .where(inArray(schema.sourceFetches.sourceId, linkedSources.map((s) => s.id)));
 
         const qualifyingSource = linkedSources.find((src) =>
-          isQualifyingPrimaryVerificationSource(
-            src,
-            fetchRows.filter((f) => f.sourceId === src.id)
-          )
+          fetchRows
+            .filter((f) => f.sourceId === src.id)
+            .some(
+              (f) =>
+                isQualifyingPrimaryVerificationSource(src, [f]) &&
+                fetchedDocumentCorroboratesCandidate(f, corroborationTarget)
+            )
         );
         if (!qualifyingSource) {
           txResult = {
             success: false,
             eventId: evt.id,
+            eventSlug: evt.slug,
             verificationStatus: "provisional",
-            error: "No linked Tier-A primary source has verified HTTP fetch provenance",
+            error: "No linked Tier-A primary source has a verified HTTP fetch corroborating this event",
           };
           return;
+        }
+
+        if (!qualifyingSource.verificationEligible) {
+          await tx
+            .update(schema.eventSources)
+            .set({ verificationEligible: true })
+            .where(
+              and(
+                eq(schema.eventSources.eventId, eventId),
+                eq(schema.eventSources.sourceId, qualifyingSource.id)
+              )
+            );
         }
 
         const promotedConfidence = Math.max(evt.confidenceScore ?? 0, 0.98);
@@ -2188,6 +2362,7 @@ export async function verifyEvent(
           txResult = {
             success: true,
             eventId,
+            eventSlug: evt.slug,
             verificationStatus: "verified",
             verifiedBySourceId: qualifyingSource.id,
             confidenceScore: promotedConfidence,
@@ -2196,6 +2371,7 @@ export async function verifyEvent(
           txResult = {
             success: false,
             eventId,
+            eventSlug: evt.slug,
             verificationStatus: evt.verificationStatus,
             error: "Event verification state changed concurrently",
           };
@@ -2243,6 +2419,7 @@ export async function verifyEvent(
     return {
       success: true,
       eventId: memEvt.id,
+      eventSlug: memEvt.slug,
       verificationStatus: "verified",
       confidenceScore: memEvt.confidenceScore ?? undefined,
       alreadyVerified: true,
@@ -2252,28 +2429,52 @@ export async function verifyEvent(
     return {
       success: false,
       eventId: memEvt.id,
+      eventSlug: memEvt.slug,
       verificationStatus: memEvt.verificationStatus,
       error: `Event has status "${memEvt.verificationStatus}" and cannot be automatically verified`,
     };
   }
 
-  const eligibleSourceIds = Array.from(new Set(memEvt.verificationEligibleSourceIds || []));
+  const memPlace = memEvt.placeId ? store.places.find((p) => p.id === memEvt.placeId) : undefined;
+  const memCorroborationTarget = {
+    title: memEvt.title,
+    startDate: memEvt.startDate,
+    venue: memPlace?.venue || null,
+    city: memPlace?.city || null,
+    participants: (memEvt.participants || [])
+      .filter((ep) => !ep.fromMismatchedMerge)
+      .map((ep) => ({ name: ep.name || null })),
+  };
+  const candidateSourceIds = Array.from(
+    new Set([...(memEvt.sourceIds || []), ...(memEvt.verificationEligibleSourceIds || [])])
+  );
 
-  const qualifyingSource = eligibleSourceIds
+  const qualifyingSource = candidateSourceIds
     .map((sid) => store.sources.find((s) => s.id === sid))
     .find((src) => {
       if (!src) return false;
       const fetches = (store.sourceFetches || []).filter((f) => f.sourceId === src.id);
-      return isQualifyingPrimaryVerificationSource(src, fetches);
+      return fetches.some(
+        (f) =>
+          isQualifyingPrimaryVerificationSource(src, [f]) &&
+          fetchedDocumentCorroboratesCandidate(f, memCorroborationTarget)
+      );
     });
 
   if (!qualifyingSource) {
     return {
       success: false,
       eventId,
+      eventSlug: memEvt.slug,
       verificationStatus: "provisional",
-      error: "No linked Tier-A primary source has verified HTTP fetch provenance",
+      error: "No linked Tier-A primary source has a verified HTTP fetch corroborating this event",
     };
+  }
+  if (!Array.isArray(memEvt.verificationEligibleSourceIds)) {
+    memEvt.verificationEligibleSourceIds = [];
+  }
+  if (!memEvt.verificationEligibleSourceIds.includes(qualifyingSource.id)) {
+    memEvt.verificationEligibleSourceIds.push(qualifyingSource.id);
   }
 
   const promotedConfidence = Math.max(memEvt.confidenceScore ?? 0, 0.98);
@@ -2298,6 +2499,7 @@ export async function verifyEvent(
   return {
     success: true,
     eventId,
+    eventSlug: memEvt.slug,
     verificationStatus: "verified",
     verifiedBySourceId: qualifyingSource.id,
     confidenceScore: promotedConfidence,

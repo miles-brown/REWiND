@@ -166,6 +166,7 @@ export const eventPersonLocationSources = pgTable("event_person_location_sources
   sourceId: text("source_id")
     .references(() => sources.id, { onDelete: "cascade" })
     .notNull(),
+  isPrimary: boolean("is_primary").default(true).notNull(),
   confidence: text("confidence").default("limited").notNull(),
 });
 
@@ -255,13 +256,16 @@ export const personEducation = pgTable("person_education", {
     .references(() => people.id, { onDelete: "cascade" })
     .notNull(),
   institution: text("institution").notNull(),
+  location: text("location"),
+  startDate: text("start_date"),
+  endDate: text("end_date"),
+  qualification: text("qualification"),
+  subject: text("subject"),
   degree: text("degree"),
-  fieldOfStudy: text("field_of_study"),
-  startYear: text("start_year"),
-  endYear: text("end_year"),
-  notes: text("notes"),
+  honours: text("honours"),
+  completedStatus: text("completed_status").default("completed").notNull(),
   sourceId: text("source_id").references(() => sources.id),
-  createdAt: timestamp("created_at").defaultNow().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
 export const personCareer = pgTable("person_career", {
@@ -269,15 +273,19 @@ export const personCareer = pgTable("person_career", {
   personId: text("person_id")
     .references(() => people.id, { onDelete: "cascade" })
     .notNull(),
-  organisationId: text("organisation_id").references(() => organisations.id),
-  organisationName: text("organisation_name"),
-  roleTitle: text("role_title").notNull(),
+  organisationName: text("organisation_name").notNull(),
+  positionTitle: text("position_title").notNull(),
+  occupationCategory: text("occupation_category"),
   startDate: text("start_date"),
   endDate: text("end_date"),
-  isCurrent: boolean("is_current").default(false),
+  location: text("location"),
+  appointmentMethod: text("appointment_method"),
+  predecessor: text("predecessor"),
+  successor: text("successor"),
   notes: text("notes"),
+  isCurrent: boolean("is_current").default(false),
   sourceId: text("source_id").references(() => sources.id),
-  createdAt: timestamp("created_at").defaultNow().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
 export const personAwards = pgTable("person_awards", {
@@ -286,11 +294,13 @@ export const personAwards = pgTable("person_awards", {
     .references(() => people.id, { onDelete: "cascade" })
     .notNull(),
   awardName: text("award_name").notNull(),
-  awardingBody: text("awarding_body"),
-  yearReceived: text("year_received"),
-  citation: text("citation"),
+  awardingBody: text("awarding_body").notNull(),
+  category: text("category"),
+  awardYear: integer("award_year"),
+  result: text("result").default("winner").notNull(),
+  citationReason: text("citation_reason"),
   sourceId: text("source_id").references(() => sources.id),
-  createdAt: timestamp("created_at").defaultNow().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
 export const personWorks = pgTable("person_works", {
@@ -298,13 +308,12 @@ export const personWorks = pgTable("person_works", {
   personId: text("person_id")
     .references(() => people.id, { onDelete: "cascade" })
     .notNull(),
-  title: text("title").notNull(),
+  workTitle: text("work_title").notNull(),
   workType: text("work_type").notNull(),
-  publicationYear: text("publication_year"),
-  publisher: text("publisher"),
-  url: text("url"),
-  notes: text("notes"),
+  releaseDate: text("release_date"),
+  publisherOrVenue: text("publisher_or_venue"),
+  significanceNote: text("significance_note"),
   sourceId: text("source_id").references(() => sources.id),
-  createdAt: timestamp("created_at").defaultNow().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 

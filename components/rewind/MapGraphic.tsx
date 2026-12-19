@@ -274,30 +274,58 @@ function fitCatalogBounds(
   let maxLng = -Infinity;
   let minLat = Infinity;
   let maxLat = -Infinity;
+  const normalizedLngs: number[] = [];
   for (const p of valid) {
-    const lng = p.longitude as number;
+    const rawLng = p.longitude as number;
+    const lng = ((((rawLng + 180) % 360) + 360) % 360) - 180;
     const lat = p.latitude as number;
+    normalizedLngs.push(lng);
     if (lng < minLng) minLng = lng;
     if (lng > maxLng) maxLng = lng;
     if (lat < minLat) minLat = lat;
     if (lat > maxLat) maxLat = lat;
   }
 
+  // Choose the smallest wrapped longitude interval so clusters crossing the antimeridian
+  // (e.g. 179° and -179°) frame locally instead of spanning ~358°.
+  let fitMinLng = minLng;
+  let fitMaxLng = maxLng;
+  if (normalizedLngs.length >= 2) {
+    normalizedLngs.sort((a, b) => a - b);
+    let largestGap = -1;
+    let gapWestIdx = 0;
+    for (let i = 0; i < normalizedLngs.length; i++) {
+      const next = i + 1 < normalizedLngs.length
+        ? normalizedLngs[i + 1]
+        : normalizedLngs[0] + 360;
+      const gap = next - normalizedLngs[i];
+      if (gap > largestGap) {
+        largestGap = gap;
+        gapWestIdx = i;
+      }
+    }
+    const wrappedSpan = 360 - largestGap;
+    if (wrappedSpan < maxLng - minLng - 1e-9) {
+      fitMinLng = normalizedLngs[(gapWestIdx + 1) % normalizedLngs.length];
+      fitMaxLng = fitMinLng + wrappedSpan;
+    }
+  }
+
   const maxZoom = theme === "satellite" ? 13.0 : 11.5;
   try {
-    if (minLng === maxLng && minLat === maxLat) {
+    if (fitMinLng === fitMaxLng && minLat === maxLat) {
       if (duration === 0) {
-        map.jumpTo({ center: [minLng, minLat], zoom: maxZoom });
+        map.jumpTo({ center: [fitMinLng, minLat], zoom: maxZoom });
       } else {
-        map.flyTo({ center: [minLng, minLat], zoom: maxZoom, duration });
+        map.flyTo({ center: [fitMinLng, minLat], zoom: maxZoom, duration });
       }
       return;
     }
 
     map.fitBounds(
       [
-        [minLng, minLat],
-        [maxLng, maxLat],
+        [fitMinLng, minLat],
+        [fitMaxLng, maxLat],
       ],
       {
         padding: 56,

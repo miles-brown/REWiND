@@ -1224,7 +1224,7 @@ async function syncCorpus() {
   if (!isDryRun && (rolesToInsertWithId.length > 0 || rolesToInsertSerial.length > 0)) {
     try {
       await db.execute(
-        sql`SELECT setval(pg_get_serial_sequence('public.person_roles', 'id'), GREATEST(COALESCE((SELECT max(id) FROM public.person_roles), 0), ${maxExistingRoleId}, ${maxSeedRoleId}) + 1, false);`
+        sql`SELECT setval(pg_get_serial_sequence('public.person_roles', 'id'), GREATEST((SELECT last_value FROM public.person_roles_id_seq), COALESCE((SELECT max(id) FROM public.person_roles), 0), ${maxExistingRoleId}, ${maxSeedRoleId}), true);`
       );
     } catch {
       // Sequence alignment warning non-blocking if permissions restricted
@@ -1232,7 +1232,17 @@ async function syncCorpus() {
   }
 
   for (let i = 0; i < rolesToInsertSerial.length; i += 50) {
-    await db.insert(schema.personRoles).values(rolesToInsertSerial.slice(i, i + 50));
+    const chunk = rolesToInsertSerial.slice(i, i + 50);
+    for (const role of chunk) {
+      await db.execute(sql`
+        INSERT INTO public.person_roles (person_id, title, start_date, end_date, is_current)
+        VALUES (${role.personId}, ${role.title}, ${role.startDate ?? null}, ${role.endDate ?? null}, ${role.isCurrent ?? false})
+        ON CONFLICT (person_id, title, COALESCE(start_date, ''))
+        DO UPDATE SET
+          end_date = COALESCE(public.person_roles.end_date, EXCLUDED.end_date),
+          is_current = public.person_roles.is_current OR EXCLUDED.is_current;
+      `);
+    }
   }
 
   const milestonesToInsert = (milestonesSeed || [])

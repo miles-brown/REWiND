@@ -250,7 +250,8 @@ async function runWithAbortDeadline<T>(signal: AbortSignal, fn: () => Promise<T>
 export async function fetchSourceLocator(
   url: string,
   fetchImpl: typeof fetch = fetch,
-  timeoutMs = 15_000
+  timeoutMs = 15_000,
+  maxBytes = 8 * 1024 * 1024
 ): Promise<SourceFetchResult | null> {
   const normalizedUrl = normalizeHttpLocator(url);
   const resourceUrl = normalizeHttpResourceLocator(url);
@@ -269,10 +270,47 @@ export async function fetchSourceLocator(
       })
     );
     const bodyBuf = await runWithAbortDeadline(controller.signal, async () => {
-      if (typeof res.arrayBuffer === "function") {
-        return Buffer.from(await res.arrayBuffer());
+      const contentLengthHeader = res.headers?.get?.("content-length");
+      if (contentLengthHeader) {
+        const declaredLen = Number(contentLengthHeader);
+        if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+          throw new Error(`Source response exceeded max decoded size (${maxBytes} bytes)`);
+        }
       }
-      return Buffer.from(await res.text(), "utf8");
+      if (res.body && typeof res.body.getReader === "function") {
+        const reader = res.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let totalBytes = 0;
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (!value) continue;
+            totalBytes += value.byteLength;
+            if (totalBytes > maxBytes) {
+              await reader.cancel().catch(() => {});
+              controller.abort();
+              throw new Error(`Source response exceeded max decoded size (${maxBytes} bytes)`);
+            }
+            chunks.push(value);
+          }
+        } finally {
+          reader.releaseLock();
+        }
+        return Buffer.concat(chunks, totalBytes);
+      }
+      if (typeof res.arrayBuffer === "function") {
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (buf.byteLength > maxBytes) {
+          throw new Error(`Source response exceeded max decoded size (${maxBytes} bytes)`);
+        }
+        return buf;
+      }
+      const txtBuf = Buffer.from(await res.text(), "utf8");
+      if (txtBuf.byteLength > maxBytes) {
+        throw new Error(`Source response exceeded max decoded size (${maxBytes} bytes)`);
+      }
+      return txtBuf;
     });
     const sha256 = createHash("sha256").update(bodyBuf).digest("hex");
     const finalLocator = normalizeHttpResourceLocator(res.url) || resourceUrl;
@@ -576,9 +614,21 @@ function parseUtcEpochInterval(bounds: TemporalBoundsInput): { startMs: number; 
     parseTimestampMs(bounds.endDate, true) ??
     parseNaiveWithOffset(bounds.endDate || bounds.startDate, bounds.localEndTime || bounds.endDate, bounds.utcOffsetSeconds, true);
 
+  const startIsMinutePrecision = Boolean(
+    (bounds.utcStartTime && hasExplicitTimeOfDay(bounds.utcStartTime) && !/T\d{2}:\d{2}:\d{2}/.test(bounds.utcStartTime.trim())) ||
+      (!bounds.utcStartTime && bounds.startDate && hasExplicitTimeOfDay(bounds.startDate) && !/T\d{2}:\d{2}:\d{2}/.test(bounds.startDate.trim())) ||
+      (!bounds.utcStartTime && bounds.localStartTime && !/:\d{2}:\d{2}/.test(bounds.localStartTime.trim()))
+  );
+  const effectiveEndMs =
+    endMs !== null && endMs >= startMs
+      ? endMs
+      : startIsMinutePrecision
+        ? startMs + 59_999
+        : startMs;
+
   return {
     startMs,
-    endMs: endMs !== null && endMs >= startMs ? endMs : startMs,
+    endMs: effectiveEndMs,
   };
 }
 
@@ -610,10 +660,21 @@ function parseLocalWallClockSeconds(bounds: TemporalBoundsInput): { day: string;
     ? (parseSec(bounds.localEndTime, true) ?? parseSec(bounds.endDate, true))
     : 86399;
 
+  const startSecIsMinutePrecision = Boolean(
+    (bounds.localStartTime && !/:\d{2}:\d{2}/.test(bounds.localStartTime.trim())) ||
+      (!bounds.localStartTime && bounds.startDate && !/T\d{2}:\d{2}:\d{2}/.test(bounds.startDate.trim()))
+  );
+  const effectiveEndSec =
+    endSec !== null && endSec >= startSec
+      ? endSec
+      : startSecIsMinutePrecision
+        ? startSec + 59.999
+        : startSec;
+
   return {
     day,
     startSec,
-    endSec: endSec !== null && endSec >= startSec ? endSec : startSec,
+    endSec: effectiveEndSec,
   };
 }
 
@@ -669,6 +730,40 @@ const CORROBORATION_STOPWORDS = new Set([
  * identifying facts (and supplied rawText excerpt, if any) rather than allowing an
  * unrelated fetched document paired with caller-supplied candidate metadata to certify an event.
  */
+const MONTH_NAME_MAP: Record<string, string> = {
+  jan: "01", january: "01",
+  feb: "02", february: "02",
+  mar: "03", march: "03",
+  apr: "04", april: "04",
+  may: "05",
+  jun: "06", june: "06",
+  jul: "07", july: "07",
+  aug: "08", august: "08",
+  sep: "09", sept: "09", september: "09",
+  oct: "10", october: "10",
+  nov: "11", november: "11",
+  dec: "12", december: "12",
+};
+
+function extractExplicitDatesFromText(normalizedBody: string): Set<string> {
+  const dates = new Set<string>();
+  for (const m of normalizedBody.matchAll(/\b((?:18|19|20)\d{2})-(\d{2})-(\d{2})\b/g)) {
+    dates.add(`${m[1]}-${m[2]}-${m[3]}`);
+  }
+  const monthPat = "(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec)";
+  for (const m of normalizedBody.matchAll(new RegExp(`\\b${monthPat}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+((?:18|19|20)\\d{2})\\b`, "g"))) {
+    const mo = MONTH_NAME_MAP[m[1]];
+    const day = m[2].padStart(2, "0");
+    if (mo) dates.add(`${m[3]}-${mo}-${day}`);
+  }
+  for (const m of normalizedBody.matchAll(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+${monthPat}\\.?,?\\s+((?:18|19|20)\\d{2})\\b`, "g"))) {
+    const mo = MONTH_NAME_MAP[m[2]];
+    const day = m[1].padStart(2, "0");
+    if (mo) dates.add(`${m[3]}-${mo}-${day}`);
+  }
+  return dates;
+}
+
 export function fetchedDocumentCorroboratesCandidate(
   fetchRec: SourceFetchVerificationRecord | null | undefined,
   candidate: {
@@ -690,7 +785,8 @@ export function fetchedDocumentCorroboratesCandidate(
 
   // 1. If the adapter/source supplied a rawText excerpt, the fetched body must align with it
   const trimmedRawText = typeof rawText === "string" ? rawText.toLowerCase().replace(/\s+/g, " ").trim() : "";
-  if (trimmedRawText.length >= 16) {
+  const hasAlignedRawText = trimmedRawText.length >= 16;
+  if (hasAlignedRawText) {
     const prefixSnippet = trimmedRawText.slice(0, Math.min(48, trimmedRawText.length));
     const matchesSnippet = normalizedBody.includes(prefixSnippet);
     if (!matchesSnippet && tokenSimilarity(trimmedRawText, normalizedBody) < 0.35) {
@@ -699,22 +795,36 @@ export function fetchedDocumentCorroboratesCandidate(
   }
 
   // 2. If the fetched document cites explicit 4-digit years, the candidate's year must be present
-  const candYear = (candidate.startDate || "").trim().slice(0, 4);
+  const candDateFull = (candidate.startDate || "").trim().slice(0, 10);
+  const candYear = candDateFull.slice(0, 4);
+  const explicitFullDates = extractExplicitDatesFromText(normalizedBody);
+  let hasExactDateMatch = false;
   if (/^\d{4}$/.test(candYear)) {
     const mentionedYears = normalizedBody.match(/\b(?:18|19|20)\d{2}\b/g);
     if (mentionedYears && mentionedYears.length > 0 && !mentionedYears.includes(candYear)) {
       return false;
     }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(candDateFull) && explicitFullDates.size > 0) {
+      const sameYearDates = Array.from(explicitFullDates).filter((d) => d.startsWith(`${candYear}-`));
+      if (sameYearDates.length > 0) {
+        if (!sameYearDates.includes(candDateFull)) {
+          return false;
+        }
+        hasExactDateMatch = true;
+      }
+    }
   }
 
-  // 3. Require at least one concrete participant anchor or >= 2 significant title/venue tokens
+  // 3. Require occurrence-specific anchoring — speaker name alone never establishes verification
   const bodyWords = new Set(normalizedBody.split(/[^a-z0-9]+/).filter(Boolean));
-  const participantTokens = (candidate.participants || [])
-    .flatMap((p) => (p.name || "").toLowerCase().split(/[^a-z0-9]+/))
-    .filter((tok) => tok.length >= 4 && !CORROBORATION_STOPWORDS.has(tok));
-  if (participantTokens.some((tok) => bodyWords.has(tok))) {
-    return true;
-  }
+  const participantTokens = Array.from(
+    new Set(
+      (candidate.participants || [])
+        .flatMap((p) => (p.name || "").toLowerCase().split(/[^a-z0-9]+/))
+        .filter((tok) => tok.length >= 4 && !CORROBORATION_STOPWORDS.has(tok))
+    )
+  );
+  const hasParticipantMatch = participantTokens.some((tok) => bodyWords.has(tok));
 
   const titleVenueTokens = `${candidate.title || ""} ${candidate.venue || ""} ${candidate.city || ""}`
     .toLowerCase()
@@ -722,10 +832,177 @@ export function fetchedDocumentCorroboratesCandidate(
     .filter((tok) => tok.length >= 4 && !CORROBORATION_STOPWORDS.has(tok));
   const uniqueTitleVenueTokens = Array.from(new Set(titleVenueTokens));
   const matchedTitleTokens = uniqueTitleVenueTokens.filter((tok) => bodyWords.has(tok));
-  if (uniqueTitleVenueTokens.length >= 2) {
-    return matchedTitleTokens.length >= 2;
+
+  if (hasAlignedRawText) {
+    return hasParticipantMatch || matchedTitleTokens.length >= 1;
   }
-  return matchedTitleTokens.length >= 1;
+
+  if (hasExactDateMatch) {
+    return matchedTitleTokens.length >= 1 || hasParticipantMatch;
+  }
+
+  if (uniqueTitleVenueTokens.length >= 3 && participantTokens.length > 0) {
+    return matchedTitleTokens.length >= 3 || (matchedTitleTokens.length >= 2 && hasParticipantMatch);
+  }
+  if (uniqueTitleVenueTokens.length >= 2) {
+    return matchedTitleTokens.length >= 2 && (participantTokens.length === 0 || hasParticipantMatch || matchedTitleTokens.length >= 3);
+  }
+  return matchedTitleTokens.length >= 1 && hasParticipantMatch && /\b\d{4}-\d{2}-\d{2}\b/.test(normalizedBody) && hasExactDateMatch;
+}
+
+/**
+ * Evaluates whether a candidate and target event exhibit a positive, demonstrated hard conflict
+ * (incompatible temporal bounds/clocks, event type, city/country, venue building, or subvenue room)
+ * as distinct from merely missing or uncorroborated metadata.
+ */
+export function hasHardEventIdentityConflict(params: {
+  candidate: {
+    suggestedTitle?: string | null;
+    suggestedDate?: string | null;
+    suggestedPlace?: string | null;
+  };
+  data: Record<string, unknown>;
+  targetEvent: {
+    id: string;
+    title?: string | null;
+    summary?: string | null;
+    startDate?: string | null;
+    endDate?: string | null;
+    temporalPrecision?: string | null;
+    localStartTime?: string | null;
+    localEndTime?: string | null;
+    utcStartTime?: string | null;
+    utcEndTime?: string | null;
+    utcOffsetSeconds?: number | null;
+    eventType?: string | null;
+    subvenue?: string | null;
+  };
+  targetCity?: string | null;
+  targetCountry?: string | null;
+  targetVenue?: string | null;
+  targetVenueId?: string | null;
+  targetSubvenue?: string | null;
+  candidateCity?: string | null;
+  candidateCountry?: string | null;
+  candidateVenue?: string | null;
+  candidateVenueId?: string | null;
+  candidateSubvenue?: string | null;
+}): boolean {
+  const {
+    candidate,
+    data,
+    targetEvent,
+    targetCity,
+    targetCountry,
+    targetVenue,
+    targetVenueId,
+    targetSubvenue,
+    candidateCity,
+    candidateCountry,
+    candidateVenue,
+    candidateVenueId,
+    candidateSubvenue,
+  } = params;
+
+  const candDateRaw =
+    (typeof data?.startDate === "string" && data.startDate.trim()) ||
+    (candidate.suggestedDate || "").trim();
+  const targetDateRaw = (targetEvent.startDate || "").trim();
+  if (candDateRaw && targetDateRaw) {
+    const temporalCompatible = areEventTemporalBoundsCompatible(
+      {
+        startDate: candDateRaw,
+        endDate: typeof data?.endDate === "string" ? data.endDate.trim() : null,
+        temporalPrecision: typeof data?.temporalPrecision === "string" ? data.temporalPrecision : null,
+        localStartTime: typeof data?.localStartTime === "string" ? data.localStartTime : null,
+        localEndTime: typeof data?.localEndTime === "string" ? data.localEndTime : null,
+        utcStartTime: typeof data?.utcStartTime === "string" ? data.utcStartTime : null,
+        utcEndTime: typeof data?.utcEndTime === "string" ? data.utcEndTime : null,
+        utcOffsetSeconds: typeof data?.utcOffsetSeconds === "number" ? data.utcOffsetSeconds : null,
+      },
+      {
+        startDate: targetDateRaw,
+        endDate: targetEvent.endDate ?? null,
+        temporalPrecision: targetEvent.temporalPrecision ?? null,
+        localStartTime: targetEvent.localStartTime ?? null,
+        localEndTime: targetEvent.localEndTime ?? null,
+        utcStartTime: targetEvent.utcStartTime ?? null,
+        utcEndTime: targetEvent.utcEndTime ?? null,
+        utcOffsetSeconds: targetEvent.utcOffsetSeconds ?? null,
+      },
+      false
+    );
+    if (!temporalCompatible) {
+      return true;
+    }
+  }
+
+  const candEventType = (typeof data?.eventType === "string" ? data.eventType : "").trim().toLowerCase();
+  const targetEventType = (targetEvent.eventType || "").trim().toLowerCase();
+  if (
+    candEventType &&
+    targetEventType &&
+    !GENERIC_EVENT_TYPES.has(candEventType) &&
+    !GENERIC_EVENT_TYPES.has(targetEventType) &&
+    candEventType !== targetEventType
+  ) {
+    return true;
+  }
+
+  const candCityNorm = normalizeCandidateMatchCity(
+    candidateCity ?? extractCandidateCity(data, candidate.suggestedPlace)
+  );
+  const targetCityNorm = normalizeCandidateMatchCity(targetCity);
+  if (
+    candCityNorm &&
+    targetCityNorm &&
+    candCityNorm !== targetCityNorm &&
+    !candCityNorm.includes(targetCityNorm) &&
+    !targetCityNorm.includes(candCityNorm)
+  ) {
+    return true;
+  }
+
+  const candCountryNorm = normalizeMatchCountry(
+    candidateCountry ??
+      (typeof data?.country === "string" ? data.country : extractCandidateCountry(candidate.suggestedPlace))
+  );
+  const targetCountryNorm = normalizeMatchCountry(targetCountry);
+  if (candCountryNorm && targetCountryNorm && candCountryNorm !== targetCountryNorm) {
+    return true;
+  }
+
+  const rawCandVenue =
+    candidateVenue ??
+    (typeof data?.venue === "string" ? data.venue : extractCandidateVenue(candidate.suggestedPlace));
+  const rawCandSubvenue =
+    candidateSubvenue ?? (typeof data?.subvenue === "string" ? data.subvenue : null);
+  const rawTargetSubvenue = targetSubvenue ?? targetEvent.subvenue ?? null;
+  const candVenueIdentity = resolveVenueIdentity(rawCandVenue, rawCandSubvenue, candCityNorm);
+  const targetVenueIdentity = resolveVenueIdentity(targetVenue, rawTargetSubvenue, targetCityNorm);
+
+  if (
+    candVenueIdentity.subvenueKey &&
+    targetVenueIdentity.subvenueKey &&
+    candVenueIdentity.subvenueKey !== targetVenueIdentity.subvenueKey
+  ) {
+    return true;
+  }
+
+  const candVenueIdNorm = (candidateVenueId || "").trim();
+  const targetVenueIdNorm = (targetVenueId || "").trim();
+  if (candVenueIdNorm && targetVenueIdNorm && candVenueIdNorm !== targetVenueIdNorm) {
+    return true;
+  }
+  if (
+    candVenueIdentity.venueKey &&
+    targetVenueIdentity.venueKey &&
+    candVenueIdentity.venueKey !== targetVenueIdentity.venueKey
+  ) {
+    return true;
+  }
+
+  return false;
 }
 
 /**

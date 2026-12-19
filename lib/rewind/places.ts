@@ -3396,10 +3396,13 @@ export async function getGeographicHierarchyStrict(
           venue: meta.canonicalVenue,
           city: meta.city,
           country: meta.country,
-          latitude: meta.latitude,
-          longitude: meta.longitude,
+          latitude: meta.isMobileVessel ? null : meta.latitude,
+          longitude: meta.isMobileVessel ? null : meta.longitude,
           placeType: meta.venueType,
-          streetAddress: meta.streetAddress,
+          streetAddress: meta.isMobileVessel ? null : meta.streetAddress,
+          isMobileVessel: meta.isMobileVessel,
+          vesselType: meta.vesselType,
+          homeBasePlaceId: meta.homeBasePlaceId ?? null,
           venueAreas: meta.venueAreas,
         };
       });
@@ -3449,7 +3452,16 @@ export async function getGeographicHierarchyStrict(
     }
   });
 
-  const addressesMapById = new Map<string, { city: string | null; country: string | null; streetAddress: string | null }>();
+  const addressesMapById = new Map<
+    string,
+    {
+      city: string | null;
+      country: string | null;
+      streetAddress: string | null;
+      latitude: number | null;
+      longitude: number | null;
+    }
+  >();
   let primaryScanSucceeded = false;
 
   if (supabase) {
@@ -3526,16 +3538,25 @@ export async function getGeographicHierarchyStrict(
               const chunk = unmappedAddressIds.slice(i, i + chunkSize);
               const { data: addressRows, error: addrError } = await supabase
                 .from("addresses")
-                .select("id, city, country_code, formatted_english, formatted_local")
+                .select("id, city, country_code, formatted_english, formatted_local, latitude, longitude")
                 .in("id", chunk);
               if (addrError) throw addrError;
               if (addressRows) {
                 for (const a of addressRows) {
                   const street = (a.formatted_english || "").trim() || ((a as { formatted_local?: string | null }).formatted_local || "").trim() || null;
+                  const aLat = (a as { latitude?: number | null }).latitude;
+                  const aLng = (a as { longitude?: number | null }).longitude;
+                  const hasCompleteCoords =
+                    typeof aLat === "number" &&
+                    Number.isFinite(aLat) &&
+                    typeof aLng === "number" &&
+                    Number.isFinite(aLng);
                   addressesMapById.set(a.id, {
                     city: a.city || null,
                     country: a.country_code ? resolveCanonicalCountryName(a.country_code) : null,
                     streetAddress: street,
+                    latitude: hasCompleteCoords ? aLat : null,
+                    longitude: hasCompleteCoords ? aLng : null,
                   });
                 }
               }
@@ -3683,7 +3704,14 @@ export async function getGeographicHierarchyStrict(
   const preferredStreetByAddrKey = new Map<string, string>();
   const resolvedAddressesByKey = new Map<
     string,
-    { streetAddress: string; cityName: string; countryName: string; cityKey: string }
+    {
+      streetAddress: string;
+      cityName: string;
+      countryName: string;
+      cityKey: string;
+      latitude: number | null;
+      longitude: number | null;
+    }
   >();
   const eventCountsByCity = new Map<string, number>();
   const eventCountsByCountry = new Map<string, number>();
@@ -3803,9 +3831,20 @@ export async function getGeographicHierarchyStrict(
         cityName,
         countryName,
         cityKey,
+        latitude: addrRec.latitude,
+        longitude: addrRec.longitude,
       });
     } else {
-      resolvedAddressesByKey.get(addrKey)!.streetAddress = displayStreet;
+      const existingResolved = resolvedAddressesByKey.get(addrKey)!;
+      existingResolved.streetAddress = displayStreet;
+      if (
+        (existingResolved.latitude == null || existingResolved.longitude == null) &&
+        addrRec.latitude != null &&
+        addrRec.longitude != null
+      ) {
+        existingResolved.latitude = addrRec.latitude;
+        existingResolved.longitude = addrRec.longitude;
+      }
     }
   });
 
@@ -3870,6 +3909,8 @@ export async function getGeographicHierarchyStrict(
           cityName: eventCityName,
           countryName: eventCountryName,
           cityKey,
+          latitude: null,
+          longitude: null,
         });
       } else {
         resolvedAddressesByKey.get(directAddrKey)!.streetAddress = displayStreet;
@@ -3974,7 +4015,11 @@ export async function getGeographicHierarchyStrict(
     const cityCityKey = buildHierarchyCityKey(countryName, cityName);
     const citySlug = citiesMap.get(cityCityKey)?.slug || getCanonicalCitySlug(countryName, cityName);
 
-    const isMobileVessel = Boolean(meta?.isMobileVessel);
+    const isMobileVessel =
+      typeof p.isMobileVessel === "boolean" ? p.isMobileVessel : Boolean(meta?.isMobileVessel);
+    const resolvedVesselType = p.vesselType ?? meta?.vesselType;
+    const resolvedHomeBasePlaceId =
+      p.homeBasePlaceId !== undefined ? p.homeBasePlaceId : (meta?.homeBasePlaceId ?? null);
     const recordedStreet = (
       p.addressId
         ? addressesMapById.get(p.addressId)?.streetAddress || p.streetAddress
@@ -4083,9 +4128,9 @@ export async function getGeographicHierarchyStrict(
           country: countryName,
           countryCode,
           streetAddress,
-          isMobileVessel: meta?.isMobileVessel,
-          vesselType: meta?.vesselType,
-          homeBasePlaceId: meta?.homeBasePlaceId,
+          isMobileVessel,
+          vesselType: resolvedVesselType,
+          homeBasePlaceId: resolvedHomeBasePlaceId ?? undefined,
           latitude: isMobileVessel ? (p.latitude ?? null) : (p.latitude ?? meta?.latitude ?? null),
           longitude: isMobileVessel ? (p.longitude ?? null) : (p.longitude ?? meta?.longitude ?? null),
           venueAreas,
@@ -4136,6 +4181,15 @@ export async function getGeographicHierarchyStrict(
           existingVenue.latitude = p.latitude;
           existingVenue.longitude = p.longitude;
         }
+        if (existingVenue.isMobileVessel === undefined && typeof p.isMobileVessel === "boolean") {
+          existingVenue.isMobileVessel = p.isMobileVessel;
+        }
+        if (!existingVenue.vesselType && resolvedVesselType) {
+          existingVenue.vesselType = resolvedVesselType;
+        }
+        if (!existingVenue.homeBasePlaceId && resolvedHomeBasePlaceId) {
+          existingVenue.homeBasePlaceId = resolvedHomeBasePlaceId;
+        }
         if ((!existingVenue.venueAreas || existingVenue.venueAreas.length === 0) && venueAreas.length > 0) {
           existingVenue.venueAreas = venueAreas;
         }
@@ -4177,7 +4231,10 @@ export async function getGeographicHierarchyStrict(
           if (sourceAddressIds.includes(evtRow.addressId)) {
             addrEventSet.add(id);
           }
-        } else if (evtRow.address && matchesStreetAddressIdentity(evtRow.address, displayStreet)) {
+        } else if (
+          evtRow.address &&
+          matchesStreetAddressIdentity(evtRow.address, displayStreet, [cityName, countryName])
+        ) {
           addrEventSet.add(id);
         }
       });
@@ -4226,7 +4283,7 @@ export async function getGeographicHierarchyStrict(
   });
 
   // Build Tier 4 address nodes from resolved address records even when no venue is documented at that street address
-  resolvedAddressesByKey.forEach(({ streetAddress, cityName, countryName, cityKey }, addrKey) => {
+  resolvedAddressesByKey.forEach(({ streetAddress, cityName, countryName, cityKey, latitude, longitude }, addrKey) => {
     const displayStreet = preferredStreetByAddrKey.get(addrKey) || streetAddress;
     const countryCode =
       COUNTRY_CODE_MAP[countryName] ||
@@ -4295,8 +4352,8 @@ export async function getGeographicHierarchyStrict(
         city: cityName,
         country: countryName,
         countryCode,
-        latitude: null,
-        longitude: null,
+        latitude: latitude ?? null,
+        longitude: longitude ?? null,
         venuesLocatedHere: [],
         ...(sourceAddressIds.length > 0 ? { addressIds: sourceAddressIds } : {}),
         eventIds: Array.from(addrEventSet),
@@ -4310,6 +4367,14 @@ export async function getGeographicHierarchyStrict(
       const existing = addressesMap.get(addrKey)!;
       if (displayStreet && displayStreet.length < existing.formattedAddress.length) {
         existing.formattedAddress = displayStreet;
+      }
+      if (
+        (existing.latitude == null || existing.longitude == null) &&
+        latitude != null &&
+        longitude != null
+      ) {
+        existing.latitude = latitude;
+        existing.longitude = longitude;
       }
       if (sourceAddressIds.length > 0) {
         existing.addressIds = sourceAddressIds;
@@ -4482,6 +4547,9 @@ export async function getPlacesStrict(supabaseClient?: unknown): Promise<PlaceRe
     address_id?: string | null;
     latitude?: number | null;
     longitude?: number | null;
+    is_mobile_vessel?: boolean | null;
+    vessel_type?: VenueNode["vesselType"] | null;
+    home_base_place_id?: string | null;
   }> = [];
   let venuesPage = 0;
   let hasMoreVenues = true;
@@ -4491,7 +4559,7 @@ export async function getPlacesStrict(supabaseClient?: unknown): Promise<PlaceRe
     const to = from + pageSize - 1;
     const { data: venueRows, error: venueError } = await supabase
       .from("venues")
-      .select("id, name, address_id, latitude, longitude")
+      .select("id, name, address_id, latitude, longitude, is_mobile_vessel, vessel_type, home_base_place_id")
       .order("name", { ascending: true })
       .order("id", { ascending: true })
       .range(from, to);
@@ -4540,7 +4608,12 @@ export async function getPlacesStrict(supabaseClient?: unknown): Promise<PlaceRe
           Boolean(meta) &&
           (!addr?.city || isSameHierarchyCity(addrCity, meta!.city)) &&
           (!addr?.country_code || resolveCanonicalCountryName(addrCountry).toLowerCase() === resolveCanonicalCountryName(meta!.country).toLowerCase());
-        const isMobile = Boolean(meta?.isMobileVessel);
+        const isMobile =
+          typeof v.is_mobile_vessel === "boolean"
+            ? v.is_mobile_vessel
+            : Boolean(meta?.isMobileVessel);
+        const storedVesselType = v.vessel_type ?? meta?.vesselType;
+        const storedHomeBasePlaceId = v.home_base_place_id ?? meta?.homeBasePlaceId ?? null;
         const addrStreet = (addr?.formatted_english || "").trim() || (addr?.formatted_local || "").trim();
 
         seenIds.add(v.id);
@@ -4557,6 +4630,9 @@ export async function getPlacesStrict(supabaseClient?: unknown): Promise<PlaceRe
           longitude: v.longitude ?? (locationMatches && !isMobile ? (meta?.longitude ?? null) : null),
           placeType: (locationMatches && meta?.venueType) || "venue",
           streetAddress: isMobile ? null : (addrStreet || (locationMatches ? (meta?.streetAddress || null) : null)),
+          isMobileVessel: isMobile,
+          vesselType: storedVesselType || undefined,
+          homeBasePlaceId: storedHomeBasePlaceId,
           venueAreas: (locationMatches && meta?.venueAreas) || [],
         });
       }
@@ -4814,7 +4890,10 @@ export async function getPlaceBySlug(
             isSameHierarchyCity(ven.city, matchedAddress.city) &&
             resolveCanonicalCountryName(ven.country).toLowerCase() ===
             resolveCanonicalCountryName(matchedAddress.country).toLowerCase() &&
-            matchesStreetAddressIdentity(ven.streetAddress, matchedAddress.formattedAddress)
+            matchesStreetAddressIdentity(ven.streetAddress, matchedAddress.formattedAddress, [
+              matchedAddress.city,
+              matchedAddress.country,
+            ])
         );
         for (const linkedVen of linkedVenues) {
           const venSlugs = Array.from(
@@ -4831,7 +4910,11 @@ export async function getPlaceBySlug(
                 evt.addressId && !(matchedAddress.addressIds || []).includes(evt.addressId)
               );
               const hasConflictingStreet = Boolean(
-                evt.address && !matchesStreetAddressIdentity(evt.address, matchedAddress.formattedAddress)
+                evt.address &&
+                !matchesStreetAddressIdentity(evt.address, matchedAddress.formattedAddress, [
+                  matchedAddress.city,
+                  matchedAddress.country,
+                ])
               );
               if (!hasConflictingId && !hasConflictingStreet) {
                 seenAddrEvtIds.add(evt.id);
@@ -4868,7 +4951,7 @@ export async function getPlaceBySlug(
 
     const [{ data: p, error: placeError }, { data: v, error: venueError }] = await Promise.all([
       supabase.from("places").select("*").or(`slug.eq.${slug},id.eq.${slug}`).maybeSingle(),
-      supabase.from("venues").select("id, name, address_id, latitude, longitude").or(`id.eq.${slug},id.eq.ven-${slug},id.eq.plc-${slug}`).maybeSingle(),
+      supabase.from("venues").select("id, name, address_id, latitude, longitude, is_mobile_vessel, vessel_type, home_base_place_id").or(`id.eq.${slug},id.eq.ven-${slug},id.eq.plc-${slug}`).maybeSingle(),
     ]);
 
     if (placeError) throw placeError;
@@ -4908,6 +4991,50 @@ export async function getPlaceBySlug(
         targetMergedDedupKey = (meta?.canonicalVenue || !normStreet)
           ? `${cityKey}::${canonicalVenueNorm}`
           : `${cityKey}::${canonicalVenueNorm}::${normStreet}`;
+      } else {
+        // Direct places row is a city or country: load hierarchy membership so events linked
+        // only via child venues/addresses appear in the dossier.
+        const hierarchy = await getGeographicHierarchyStrict(supabase);
+        if (hierarchy.summary?.isIncomplete || hierarchy.error) {
+          return {
+            data: null,
+            error: hierarchy.error || hierarchy.summary?.error || "Geographic hierarchy scan is incomplete",
+          };
+        }
+        const pTypeNorm = String(p.place_type || "").trim().toLowerCase();
+        const isCountryDirect = pTypeNorm === "country";
+        if (isCountryDirect) {
+          const matchedCountry = hierarchy.allCountries.find(
+            (c) =>
+              c.slug === p.slug ||
+              c.name.toLowerCase() === countryName.toLowerCase()
+          );
+          if (matchedCountry) {
+            const countryResolvedIds = Array.from(new Set(matchedCountry.eventIds || []));
+            targetHierarchyLocations.push({
+              key: `country:${matchedCountry.slug}`,
+              country: matchedCountry.name,
+              fallbackEventIds: countryResolvedIds,
+              resolvedEventIdSet: new Set(countryResolvedIds),
+            });
+          }
+        } else {
+          const matchedCity = hierarchy.allCities.find(
+            (c) =>
+              c.slug === p.slug ||
+              buildHierarchyCityKey(c.country, c.name) === cityKey
+          );
+          if (matchedCity) {
+            const cityResolvedIds = Array.from(new Set(matchedCity.eventIds || []));
+            targetHierarchyLocations.push({
+              key: `city:${matchedCity.slug}`,
+              country: matchedCity.country,
+              city: matchedCity.name,
+              fallbackEventIds: cityResolvedIds,
+              resolvedEventIdSet: new Set(cityResolvedIds),
+            });
+          }
+        }
       }
 
       place = {
@@ -4946,7 +5073,22 @@ export async function getPlaceBySlug(
         city: city === "Unknown" ? null : city,
         country: country === "Unknown" ? null : country,
       });
-      const isMobile = Boolean(meta?.isMobileVessel);
+      const vRow = v as {
+        id: string;
+        name: string;
+        address_id?: string | null;
+        latitude?: number | null;
+        longitude?: number | null;
+        is_mobile_vessel?: boolean | null;
+        vessel_type?: VenueNode["vesselType"] | null;
+        home_base_place_id?: string | null;
+      };
+      const isMobile =
+        typeof vRow.is_mobile_vessel === "boolean"
+          ? vRow.is_mobile_vessel
+          : Boolean(meta?.isMobileVessel);
+      const storedVesselType = vRow.vessel_type ?? meta?.vesselType;
+      const storedHomeBasePlaceId = vRow.home_base_place_id ?? meta?.homeBasePlaceId ?? null;
       if (v.address_id && !isMobile) {
         targetVenueAddressIds.add(v.address_id);
       }
@@ -4982,6 +5124,9 @@ export async function getPlaceBySlug(
         longitude: isMobile ? (v.longitude ?? null) : (v.longitude ?? (meta?.longitude ?? null)),
         placeType: (meta?.venueType) || "venue",
         streetAddress: finalStreetAddress,
+        isMobileVessel: isMobile,
+        vesselType: storedVesselType || undefined,
+        homeBasePlaceId: storedHomeBasePlaceId,
         venueAreas: (meta?.venueAreas) || [],
       };
     } else {
@@ -5068,7 +5213,10 @@ export async function getPlaceBySlug(
                   isSameHierarchyCity(a.city, matchedVenue.city) &&
                   resolveCanonicalCountryName(a.country).toLowerCase() ===
                   resolveCanonicalCountryName(matchedVenue.country).toLowerCase() &&
-                  matchesStreetAddressIdentity(a.formattedAddress, matchedVenue.streetAddress)
+                  matchesStreetAddressIdentity(a.formattedAddress, matchedVenue.streetAddress, [
+                    matchedVenue.city,
+                    matchedVenue.country,
+                  ])
               );
               for (const aId of matchingAddrNode?.addressIds || []) {
                 if (aId) targetVenueAddressIds.add(aId);
@@ -5111,7 +5259,10 @@ export async function getPlaceBySlug(
                   isSameHierarchyCity(ven.city, matchedAddress.city) &&
                   resolveCanonicalCountryName(ven.country).toLowerCase() ===
                   resolveCanonicalCountryName(matchedAddress.country).toLowerCase() &&
-                  matchesStreetAddressIdentity(ven.streetAddress, matchedAddress.formattedAddress)
+                  matchesStreetAddressIdentity(ven.streetAddress, matchedAddress.formattedAddress, [
+              matchedAddress.city,
+              matchedAddress.country,
+            ])
               );
               for (const linkedVen of linkedVenues) {
                 const venIds = new Set(linkedVen.mergedVenueIds || []);
@@ -5211,12 +5362,18 @@ export async function getPlaceBySlug(
           }
         }
       }
-      const uniqueNamePatterns = Array.from(
-        new Set(Array.from(siblingNameVariants).map((v) => v.toLowerCase()))
-      ).map((lowerName) => {
+      const uniqueNamePatternsSet = new Set<string>();
+      for (const lowerName of new Set(Array.from(siblingNameVariants).map((v) => v.toLowerCase()))) {
         const original = Array.from(siblingNameVariants).find((v) => v.toLowerCase() === lowerName) || lowerName;
-        return original.replace(/[%_\\]/g, "\\$&");
-      });
+        const escaped = original.replace(/[%_\\]/g, "\\$&");
+        uniqueNamePatternsSet.add(escaped);
+        // Include parenthetical/suffix variants (e.g. "The White House (Washington)") so
+        // atlas-merged siblings are discovered and validated via resolveVenueMetadata.
+        if (original.trim().length >= 3) {
+          uniqueNamePatternsSet.add(`${escaped}%`);
+        }
+      }
+      const uniqueNamePatterns = Array.from(uniqueNamePatternsSet);
 
       const fetchScopedRowsPaginated = async <T extends { id?: string | null }>(
         table: string,
@@ -5444,7 +5601,11 @@ export async function getPlaceBySlug(
         });
         const evtCanonNorm = ((evtMeta?.canonicalVenue) || evt.venueName).trim().toLowerCase();
         if (evtCanonNorm !== targetCanonicalVenueNorm) return false;
-        if (place?.streetAddress && evt.address && !matchesStreetAddressIdentity(evt.address, place.streetAddress)) {
+        if (
+          place?.streetAddress &&
+          evt.address &&
+          !matchesStreetAddressIdentity(evt.address, place.streetAddress, [place.city, place.country])
+        ) {
           return false;
         }
         return true;
@@ -5504,7 +5665,11 @@ export async function getPlaceBySlug(
         if (evt.addressId) {
           return targetAddressIds.has(evt.addressId);
         }
-        if (evt.address && place?.streetAddress && !matchesStreetAddressIdentity(evt.address, place.streetAddress)) {
+        if (
+          evt.address &&
+          place?.streetAddress &&
+          !matchesStreetAddressIdentity(evt.address, place.streetAddress, [place.city, place.country])
+        ) {
           return false;
         }
         return true;

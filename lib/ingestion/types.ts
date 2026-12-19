@@ -10,6 +10,7 @@ export const SourceFetchResultSchema = z.object({
   contentType: z.string().optional(),
   fetchedAt: z.string().optional(),
   rawContent: z.string().optional(),
+  bodyOmittedForMemory: z.boolean().optional(),
 });
 
 export type SourceFetchResult = z.infer<typeof SourceFetchResultSchema>;

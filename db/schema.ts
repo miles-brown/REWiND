@@ -91,6 +91,7 @@ export const organisations = pgTable("organisations", {
   name: text("name").notNull(),
   category: text("category").notNull(), // government, international-body, legislative, media
   country: text("country"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
 export const personRoles = pgTable(
@@ -324,6 +325,12 @@ export const sources = pgTable("sources", {
   author: text("author"),
   publicationDate: text("publication_date"),
   trustScore: doublePrecision("trust_score").default(1.0).notNull(),
+  sourceLevel: text("source_level"),
+  independenceStatus: text("independence_status"),
+  derivedFromSourceId: text("derived_from_source_id"),
+  sourceQuality: text("source_quality"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
 export const sourceFetches = pgTable("source_fetches", {
@@ -368,9 +375,13 @@ export const claims = pgTable("claims", {
   confidence: text("confidence").default("limited").notNull(), // limited, confirmed, reported, disputed, contradicted
   claimStatus: text("claim_status").default("PROVISIONAL").notNull(),
   epistemicClass: text("epistemic_class").default("unknown").notNull(),
+  legalStatus: text("legal_status"),
+  isAttributedOnly: boolean("is_attributed_only").default(false),
+  attributionSpeakerId: text("attribution_speaker_id").references(() => people.id),
   supportingExcerpt: text("supporting_excerpt"),
   contradictsClaimId: text("contradicts_claim_id"),
   contestationNotes: text("contestation_notes"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
 export const claimEvidence = pgTable("claim_evidence", {
@@ -401,6 +412,7 @@ export const quotes = pgTable("quotes", {
   language: text("language").default("en").notNull(),
   sourceId: text("source_id").references(() => sources.id),
   timestampInMedia: text("timestamp_in_media"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
 export const mediaAssets = pgTable("media_assets", {
@@ -414,6 +426,7 @@ export const mediaAssets = pgTable("media_assets", {
   caption: text("caption"),
   sourceId: text("source_id").references(() => sources.id),
   durationSeconds: integer("duration_seconds"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
 // ==========================================
@@ -506,6 +519,8 @@ export const eventTopics = pgTable("event_topics", {
   topicId: text("topic_id")
     .references(() => topics.id, { onDelete: "cascade" })
     .notNull(),
+  relationshipType: text("relationship_type").default("primary-topic").notNull(),
+  relevance: doublePrecision("relevance").default(1.0).notNull(),
 });
 
 // ==========================================

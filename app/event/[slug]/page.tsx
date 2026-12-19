@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ArrowRight, CalendarClock, CheckCircle2, CircleDashed, ExternalLink, FileText, MapPin, UsersRound } from "lucide-react";
 import { getEventBySlug, getAdjacentEvents, getSourcesByIds, formatTimelineDate, isStandardIsoDate, evaluateQueryResult, sortParticipantsByPrecedence, isRemoteParticipant, formatRemoteAppearanceLabel } from "@/lib/rewind";
-import { resolveEventDisplayLocation } from "@/lib/rewind/utils";
+import { formatEventVenue, resolveEventDisplayLocation } from "@/lib/rewind/utils";
 import { MapGraphic } from "@/components/rewind/MapGraphic";
 import { EventActions } from "@/components/rewind/EventActions";
 import { TemporalBadge } from "@/components/rewind/TemporalBadge";
@@ -175,7 +175,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
                 <ErrorBoundary sectionName="Map Graphic">
                   <MapGraphic
                     events={[
-                      displayLocation.linkedVenueLabel
+                      displayLocation.primaryVenueLabel !== formatEventVenue(event)
                         ? { ...event, venueName: displayLocation.primaryVenueLabel, subvenue: undefined }
                         : event,
                     ]}

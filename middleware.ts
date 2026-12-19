@@ -19,29 +19,66 @@ function timingSafeCompare(a: string, b: string): boolean {
   return diff === 0;
 }
 
-export function middleware(request: NextRequest) {
+async function verifySignedActorToken(token: string, secret: string): Promise<boolean> {
+  const colonIdx = token.lastIndexOf(":");
+  if (colonIdx === -1) return false;
+  const actor = token.slice(0, colonIdx);
+  const signature = token.slice(colonIdx + 1);
+  if (!actor || !signature || !/^[\p{L}\p{N} ._'’-]{3,60}$/u.test(actor)) return false;
+  try {
+    const enc = new TextEncoder();
+    const key = await crypto.subtle.importKey(
+      "raw",
+      enc.encode(secret),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"]
+    );
+    const sigBuf = await crypto.subtle.sign("HMAC", key, enc.encode(actor));
+    const expectedHex = Array.from(new Uint8Array(sigBuf))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    return timingSafeCompare(signature.toLowerCase(), expectedHex);
+  } catch {
+    return false;
+  }
+}
+
+export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  // Protect /admin routes in production (strictly fail-closed)
-  if (pathname.startsWith("/admin") && process.env.NODE_ENV === "production") {
+  const requiresAuth =
+    process.env.NODE_ENV === "production" ||
+    Boolean(process.env.VERCEL || process.env.VERCEL_ENV || process.env.SESSION_SECRET);
+
+  // Protect /admin routes in production, hosted runtimes, or whenever SESSION_SECRET is set
+  if (pathname.startsWith("/admin") && requiresAuth) {
     const secret = process.env.SESSION_SECRET;
     if (!secret) {
-      // Fail closed: If no secret is configured in production, block all access
       const url = request.nextUrl.clone();
       url.pathname = "/";
       url.searchParams.set("auth_notice", "admin_not_configured");
       return NextResponse.redirect(url);
     }
 
-    const adminCookie = request.cookies.get("admin_session")?.value || "";
+    const rawCookie = request.cookies.get("admin_session")?.value || "";
+    let adminCookie = rawCookie;
+    try {
+      adminCookie = decodeURIComponent(rawCookie);
+    } catch {
+      adminCookie = rawCookie;
+    }
     const authHeader = request.headers.get("authorization") || "";
-
     const tokenFromHeader = authHeader.toLowerCase().startsWith("bearer ")
       ? authHeader.slice(7).trim()
       : "";
 
-    const isCookieValid = adminCookie ? timingSafeCompare(adminCookie, secret) : false;
-    const isHeaderValid = tokenFromHeader ? timingSafeCompare(tokenFromHeader, secret) : false;
+    const isCookieValid = adminCookie
+      ? timingSafeCompare(adminCookie, secret) || (await verifySignedActorToken(adminCookie, secret))
+      : false;
+    const isHeaderValid = tokenFromHeader
+      ? timingSafeCompare(tokenFromHeader, secret) || (await verifySignedActorToken(tokenFromHeader, secret))
+      : false;
 
     if (!isCookieValid && !isHeaderValid) {
       const url = request.nextUrl.clone();
@@ -57,4 +94,3 @@ export function middleware(request: NextRequest) {
 export const config = {
   matcher: ["/admin/:path*"],
 };
-

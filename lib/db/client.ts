@@ -397,6 +397,12 @@ function initializeSeedStore(): MemoryRelationalStore {
     author: null,
     publicationDate: s.publicationDate || s.accessedDate || null,
     trustScore: s.classification === "primary" ? 1.0 : 0.8,
+    sourceLevel: null,
+    independenceStatus: null,
+    derivedFromSourceId: null,
+    sourceQuality: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
   }));
 
   const seedEvents: RelationalEventRecord[] = (events || []).map((e) => {
@@ -486,6 +492,10 @@ function initializeSeedStore(): MemoryRelationalStore {
         supportingExcerpt: e.summary,
         contradictsClaimId: null,
         contestationNotes: null,
+        legalStatus: null,
+        isAttributedOnly: false,
+        attributionSpeakerId: null,
+        createdAt: new Date(),
       };
     })
   );
@@ -556,6 +566,8 @@ function initializeSeedStore(): MemoryRelationalStore {
       id: eventTopicCounter++,
       eventId: e.id,
       topicId,
+      relationshipType: "primary-topic",
+      relevance: 1.0,
     }));
   });
 

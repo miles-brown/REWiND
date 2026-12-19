@@ -27,7 +27,7 @@
                │   - Drizzle ORM (schema-v2.ts)│
                │   - EventV2 Adapters & Models │
                │   - Ingestion Deduplication   │
-               │   - @/data/rewind.ts (Memory) │
+               │   - @/data/rewind-seed.ts (Seed)│
                │   - @/lib/citations.ts        │
                └───────────────────────────────┘
 ```

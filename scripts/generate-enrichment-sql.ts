@@ -663,7 +663,7 @@ export function generateAllEnrichmentSql(): {
     0
   );
   rolesSql.push(
-    `SELECT setval(pg_get_serial_sequence('public.person_roles', 'id'), GREATEST(COALESCE((SELECT MAX(id) FROM public.person_roles), 0), ${maxSeedRoleId}) + 1, false);`
+    `SELECT setval(pg_get_serial_sequence('public.person_roles', 'id'), GREATEST((SELECT last_value FROM public.person_roles_id_seq), COALESCE((SELECT MAX(id) FROM public.person_roles), 0), ${maxSeedRoleId}), true);`
   );
 
   // Repair continuous interval for Wang Yi if previously written without the 2022-2023 gap
@@ -679,13 +679,11 @@ export function generateAllEnrichmentSql(): {
   for (const r of newRoles) {
     rolesSql.push(
       `INSERT INTO public.person_roles (person_id, title, start_date, end_date, is_current)
-       SELECT COALESCE((SELECT id FROM public.people WHERE slug = ${escapeSql(r.personId)} OR id = ${escapeSql(r.personId)} LIMIT 1), ${escapeSql(r.personId)}), ${escapeSql(r.title)}, ${escapeSql(r.start)}, ${escapeSql(r.end)}, ${escapeSql(r.curr)}
-       WHERE NOT EXISTS (
-         SELECT 1 FROM public.person_roles
-         WHERE person_id = COALESCE((SELECT id FROM public.people WHERE slug = ${escapeSql(r.personId)} OR id = ${escapeSql(r.personId)} LIMIT 1), ${escapeSql(r.personId)})
-           AND title = ${escapeSql(r.title)}
-           AND (start_date = ${escapeSql(r.start)} OR (start_date IS NULL AND ${escapeSql(r.start)} IS NULL))
-       );`
+       VALUES (COALESCE((SELECT id FROM public.people WHERE slug = ${escapeSql(r.personId)} OR id = ${escapeSql(r.personId)} LIMIT 1), ${escapeSql(r.personId)}), ${escapeSql(r.title)}, ${escapeSql(r.start)}, ${escapeSql(r.end)}, ${escapeSql(r.curr)})
+       ON CONFLICT (person_id, title, COALESCE(start_date, ''))
+       DO UPDATE SET
+         end_date = COALESCE(public.person_roles.end_date, EXCLUDED.end_date),
+         is_current = public.person_roles.is_current OR EXCLUDED.is_current;`
     );
   }
 

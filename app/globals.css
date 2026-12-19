@@ -1706,8 +1706,8 @@ svg { flex: 0 0 auto; }
 .webgl-map-marker.forensic-pin { background: none; border: none; padding: 0; cursor: pointer; display: flex; flex-direction: column; align-items: center; outline: none; z-index: 15; }
 .pin-visual-wrapper { position: relative; display: flex; align-items: center; justify-content: center; transition: transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1); border-radius: 50%; }
 .webgl-map-marker.forensic-pin:hover .pin-visual-wrapper { transform: scale(1.18); }
-.webgl-map-marker.forensic-pin:focus-visible .pin-visual-wrapper { outline: 2px solid #38bdf8; outline-offset: 3px; transform: scale(1.18); }
-.webgl-map-marker.forensic-pin:focus-visible { outline: none; }
+.webgl-map-marker.forensic-pin:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; border-radius: 6px; }
+.webgl-map-marker.forensic-pin:focus-visible .pin-visual-wrapper { transform: scale(1.18); }
 .webgl-map-marker.selected { z-index: 30; }
 .webgl-map-marker.selected .pin-visual-wrapper { transform: scale(1.18); }
 .forensic-pin-svg .pin-drop-body { fill: #d97706; filter: drop-shadow(0 2px 8px rgba(0,0,0,0.6)); transition: fill 0.2s, filter 0.2s; }
@@ -3329,7 +3329,8 @@ svg { flex: 0 0 auto; }
 
 /* --- Mapbox Satellite & Theme Extensions --- */
 .satellite-active .map-toolbar { background: rgba(12, 24, 32, 0.9); border-color: rgba(56, 189, 248, 0.3); }
-.map-tool-btn:focus-visible, .map-point:focus-visible, .webgl-map-marker:focus-visible, .forensic-svg-pin:focus-visible { outline: 2px solid #f59e0b; outline-offset: 2px; }
+.map-tool-btn:focus-visible, .map-point:focus-visible { outline: 2px solid #f59e0b; outline-offset: 2px; }
+.webgl-map-marker:focus-visible, .forensic-svg-pin:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; }
 
 /* ==========================================================================
    TEMPORAL, EVIDENCE, CLAIM & BIOGRAPHICAL STANDARDS STYLING
@@ -6993,7 +6994,7 @@ svg { flex: 0 0 auto; }
   font-weight: 500;
   color: #94a3b8;
   border-radius: 6px;
-  border: none;
+  border: 1px solid transparent;
   background: transparent;
   cursor: pointer;
   transition: all 0.15s ease;
@@ -7012,7 +7013,7 @@ svg { flex: 0 0 auto; }
 .places-layout-btn.active {
   color: #38bdf8;
   background: rgba(56, 189, 248, 0.15);
-  border: 1px solid rgba(56, 189, 248, 0.35);
+  border-color: rgba(56, 189, 248, 0.35);
   box-shadow: 0 0 10px rgba(56, 189, 248, 0.15);
 }
 

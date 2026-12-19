@@ -374,6 +374,23 @@ function mapFallbackEvent(e: EventRecord): EventRecord {
  * Filters the bundled event corpus and returns a normalized page, newest first.
  * Invalid years or unknown people yield an empty result without querying the database.
  */
+function pickCoordinatePair(
+  ...sources: Array<{ latitude?: unknown; longitude?: unknown } | null | undefined>
+): { latitude: number; longitude: number } | null {
+  for (const src of sources) {
+    if (!src) continue;
+    if (
+      typeof src.latitude === "number" &&
+      Number.isFinite(src.latitude) &&
+      typeof src.longitude === "number" &&
+      Number.isFinite(src.longitude)
+    ) {
+      return { latitude: src.latitude, longitude: src.longitude };
+    }
+  }
+  return null;
+}
+
 export function getFallbackEventsResult(params: EventFilters = {}): PaginatedResult<EventRecord> {
   const page = Math.max(1, params.page || 1);
   const pageSize = Math.min(100, Math.max(1, params.limit || 50));
@@ -391,7 +408,7 @@ export function getFallbackEventsResult(params: EventFilters = {}): PaginatedRes
     );
   }
 
-  if (params.year) {
+  if (params.year !== undefined) {
     const yr = params.year.trim();
     if (!/^\d{4}$/.test(yr)) {
       return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
@@ -482,7 +499,7 @@ export function getFallbackEventsResult(params: EventFilters = {}): PaginatedRes
     }
     filtered = filtered.filter((e) => {
       if ((e as { addressId?: string | null }).addressId) return false;
-      if (!matchesStreetAddressIdentity(e.address, streetTerm)) return false;
+      if (!matchesStreetAddressIdentity(e.address, streetTerm, [rawCity || e.city, rawCountry || e.country])) return false;
       if (rawCountry) {
         if (resolveCanonicalCountryName(e.country).toLowerCase() !== targetCountryNorm) {
           return false;
@@ -613,6 +630,9 @@ export function mapDatabaseEvent(
 
   // Explicit venue_id takes priority over a broader place_id (e.g. country/city place) for venue
   // identity, geography, and coordinates; fill missing fields from placeEntry.
+  const venuePlacePair = venueEntry
+    ? pickCoordinatePair(venueEntry, placeEntry)
+    : pickCoordinatePair(placeEntry || explicitAddressPlace);
   const venuePlace: MappedPlaceEntry = venueEntry
     ? {
         venue: venueEntry.venue || placeEntry?.venue,
@@ -620,17 +640,14 @@ export function mapDatabaseEvent(
         country: isUsableGeoValue(venueEntry.country) ? venueEntry.country : placeEntry?.country,
         streetAddress: venueEntry.streetAddress || placeEntry?.streetAddress || null,
         isAddressFallback: venueEntry.isAddressFallback ?? placeEntry?.isAddressFallback,
-        latitude: typeof venueEntry.latitude === "number" ? venueEntry.latitude : (placeEntry?.latitude ?? null),
-        longitude: typeof venueEntry.longitude === "number" ? venueEntry.longitude : (placeEntry?.longitude ?? null),
+        latitude: venuePlacePair?.latitude ?? null,
+        longitude: venuePlacePair?.longitude ?? null,
       }
     : placeEntry || explicitAddressPlace || {};
   const explicitHasUsableCity = isUsableGeoValue(explicitAddressPlace?.city);
   const explicitHasUsableCountry = isUsableGeoValue(explicitAddressPlace?.country);
-  const explicitHasCoords = Boolean(
-    explicitAddressPlace &&
-      typeof explicitAddressPlace.latitude === "number" &&
-      typeof explicitAddressPlace.longitude === "number"
-  );
+  const explicitAddressCoordPair = pickCoordinatePair(explicitAddressPlace);
+  const explicitHasCoords = Boolean(explicitAddressCoordPair);
   const hasExplicitAddressGeoOverride = Boolean(
     explicitAddressPlace && (explicitHasUsableCity || explicitHasUsableCountry || explicitHasCoords)
   );
@@ -678,41 +695,48 @@ export function mapDatabaseEvent(
       ? venuePlace.country!.trim()
       : (rowCountry || "Unknown");
 
-  const directLat = explicitHasCoords
-    ? explicitAddressPlace!.latitude!
+  const rowCoordPair = pickCoordinatePair(row);
+  const venueCoordPair = pickCoordinatePair(venuePlace);
+  const rowCityConflictsWithResolved = Boolean(
+    isUsableGeoValue(rowCity) &&
+      resolvedCity !== "Unknown" &&
+      !isSameHierarchyCity(rowCity, resolvedCity)
+  );
+  const rowCountryConflictsWithResolved = Boolean(
+    isUsableGeoValue(rowCountry) &&
+      resolvedCountry !== "Unknown" &&
+      resolveCanonicalCountryName(rowCountry).toLowerCase() !==
+        resolveCanonicalCountryName(resolvedCountry).toLowerCase()
+  );
+  const explicitGeoConflictsWithPrior =
+    explicitCityConflictsWithVenue ||
+    explicitCountryConflictsWithVenue ||
+    rowCityConflictsWithResolved ||
+    rowCountryConflictsWithResolved;
+
+  const directCoordPair = explicitAddressCoordPair
+    ? explicitAddressCoordPair
     : hasExplicitAddressGeoOverride
-      ? (typeof row.latitude === "number" ? row.latitude : null)
-      : typeof venuePlace.latitude === "number"
-        ? venuePlace.latitude
-        : typeof row.latitude === "number"
-          ? row.latitude
-          : null;
-  const directLng = explicitHasCoords
-    ? explicitAddressPlace!.longitude!
-    : hasExplicitAddressGeoOverride
-      ? (typeof row.longitude === "number" ? row.longitude : null)
-      : typeof venuePlace.longitude === "number"
-        ? venuePlace.longitude
-        : typeof row.longitude === "number"
-          ? row.longitude
-          : null;
+      ? (explicitGeoConflictsWithPrior ? null : rowCoordPair)
+      : (venueCoordPair || rowCoordPair);
   const canQueryCityFallback =
     !hasExplicitAddressGeoOverride || (resolvedCity !== "Unknown" && resolvedCountry !== "Unknown");
   const gazetteerMatch =
-    (directLat == null || directLng == null) && canQueryCityFallback
+    !directCoordPair && canQueryCityFallback
       ? resolveGazetteerCoordinates({
           venue: hasExplicitAddressGeoOverride ? undefined : resolvedVenueName,
           city: resolvedCity === "Unknown" ? undefined : resolvedCity,
           country: resolvedCountry === "Unknown" ? undefined : resolvedCountry,
         })
       : null;
-  const finalLat = directLat ?? gazetteerMatch?.latitude ?? null;
-  const finalLng = directLng ?? gazetteerMatch?.longitude ?? null;
+  const finalCoordPair = directCoordPair || pickCoordinatePair(gazetteerMatch);
+  const finalLat = finalCoordPair?.latitude ?? null;
+  const finalLng = finalCoordPair?.longitude ?? null;
   const derivedPrecision = deriveLocationPrecision(
     row.location_precision,
     {
       ...geoPlace,
-      venue: hasExplicitAddressGeoOverride && !explicitHasCoords && directLat == null ? undefined : resolvedVenueName,
+      venue: hasExplicitAddressGeoOverride && !explicitHasCoords && !directCoordPair ? undefined : resolvedVenueName,
       city: resolvedCity === "Unknown" ? undefined : resolvedCity,
       country: resolvedCountry === "Unknown" ? undefined : resolvedCountry,
     },
@@ -890,13 +914,14 @@ async function hydrateEventRows(
   venuesMap.forEach((v) => {
     const addr = v.address_id ? addressesMap.get(v.address_id) : undefined;
     const addrStreet = (addr?.formatted_english || "").trim() || (addr?.formatted_local || "").trim() || null;
+    const vCoordPair = pickCoordinatePair(v, addr);
     placesMap.set(v.id, {
       venue: v.name,
       city: addr?.city || "Unknown",
       country: addr?.country || "Unknown",
       streetAddress: addrStreet,
-      latitude: typeof v.latitude === "number" ? v.latitude : (typeof addr?.latitude === "number" ? addr.latitude : null),
-      longitude: typeof v.longitude === "number" ? v.longitude : (typeof addr?.longitude === "number" ? addr.longitude : null),
+      latitude: vCoordPair?.latitude ?? null,
+      longitude: vCoordPair?.longitude ?? null,
     });
   });
 
@@ -1210,7 +1235,7 @@ export async function getEvents(
       : "*";
 
     // Fail-closed parameter validations before constructing or executing event queries
-    if (params.year) {
+    if (params.year !== undefined) {
       const yr = params.year.trim();
       if (!/^\d{4}$/.test(yr)) {
         return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
@@ -1372,7 +1397,7 @@ export async function getEvents(
         query = query.or(`title.ilike."%${escaped}%",summary.ilike."%${escaped}%"`);
       }
 
-      if (params.year) {
+      if (params.year !== undefined) {
         query = query.like("start_date", `${params.year.trim()}%`);
       }
 
@@ -1525,7 +1550,16 @@ export async function getEvents(
     const matchesExactEventRowFilters = (r: Record<string, unknown>): boolean => {
       if (params.legacyAddressQuery) {
         if (r.address_id) return false;
-        if (!matchesStreetAddressIdentity(typeof r.address === "string" ? r.address : null, legacyStreet)) {
+        if (
+          !matchesStreetAddressIdentity(
+            typeof r.address === "string" ? r.address : null,
+            legacyStreet,
+            [
+              legacyTargetCity || (typeof r.city === "string" ? r.city : null),
+              params.legacyAddressQuery.country || (typeof r.country === "string" ? r.country : null),
+            ]
+          )
+        ) {
           return false;
         }
         if (legacyTargetCountryNorm) {
@@ -1572,17 +1606,32 @@ export async function getEvents(
       filteredEventRows = (eventRows || []) as unknown as Record<string, unknown>[];
       totalExactCount = count ?? filteredEventRows.length;
     } else {
-      // Page through SQL candidates independently before slicing the exact-matched page and deriving totals
+      // Page through SQL candidates using keyset cursor pagination over (start_date DESC, id ASC)
+      // so concurrent withdrawal of an earlier row cannot shift offsets and skip still-published events.
       const SQL_BATCH_SIZE = Math.max(pageSize, 500);
       let sqlOffset = 0;
+      let cursorStartDate: string | null = null;
+      let cursorId: string | null = null;
       const seenSqlRowIds = new Set<string>();
       let reportedTotal: number | null = null;
 
       while (true) {
-        const { data: batchRows, count: batchCount, error: batchError } = await buildQuery().range(
-          sqlOffset,
-          sqlOffset + SQL_BATCH_SIZE - 1
-        );
+        const query = buildQuery();
+        const canUseKeysetCursor =
+          cursorStartDate !== null &&
+          cursorId !== null &&
+          typeof query.or === "function" &&
+          typeof query.limit === "function";
+
+        const batchPromise = canUseKeysetCursor
+          ? query
+              .or(`start_date.lt.${cursorStartDate},and(start_date.eq.${cursorStartDate},id.gt.${cursorId})`)
+              .limit(SQL_BATCH_SIZE)
+          : cursorStartDate === null && typeof query.limit === "function"
+            ? query.limit(SQL_BATCH_SIZE)
+            : query.range(sqlOffset, sqlOffset + SQL_BATCH_SIZE - 1);
+
+        const { data: batchRows, count: batchCount, error: batchError } = await batchPromise;
         if (batchError) {
           return {
             data: [],
@@ -1615,9 +1664,27 @@ export async function getEvents(
           }
         }
 
+        const lastRow = rawRows[rawRows.length - 1];
+        const nextStartDate =
+          lastRow && typeof lastRow.start_date === "string" && lastRow.start_date.trim()
+            ? lastRow.start_date.trim()
+            : null;
+        const nextId =
+          lastRow && lastRow.id != null && String(lastRow.id).trim()
+            ? String(lastRow.id).trim()
+            : null;
+
         if (addedInBatch === 0) break;
-        sqlOffset += rawRows.length;
-        if (rawRows.length < SQL_BATCH_SIZE && (reportedTotal === null || sqlOffset >= reportedTotal)) {
+        if (nextStartDate !== null && nextId !== null && typeof query.or === "function" && typeof query.limit === "function") {
+          cursorStartDate = nextStartDate;
+          cursorId = nextId;
+        } else {
+          sqlOffset += rawRows.length;
+        }
+        if (rawRows.length < SQL_BATCH_SIZE && !canUseKeysetCursor && (reportedTotal === null || sqlOffset >= reportedTotal)) {
+          break;
+        }
+        if (rawRows.length < SQL_BATCH_SIZE && canUseKeysetCursor) {
           break;
         }
       }
@@ -1891,13 +1958,14 @@ export async function getEventBySlug(
               };
             }
           }
+          const singleVenueCoordPair = pickCoordinatePair(v, addr);
           placesMap.set(String(eventRow.venue_id), {
             venue: v.name,
             city: addr?.city || "Unknown",
             country: addr?.country || "Unknown",
             streetAddress: (addr?.formatted_english || "").trim() || (addr?.formatted_local || "").trim() || null,
-            latitude: typeof v.latitude === "number" ? v.latitude : (typeof addr?.latitude === "number" ? addr.latitude : null),
-            longitude: typeof v.longitude === "number" ? v.longitude : (typeof addr?.longitude === "number" ? addr.longitude : null),
+            latitude: singleVenueCoordPair?.latitude ?? null,
+            longitude: singleVenueCoordPair?.longitude ?? null,
           });
           hasUsableLocation = true;
         }

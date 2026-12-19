@@ -86,6 +86,28 @@ BEGIN
     record_status = 'active'
   RETURNING id INTO v_corrected_id;
 
+  INSERT INTO public.person_milestones (
+    person_id,
+    title,
+    category,
+    date,
+    year,
+    description,
+    metric_or_stat,
+    record_status
+  )
+  VALUES (
+    v_peres_id,
+    'Awarded US Presidential Medal of Freedom',
+    'honor',
+    '2012-06-13',
+    2012,
+    'Presented with the Presidential Medal of Freedom by President Barack Obama at the White House in recognition of six decades of statesmanship.',
+    'Presidential Medal of Freedom',
+    'active'
+  )
+  ON CONFLICT (person_id, title, year) DO NOTHING;
+
   FOR v_superseded IN
     UPDATE public.person_milestones pm
     SET

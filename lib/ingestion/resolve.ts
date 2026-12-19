@@ -289,6 +289,7 @@ export async function resolveEntityAsync(
         };
       }
 
+      let hadLiveAmbiguity = false;
       if (peopleMatches.length > 1) {
         const exactMatches = peopleMatches.filter(
           (p) =>
@@ -307,6 +308,7 @@ export async function resolveEntityAsync(
             matchType: "exact",
           };
         }
+        hadLiveAmbiguity = true;
       }
 
       // 2. Alias match in live DB (must resolve unambiguously to a single person)
@@ -342,9 +344,12 @@ export async function resolveEntityAsync(
           matchType: "alias",
         };
       }
+      if (distinctAliasPersons.length > 1) {
+        hadLiveAmbiguity = true;
+      }
 
       // 3. Surname match in live DB (single-token surname, editorial suggestion only unless unambiguous)
-      if (options?.allowSurnameFallback !== false) {
+      if (!hadLiveAmbiguity && options?.allowSurnameFallback !== false) {
         const parts = normalized.split(" ").filter(Boolean);
         if (parts.length === 1 && parts[0].length > 3) {
           const surname = parts[0];
@@ -368,7 +373,21 @@ export async function resolveEntityAsync(
               matchType: "surname",
             };
           }
+          if (surnameMatches.length > 1) {
+            hadLiveAmbiguity = true;
+          }
         }
+      }
+
+      // Never replace a live DB ambiguity with a seed-store match
+      if (hadLiveAmbiguity) {
+        return {
+          personId: null,
+          canonicalName: null,
+          confidence: 0.0,
+          isApprovedSubject: false,
+          matchType: "none",
+        };
       }
     } catch {
       // Fallback to store on DB query error

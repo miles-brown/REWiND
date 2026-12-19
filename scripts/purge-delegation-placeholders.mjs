@@ -31,22 +31,23 @@ function isEligibleDelegationPlaceholder(p) {
     name.includes("delegation (") ||
     name.startsWith("delegation of") ||
     slug.endsWith("-delegation");
-  const hasNonPersonClassification =
-    p.classification === null ||
-    p.classification === undefined ||
-    p.classification === "delegation" ||
-    p.classification === "entity";
+  const hasExplicitDelegationClassification =
+    p.classification === "delegation" || p.classification === "entity";
+  const hasExplicitDelegationRole =
+    p.primary_role === "Delegation" || p.primary_role === "Official Delegation";
   const hasPlaceholderPrimaryRole =
     p.primary_role === null ||
     p.primary_role === undefined ||
     p.primary_role.replace(/^ +| +$/g, "") === "" ||
-    p.primary_role === "Delegation" ||
-    p.primary_role === "Official Delegation" ||
+    hasExplicitDelegationRole ||
     p.primary_role === "Event Participant";
+  const hasNonPersonMetadata =
+    (hasExplicitDelegationClassification && hasPlaceholderPrimaryRole) ||
+    ((p.classification === null || p.classification === undefined) && hasExplicitDelegationRole);
   const lacksBiographicalIdentifiers =
     (p.birth_date === null || p.birth_date === undefined) &&
     (p.wikidata_id === null || p.wikidata_id === undefined);
-  return isSyntheticName && hasNonPersonClassification && hasPlaceholderPrimaryRole && lacksBiographicalIdentifiers;
+  return isSyntheticName && hasNonPersonMetadata && lacksBiographicalIdentifiers;
 }
 
 function parseConfirmedPlaceholderIds(argv) {

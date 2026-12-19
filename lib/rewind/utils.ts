@@ -130,30 +130,44 @@ export function resolveEventDisplayLocation(event: {
 
   const normAddr = normalize(explicitAddress);
   const normVenue = normalize(rawVenue);
+  const knownLocalities = [event.city, event.country];
   const hasDistinctExplicitAddress =
     Boolean(normAddr) &&
-    Boolean(normVenue) &&
-    !normAddr.includes(normVenue) &&
-    !normVenue.includes(normAddr);
+    (
+      !normVenue ||
+      (
+        normAddr !== normVenue &&
+        !matchesStreetAddressIdentity(explicitAddress, rawVenue, knownLocalities)
+      )
+    );
 
   if (hasDistinctExplicitAddress) {
     const cityStr = event.city?.trim() || "";
     const countryStr = event.country?.trim() || "";
     const parts: string[] = [explicitAddress];
-    const lowerAddr = explicitAddress.toLowerCase();
-    if (cityStr && !lowerAddr.includes(cityStr.toLowerCase())) {
+    const localityComponents = new Set(
+      explicitAddress
+        .split(",")
+        .map((seg) => stripTrailingPostalSuffix(foldLocationDiacritics(seg)))
+        .filter(Boolean)
+    );
+    const hasLocalityComponent = (value: string): boolean => {
+      const folded = stripTrailingPostalSuffix(foldLocationDiacritics(value));
+      return Boolean(folded) && localityComponents.has(folded);
+    };
+    if (cityStr && !hasLocalityComponent(cityStr)) {
       parts.push(cityStr);
     }
     if (
       countryStr &&
       countryStr.toLowerCase() !== cityStr.toLowerCase() &&
-      !lowerAddr.includes(countryStr.toLowerCase())
+      !hasLocalityComponent(countryStr)
     ) {
       parts.push(countryStr);
     }
     return {
       primaryVenueLabel: explicitAddress,
-      linkedVenueLabel: venueLabel,
+      linkedVenueLabel: rawVenue ? venueLabel : null,
       fullLocationLabel: parts.join(", "),
     };
   }
@@ -799,7 +813,8 @@ export function extractStreetAddressCore(address?: string | null): string {
  */
 export function matchesStreetAddressIdentity(
   candidateAddress?: string | null,
-  targetStreetAddress?: string | null
+  targetStreetAddress?: string | null,
+  knownLocalities?: Array<string | null | undefined>
 ): boolean {
   if (!candidateAddress || !targetStreetAddress) return false;
   const normCandFull = foldLocationDiacritics(candidateAddress).replace(/\s+/g, " ").trim();
@@ -815,8 +830,27 @@ export function matchesStreetAddressIdentity(
     return false;
   }
 
-  const candSubUnits = candParts.trailingSegments.filter((seg) => SUB_UNIT_DESIGNATOR_RE.test(seg));
-  const targetSubUnits = targetParts.trailingSegments.filter((seg) => SUB_UNIT_DESIGNATOR_RE.test(seg));
+  const localitySet = new Set<string>();
+  if (Array.isArray(knownLocalities)) {
+    for (const loc of knownLocalities) {
+      if (!loc || typeof loc !== "string") continue;
+      const foldedFull = stripTrailingPostalSuffix(foldLocationDiacritics(loc).replace(/\s+/g, " ").trim());
+      if (foldedFull) localitySet.add(foldedFull);
+      for (const piece of loc.split(",")) {
+        const foldedPiece = stripTrailingPostalSuffix(foldLocationDiacritics(piece).replace(/\s+/g, " ").trim());
+        if (foldedPiece) localitySet.add(foldedPiece);
+      }
+    }
+  }
+
+  const isSubUnitSegment = (seg: string): boolean => {
+    const cleaned = seg.replace(/\s+/g, " ").trim();
+    if (!cleaned || localitySet.has(cleaned)) return false;
+    return SUB_UNIT_DESIGNATOR_RE.test(cleaned);
+  };
+
+  const candSubUnits = candParts.trailingSegments.filter(isSubUnitSegment);
+  const targetSubUnits = targetParts.trailingSegments.filter(isSubUnitSegment);
 
   if (candSubUnits.length !== targetSubUnits.length) {
     return false;

@@ -945,7 +945,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     monitoringPriority: "intensive",
     publicationStatus: "published",
     wikidataId: "Q58217",
-    viafId: "48480371",
+    viafId: "221033576",
     avatarUrl: null,
     summary:
       "Sergey Viktorovich Lavrov is a Russian diplomat who has served as Minister of Foreign Affairs of Russia since 2004. He participated in the P5+1 negotiations culminating in the 2015 JCPOA Iran nuclear agreement and numerous UN diplomatic conferences.",
@@ -1190,7 +1190,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     monitoringPriority: "normal",
     publicationStatus: "published",
     wikidataId: "Q3741557",
-    viafId: "109315579",
+    viafId: "8211149198310374940002",
     avatarUrl: null,
     summary:
       "Federica Mogherini is an Italian politician and diplomat who served as High Representative of the European Union for Foreign Affairs and Security Policy from 2014 to 2019. She coordinated the P5+1 and Iranian delegations to conclude the 2015 JCPOA.",
@@ -1286,7 +1286,7 @@ export const statesmenAndDiplomatsSeed: CanonicalPersonSeed[] = [
     monitoringPriority: "intensive",
     publicationStatus: "published",
     wikidataId: "Q24313",
-    viafId: "12030050",
+    viafId: "126146937721413831613",
     avatarUrl: null,
     summary:
       "Michael Richard Pence is an American politician who served as the 48th Vice President of the United States from 2017 to 2021. He participated in the White House signing of the 2020 Abraham Accords and presided over joint congressional sessions.",

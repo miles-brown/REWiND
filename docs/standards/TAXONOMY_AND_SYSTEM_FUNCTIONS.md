@@ -30,7 +30,7 @@ Every event record (`EventRecord` / `EventV2`) is classified using two complemen
 ### 1.2 Person Classification, Official Role vs. Event Capacity Taxonomy
 
 #### A. Person Primary Classification (`PersonRecord.classification`)
-Each person in `data/people-master-seed.ts` and `db/schema-v2.ts` is assigned a primary classification from the controlled set:
+Each person in `data/seeds/index.ts` and `db/schema-v2.ts` is assigned a primary classification from the controlled set:
 - `head-of-state`
 - `head-of-government`
 - `monarch-royal`
@@ -55,7 +55,7 @@ Each person in `data/people-master-seed.ts` and `db/schema-v2.ts` is assigned a 
 │      "Charles Philip Arthur George", "Benjamin Netanyahu"               │
 │    • NEVER embed numbered offices ("14th Dalai Lama", "42nd President") │
 ├─────────────────────────────────────────────────────────────────────────┤
-│ 2. OFFICIAL ROLE / TENURE (OfficialRoleSeed in data/roles-seed.ts)      │
+│ 2. OFFICIAL ROLE / TENURE (OfficialRoleSeed in data/seeds/roles-seed.ts) │
 │    • Time-bounded public office, title, or mandate with startDate/end   │
 │    • e.g. "14th Dalai Lama" (1940–present),                             │
 │      "Prime Minister of Israel" (1996–1999, 2009–2021, 2022–present)    │
@@ -157,7 +157,7 @@ Every functional subsystem in the REWiND Evidence Atlas is governed by a determi
   - Surfaces competing primary/secondary claims side-by-side when `verificationStatus === "disputed"` or `conflictingClaims` are present, preserving all provenance without deleting disputed records.
 
 ### Function 10: Autonomous Multi-Source Ingestion, Deduplication & Policy Pipeline
-- **Modules**: `lib/ingestion/pipeline.ts`, `lib/ingestion/resolve.ts`, `lib/ingestion/policy.ts`, `app/admin/evidence/page.tsx`, `app/api/admin/evidence/route.ts`
+- **Modules**: `lib/ingestion/pipeline.ts`, `lib/ingestion/resolve.ts`, `lib/ingestion/autopublish.ts`, `app/admin/evidence/page.tsx`, `app/api/admin/evidence/route.ts`
 - **Logic Contract**:
   - Validates raw candidate payloads via Zod schemas (`CandidateEventSchema`).
   - Resolves people and gazetteer venues without surname-only false positives.
@@ -176,14 +176,16 @@ Every functional subsystem in the REWiND Evidence Atlas is governed by a determi
 
 ---
 
-## 3. New System Function & Logic Ideas (Architectural Roadmap)
+## 3. New System Function & Logic Ideas (Planned Architectural Roadmap)
 
-1. **Physical Plausibility & Velocity Auditor (`lib/rewind/plausibility.ts`)**:
+> The module paths below are **planned target modules** not yet implemented; current active implementations live in `lib/rewind/travel.ts`, `lib/rewind/relationships.ts`, and `lib/ingestion/autopublish.ts`.
+
+1. **Physical Plausibility & Velocity Auditor (planned: `lib/rewind/plausibility.ts`; current helper: `lib/rewind/travel.ts`)**:
    - Automatically calculates the Haversine distance and elapsed time between consecutive events on a person's timeline ($\Delta d / \Delta t$). If two physical appearances require supersonic ground travel or impossible turnaround times without an intervening flight record or `remote-live` flag, automatically flags the pair for editorial geocoding/timezone review.
-2. **Transitive Diplomatic & Co-Attendance Graph Engine (`lib/rewind/network.ts`)**:
+2. **Transitive Diplomatic & Co-Attendance Graph Engine (planned: `lib/rewind/network.ts`; current helper: `lib/rewind/relationships.ts`)**:
    - Computes weighted co-attendance edges across all figures in the corpus, distinguishing direct bilateral meetings (weight `1.0`), small-group panels (`0.6`), and large plenary sessions (`0.2`), powering an interactive network graph filterable by year range and topic.
 3. **Historical Timezone & Daylight Saving Reconciler (`lib/rewind/temporal.ts`)**:
    - Normalizes local event start/end clock times against historical IANA timezone rules to display synchronized dual clocks (`Local Venue Time` + `UTC Universal Time`), crucial for reconstructing international crisis timelines and overnight summits.
-4. **Automated Golden Record Completeness Scorer (`lib/rewind/scoring.ts`)**:
+4. **Automated Golden Record Completeness Scorer (planned: `lib/rewind/scoring.ts`; current scoring: `lib/ingestion/autopublish.ts`)**:
    - Computes a deterministic `0–100` completeness score for every event and person dossier based on primary source presence, coordinate precision, participant role/capacity completeness, and verbatim quote coverage, surfacing the highest-priority enrichment targets in `/admin/evidence`.
 

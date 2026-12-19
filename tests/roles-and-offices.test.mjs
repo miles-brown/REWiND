@@ -1868,7 +1868,10 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
       path.join(process.cwd(), "supabase/migrations/20260904120000_archive_delegation_placeholder_rpc.sql"),
       "utf8"
     );
-    assert.ok(migrationSql.includes("AND birth_date IS NULL") && migrationSql.includes("AND wikidata_id IS NULL"));
+    assert.ok(
+      (migrationSql.includes("AND p.birth_date IS NULL") || migrationSql.includes("AND birth_date IS NULL")) &&
+        (migrationSql.includes("AND p.wikidata_id IS NULL") || migrationSql.includes("AND wikidata_id IS NULL"))
+    );
 
     const validHash = crypto.createHash("sha256").update("official-transcript-body").digest("hex");
     assert.equal(
@@ -2436,11 +2439,11 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     assert.deepEqual(emptyIcelandDossier.data?.events, []);
     assert.equal(geoQueryExecuted, false, "Empty resolvedEventIdSet must return no events without scanning geography");
 
-    // 10h. Purge script & SQL migration require conjunctive classification + primary_role and align empty/tab handling
-    assert.ok(purgeSrc.includes("hasNonPersonClassification && hasPlaceholderPrimaryRole && lacksBiographicalIdentifiers"));
+    // 10h. Purge script & SQL migration require tightened classification + primary_role eligibility (never matching NULL/NULL)
+    assert.ok(purgeSrc.includes("isSyntheticName && hasNonPersonMetadata && lacksBiographicalIdentifiers"));
     assert.ok(purgeSrc.includes('replace(/^ +| +$/g, "") === ""'));
-    assert.ok(!migrationSql.includes("OR primary_role IS NULL"));
-    assert.match(migrationSql, /AND\s*\(\s*classification IS NULL[\s\S]*?AND\s*\(\s*primary_role IS NULL/);
+    assert.ok(migrationSql.includes("p.classification IN ('delegation', 'entity')"));
+    assert.ok(migrationSql.includes("p.classification IS NULL") && migrationSql.includes("p.primary_role IN ('Delegation', 'Official Delegation')"));
 
     // 10i. Corpus sync & enrichment SQL preserve curated venue address_id (clearing mobile vessels) and backfill event addresses from persisted venue
     assert.match(syncSrc, /CASE WHEN excluded\.is_mobile_vessel THEN NULL ELSE COALESCE\(public\.venues\.address_id,\s*excluded\.address_id\) END/);
@@ -2515,13 +2518,14 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
       classification: "primary",
       trustScore: 1.0,
     });
+    const corroboratingMergeBody = `2024-04-01 ${unfetchedEvt.title} — London. Verified official transcript.`;
     store.sourceFetches.push({
       id: 9901,
       sourceId: "src-tier-a-verified-fetch",
       url: "https://example.gov/verified-transcript",
-      sha256: crypto.createHash("sha256").update("Verified official transcript").digest("hex"),
+      sha256: crypto.createHash("sha256").update(corroboratingMergeBody).digest("hex"),
       httpStatus: 200,
-      rawContent: "Verified official transcript",
+      rawContent: corroboratingMergeBody,
       contentType: "text/plain",
       fetchProvenance: "verified-http-fetch",
       fetchedAt: new Date(),
@@ -3522,8 +3526,7 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     );
     const afterAutoMismatchEvt = store.events.find((e) => e.id === autoMismatchTargetId);
     const blairAfterMismatch = afterAutoMismatchEvt?.participants?.find((p) => p.personId === "tony-blair");
-    assert.ok(blairAfterMismatch, "Non-promoting automatic merge participant must still be added for review");
-    assert.equal(blairAfterMismatch.fromMismatchedMerge, true, "Identity-rejected automatic merge must mark new participant fromMismatchedMerge even for non-promoting tier-c source");
+    assert.equal(blairAfterMismatch, undefined, "Hard identity conflict must NOT merge mismatched candidate participant into target event (Thread #32)");
     assert.equal(
       afterAutoMismatchEvt?.verificationEligibleSourceIds?.includes(nonPromotingMismatchSrcId) ?? false,
       false,
@@ -3866,6 +3869,7 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     const dbFilterClient = buildRelationshipMockClient({ enableNotesOr: true });
     const relDbRes = await relMod.getRelationshipBetweenWithStatus("benjamin-netanyahu", "ariel-sharon", dbFilterClient);
     assert.equal(dbFilterClient.getStats().sawNotesOrFilter, true, "Live DB client must apply .or() notes predicate");
+    assert.equal(dbFilterClient.getStats().returnedMarkedRowToJs, false, "Live DB SQL predicate must exclude marked row before JS filtering");
     assert.deepEqual(
       relDbRes.data?.sharedEvents.map((e) => e.id),
       ["evt-shared-clean"],
@@ -3994,7 +3998,7 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     const verifyIneligibleRes = await evidenceMod.verifyEvent(ineligibleTargetId, "Senior Editor");
     assert.equal(verifyIneligibleRes.success, false, "verifyEvent must not certify using verification-ineligible source links");
 
-    const delayedBody = "Delayed verified official transcript";
+    const delayedBody = "2024-07-22 Delayed Fetch Event — London, United Kingdom. Delayed verified official transcript.";
     store.sourceFetches.push({
       id: 9998,
       sourceId: verifyLaterSrcId,
@@ -4206,33 +4210,49 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
       url: "https://example.gov/record",
     };
     const emptySha = crypto.createHash("sha256").update("").digest("hex");
+    const nonEmpty204Body = "Official transcript content for 204 status rule isolation";
+    const nonEmpty204Sha = crypto.createHash("sha256").update(nonEmpty204Body).digest("hex");
     assert.equal(
       verifMod.isQualifyingPrimaryVerificationSource(sampleSource, [
         {
           sourceId: "src-pr44-reg",
-          method: "verified-http-fetch",
+          fetchProvenance: "verified-http-fetch",
           url: "https://example.gov/record",
           httpStatus: 204,
-          sha256: emptySha,
-          rawContent: "",
+          sha256: nonEmpty204Sha,
+          rawContent: nonEmpty204Body,
         },
       ]),
       false,
-      "HTTP 204 / empty-body fetch must not qualify as primary verification evidence"
+      "HTTP 204 must not qualify as primary verification evidence even with a non-empty digest-valid body"
     );
     assert.equal(
       verifMod.isQualifyingPrimaryVerificationSource(sampleSource, [
         {
           sourceId: "src-pr44-reg",
-          method: "verified-http-fetch",
+          fetchProvenance: "verified-http-fetch",
           url: "https://example.gov/record",
           httpStatus: 200,
-          sha256: crypto.createHash("sha256").update("Official transcript content").digest("hex"),
+          sha256: emptySha,
           rawContent: "",
         },
       ]),
       false,
-      "Empty rawContent must not qualify as primary verification evidence"
+      "HTTP 200 with empty-body digest and no stored text must not qualify as primary verification evidence"
+    );
+    assert.equal(
+      verifMod.isQualifyingPrimaryVerificationSource(sampleSource, [
+        {
+          sourceId: "src-pr44-reg",
+          fetchProvenance: "verified-http-fetch",
+          url: "https://example.gov/record",
+          httpStatus: 200,
+          sha256: nonEmpty204Sha,
+          rawContent: nonEmpty204Body,
+        },
+      ]),
+      true,
+      "Positive control: valid HTTP 200 verified-http-fetch with matching non-empty digest must qualify"
     );
 
     const subvenueConflict = verifMod.candidateDescribesTargetEvent({

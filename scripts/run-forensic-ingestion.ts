@@ -1,5 +1,6 @@
 import { getDb } from "@/lib/db/client";
 import * as schema from "@/db/schema";
+import { and, eq } from "drizzle-orm";
 import { processCandidateEvent } from "@/lib/ingestion/pipeline";
 import { fetchSourceLocator, normalizeHttpLocator } from "@/lib/ingestion/source-verification";
 import type { RawEvidenceItem, SourceFetchResult } from "@/lib/ingestion/types";
@@ -44,7 +45,7 @@ export function createSourceFetchCoordinator(
       retainedBodyBytes += bodyBytes;
       return { ...compactBase, rawContent: res.rawContent };
     }
-    return compactBase;
+    return { ...compactBase, bodyOmittedForMemory: true };
   }
 
   async function acquire(sourceId: string, url: string): Promise<SourceFetchResult | null> {
@@ -52,6 +53,32 @@ export function createSourceFetchCoordinator(
     const cachedSuccess = successBySourceId.get(sourceId) || successByLocator.get(locatorKey);
     if (cachedSuccess) {
       cacheHits++;
+      if (cachedSuccess.bodyOmittedForMemory && !cachedSuccess.rawContent) {
+        const db = getDb();
+        if (db && cachedSuccess.sha256) {
+          try {
+            const [persisted] = await db
+              .select({ rawContent: schema.sourceFetches.rawContent })
+              .from(schema.sourceFetches)
+              .where(
+                and(
+                  eq(schema.sourceFetches.sourceId, sourceId),
+                  eq(schema.sourceFetches.sha256, cachedSuccess.sha256)
+                )
+              )
+              .limit(1);
+            if (persisted?.rawContent) {
+              return { ...cachedSuccess, rawContent: persisted.rawContent, bodyOmittedForMemory: false };
+            }
+          } catch {
+            // Fall through to single refetch attempt
+          }
+        }
+        const refetched = await fetchFn(url);
+        if (refetched && refetched.httpStatus >= 200 && refetched.httpStatus < 300 && typeof refetched.rawContent === "string") {
+          return refetched;
+        }
+      }
       return cachedSuccess;
     }
 

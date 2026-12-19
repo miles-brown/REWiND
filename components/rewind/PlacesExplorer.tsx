@@ -881,16 +881,26 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
           </div>
           {selectedVenue && (
             <div className="sticky-venue-preview-bar mt-3 rounded-lg border border-white/10 bg-slate-900/90 p-4">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-3">
                 <span className="text-xs font-mono uppercase tracking-wider text-sky-400">
                   {getVenueTypeBadge(selectedVenue.venueType).label}
                 </span>
-                <Link
-                  href={`/place/${selectedVenue.slug}`}
-                  className="text-xs text-sky-400 hover:text-sky-300 flex items-center gap-1 font-semibold"
-                >
-                  View Full Venue Dossier <ArrowRight size={13} />
-                </Link>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    className="text-[11px] font-medium text-sky-400 hover:text-sky-300 underline transition"
+                    onClick={() => setSelectedMapVenueId(null)}
+                    aria-label="Clear selected map target"
+                  >
+                    Clear Target
+                  </button>
+                  <Link
+                    href={`/place/${selectedVenue.slug}`}
+                    className="text-xs text-sky-400 hover:text-sky-300 flex items-center gap-1 font-semibold"
+                  >
+                    View Full Venue Dossier <ArrowRight size={13} />
+                  </Link>
+                </div>
               </div>
               <h3 className="text-base font-bold text-slate-100 mt-1">{selectedVenue.name}</h3>
               <p className="text-xs text-slate-400 mt-0.5">📍 {selectedVenue.city}, {selectedVenue.country}</p>
@@ -1311,7 +1321,7 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
                   <Building size={24} />
                   <div>
                     <h3>Tier 3: Named Venues & Institutional Complexes</h3>
-                    <p>Government buildings, executive residences, parliamentary chambers, and diplomatic summit complexes. Every venue links to its specific street address and sub-areas.</p>
+                    <p>Government buildings, executive residences, parliamentary chambers, and diplomatic summit complexes. Street addresses and sub-areas are listed when documented.</p>
                   </div>
                 </div>
 

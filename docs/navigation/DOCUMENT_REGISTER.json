@@ -1210,7 +1210,8 @@
       ],
       "verified_by": [
         "tests/docs-integrity.test.mjs",
-        "tests/evidence-engine.test.mjs"
+        "tests/evidence-engine.test.mjs",
+        "tests/pr44-stabilization-and-concurrency.test.mjs"
       ],
       "tables": [
         "sources",

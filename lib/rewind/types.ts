@@ -953,6 +953,9 @@ export interface PlaceRecord {
   addressId?: string | null;
   addressIds?: string[];
   streetAddress?: string | null;
+  isMobileVessel?: boolean;
+  vesselType?: VenueNode["vesselType"];
+  homeBasePlaceId?: string | null;
   geographicLevel?: GeographicLevel;
   venueAreas?: VenueAreaNode[];
   eventCount?: number;
