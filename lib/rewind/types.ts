@@ -1028,6 +1028,7 @@ export interface EventFilters {
   };
   verification?: string;
   category?: string;
+  sortOrder?: "asc" | "desc";
 }
 
 export interface SearchResultItem {

@@ -530,7 +530,11 @@ export function getFallbackEventsResult(params: EventFilters = {}): PaginatedRes
     });
   }
 
-  filtered.sort((a, b) => b.startDate.localeCompare(a.startDate));
+  filtered.sort((a, b) =>
+    params.sortOrder === "asc"
+      ? a.startDate.localeCompare(b.startDate)
+      : b.startDate.localeCompare(a.startDate)
+  );
 
   const total = filtered.length;
   const sliced = filtered.slice(offset, offset + pageSize).map(mapFallbackEvent);
@@ -820,6 +824,53 @@ export function mapDatabaseEvent(
 
 export { formatEventVenue, formatEventLocation } from "./utils";
 
+function formatUnknownError(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message.trim().length > 0) {
+    return err.message;
+  }
+  if (
+    typeof err === "object" &&
+    err !== null &&
+    "message" in err &&
+    typeof (err as { message?: unknown }).message === "string" &&
+    (err as { message: string }).message.trim().length > 0
+  ) {
+    return (err as { message: string }).message;
+  }
+  return fallback;
+}
+
+function chunkArray<T>(items: T[], size: number): T[][] {
+  if (items.length === 0) return [];
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size));
+  }
+  return chunks;
+}
+
+async function runWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T) => Promise<R>
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const results = new Array<R>(items.length);
+  let nextIdx = 0;
+  const poolSize = Math.min(Math.max(1, concurrency), items.length);
+  await Promise.all(
+    Array.from({ length: poolSize }, async () => {
+      while (nextIdx < items.length) {
+        const currentIdx = nextIdx++;
+        results[currentIdx] = await worker(items[currentIdx]);
+      }
+    })
+  );
+  return results;
+}
+
+const HYDRATION_QUERY_CONCURRENCY = 8;
+
 /**
  * Hydrates an array of raw event rows with places, venues, addresses, participants, and source references.
  */
@@ -834,7 +885,6 @@ async function hydrateEventRows(
   const venueIds = Array.from(new Set(eventRows.map((e) => e.venue_id ? String(e.venue_id) : "").filter(Boolean)));
   const directAddressIds = Array.from(new Set(eventRows.map((e) => e.address_id ? String(e.address_id) : "").filter(Boolean)));
 
-  // Fetch places with chunking
   const placesMap = new Map<
     string,
     {
@@ -847,70 +897,205 @@ async function hydrateEventRows(
       longitude?: number | null;
     }
   >();
-  if (placeIds.length > 0) {
-    const chunkSize = 500;
-    for (let i = 0; i < placeIds.length; i += chunkSize) {
-      const chunk = placeIds.slice(i, i + chunkSize);
+  const venueAddressIds = new Set<string>();
+  const venuesMap = new Map<string, { id: string; name: string; address_id?: string | null; latitude?: number | null; longitude?: number | null }>();
+
+  const EVENT_ID_CHUNK_SIZE = 100;
+  const eventIdChunks: string[][] = [];
+  for (let eIdx = 0; eIdx < eventIds.length; eIdx += EVENT_ID_CHUNK_SIZE) {
+    const eventIdChunk = eventIds.slice(eIdx, eIdx + EVENT_ID_CHUNK_SIZE);
+    eventIdChunks.push(eventIdChunk);
+  }
+
+  // Wave 1: Fetch places, venues, event_people, event_sources, and quotes concurrently
+  const [placeBatches, venueBatches, participantBatches, sourceLinkBatches, quoteBatches] = await Promise.all([
+    runWithConcurrency(chunkArray(placeIds, 200), HYDRATION_QUERY_CONCURRENCY, async (chunk) => {
       const { data: placeRows, error: placeError } = await supabase
         .from("places")
         .select("id, venue, city, country, latitude, longitude")
         .in("id", chunk);
-      if (placeError) {
-        throw placeError;
-      }
-      (placeRows || []).forEach((p) => placesMap.set(p.id, p));
-    }
-  }
-
-  // Fetch Event Model v2 venues and linked addresses
-  const venueAddressIds = new Set<string>();
-  const venuesMap = new Map<string, { id: string; name: string; address_id?: string | null; latitude?: number | null; longitude?: number | null }>();
-  if (venueIds.length > 0) {
-    const chunkSize = 500;
-    for (let i = 0; i < venueIds.length; i += chunkSize) {
-      const chunk = venueIds.slice(i, i + chunkSize);
+      if (placeError) throw placeError;
+      return placeRows || [];
+    }),
+    runWithConcurrency(chunkArray(venueIds, 200), HYDRATION_QUERY_CONCURRENCY, async (chunk) => {
       const { data: venueRows, error: venueError } = await supabase
         .from("venues")
         .select("id, name, address_id, latitude, longitude")
         .in("id", chunk);
       if (venueError) {
         throw venueError;
-      } else if (venueRows) {
-        venueRows.forEach((v) => {
-          venuesMap.set(v.id, v);
-          if (v.address_id) venueAddressIds.add(v.address_id);
-        });
       }
-    }
-  }
+      return venueRows || [];
+    }),
+    runWithConcurrency(eventIdChunks, HYDRATION_QUERY_CONCURRENCY, async (eventIdChunk) => {
+      const rows: Record<string, unknown>[] = [];
+      const batchSize = 1000;
+      let page = 0;
+      while (true) {
+        const from = page * batchSize;
+        const to = from + batchSize - 1;
+        const { data, error } = await supabase
+          .from("event_people")
+          .select("id, event_id, person_id, role_label, presence_confidence, capacity_title, attendance_mode, is_central_figure, precedence_order, prominence, remote_location, notes")
+          .in("event_id", eventIdChunk)
+          .order("event_id", { ascending: true })
+          .order("person_id", { ascending: true })
+          .range(from, to);
+        if (error) throw error;
+        if (!data || data.length === 0) break;
+        rows.push(...data);
+        if (data.length < batchSize) break;
+        page++;
+      }
+      return rows;
+    }),
+    runWithConcurrency(eventIdChunks, HYDRATION_QUERY_CONCURRENCY, async (eventIdChunk) => {
+      const rows: Record<string, unknown>[] = [];
+      const batchSize = 1000;
+      let page = 0;
+      while (true) {
+        const from = page * batchSize;
+        const to = from + batchSize - 1;
+        const { data, error } = await supabase
+          .from("event_sources")
+          .select("event_id, source_id, is_primary")
+          .in("event_id", eventIdChunk)
+          .order("event_id", { ascending: true })
+          .order("is_primary", { ascending: false })
+          .order("source_id", { ascending: true })
+          .range(from, to);
+        if (error) throw error;
+        if (!data || data.length === 0) break;
+        rows.push(...data);
+        if (data.length < batchSize) break;
+        page++;
+      }
+      return rows;
+    }),
+    runWithConcurrency(eventIdChunks, HYDRATION_QUERY_CONCURRENCY, async (eventIdChunk) => {
+      const rows: Record<string, unknown>[] = [];
+      const batchSize = 1000;
+      let qPage = 0;
+      while (true) {
+        const from = qPage * batchSize;
+        const to = from + batchSize - 1;
+        const { data: rawQuotes, error: quotesError } = await supabase
+          .from("quotes")
+          .select("event_id, quote, speaker_id, language, timestamp_in_media")
+          .in("event_id", eventIdChunk)
+          .order("event_id", { ascending: true })
+          .order("id", { ascending: true })
+          .range(from, to);
+        if (quotesError) throw quotesError;
+        if (!rawQuotes || rawQuotes.length === 0) break;
+        rows.push(...rawQuotes);
+        if (rawQuotes.length < batchSize) break;
+        qPage++;
+      }
+      return rows;
+    }),
+  ]);
 
-  // Fetch Event Model v2 addresses
+  placeBatches.flat().forEach((p) => placesMap.set(p.id, p));
+  venueBatches.flat().forEach((v) => {
+    venuesMap.set(v.id, v);
+    if (v.address_id) venueAddressIds.add(v.address_id);
+  });
+
+  const participantRows = participantBatches.flat();
+  const sourceRows = sourceLinkBatches.flat();
+  const quoteRows = quoteBatches.flat();
+
+  const typedParticipants = participantRows as {
+    id?: number | string;
+    event_id: string;
+    person_id: string;
+    role_label?: string;
+    presence_confidence?: string;
+    capacity_title?: string;
+    attendance_mode?: string;
+    is_central_figure?: boolean;
+    precedence_order?: number | null;
+    prominence?: string;
+    remote_location?: RemoteLocation | null;
+    notes?: string | null;
+  }[];
+
+  const sourcesMap = new Map<string, string[]>();
+  const allSourceIds = new Set<string>();
+  (sourceRows as { event_id: string; source_id: string; is_primary?: boolean | null }[]).forEach((s) => {
+    const list = sourcesMap.get(s.event_id) || [];
+    if (s.is_primary) {
+      list.unshift(s.source_id);
+    } else {
+      list.push(s.source_id);
+    }
+    const deduped = Array.from(new Set(list));
+    sourcesMap.set(s.event_id, deduped);
+    allSourceIds.add(s.source_id);
+  });
+
   const allAddressIds = Array.from(new Set([...directAddressIds, ...venueAddressIds]));
-  const addressesMap = new Map<string, { id: string; city?: string | null; country?: string | null; latitude?: number | null; longitude?: number | null; formatted_english?: string | null; formatted_local?: string | null; descriptive_location?: string | null }>();
-  if (allAddressIds.length > 0) {
-    const chunkSize = 500;
-    for (let i = 0; i < allAddressIds.length; i += chunkSize) {
-      const chunk = allAddressIds.slice(i, i + chunkSize);
+  const combinedPersonIds = Array.from(
+    new Set([
+      ...typedParticipants.map((p) => p.person_id).filter(Boolean),
+      ...quoteRows.map((q) => String(q.speaker_id || "")).filter(Boolean),
+    ])
+  );
+  const participantLocationIds = typedParticipants
+    .filter((p) => allowsPrincipalCoordinateFallback(p.remote_location))
+    .map((p) => p.id)
+    .filter((id): id is number | string => id != null);
+
+  // Wave 2: Fetch addresses, people (participants + quote speakers), principal locations, and sources concurrently
+  const [addressBatches, peopleBatches, locationBatches, sourceEntityBatches] = await Promise.all([
+    runWithConcurrency(chunkArray(allAddressIds, 200), HYDRATION_QUERY_CONCURRENCY, async (chunk) => {
       const { data: addressRows, error: addressError } = await supabase
         .from("addresses")
         .select("id, city, country_code, latitude, longitude, formatted_english, formatted_local, descriptive_location")
         .in("id", chunk);
       if (addressError) {
         throw addressError;
-      } else if (addressRows) {
-        addressRows.forEach((a) => {
-          const rawCode = (a as { country_code?: string | null }).country_code || null;
-          const resolvedCountry = rawCode ? resolveCanonicalCountryName(rawCode) : null;
-          addressesMap.set(a.id, {
-            ...a,
-            country: resolvedCountry && resolvedCountry !== "Unknown" ? resolvedCountry : rawCode,
-          });
-        });
       }
-    }
-  }
+      return addressRows || [];
+    }),
+    runWithConcurrency(chunkArray(combinedPersonIds, 250), HYDRATION_QUERY_CONCURRENCY, async (chunk) => {
+      const { data: peopleData, error: peopleError } = await supabase
+        .from("people")
+        .select("id, slug, canonical_name, display_name")
+        .in("id", chunk);
+      if (peopleError) throw peopleError;
+      return peopleData || [];
+    }),
+    runWithConcurrency(chunkArray(participantLocationIds, 100), HYDRATION_QUERY_CONCURRENCY, async (chunk) => {
+      const { data: locRows, error: locError } = await supabase
+        .from("event_person_locations")
+        .select("event_person_id, latitude, longitude")
+        .in("event_person_id", chunk)
+        .eq("is_principal_location", true);
+      if (locError) throw locError;
+      return locRows || [];
+    }),
+    runWithConcurrency(chunkArray(Array.from(allSourceIds), 250), HYDRATION_QUERY_CONCURRENCY, async (chunk) => {
+      const { data: rawSources, error: sourcesError } = await supabase
+        .from("sources")
+        .select("*")
+        .in("id", chunk);
+      if (sourcesError) throw sourcesError;
+      return rawSources || [];
+    }),
+  ]);
 
-  // Synthesize venues and addresses into placesMap for unified location resolution
+  const addressesMap = new Map<string, { id: string; city?: string | null; country?: string | null; latitude?: number | null; longitude?: number | null; formatted_english?: string | null; formatted_local?: string | null; descriptive_location?: string | null }>();
+  addressBatches.flat().forEach((a) => {
+    const rawCode = (a as { country_code?: string | null }).country_code || null;
+    const resolvedCountry = rawCode ? resolveCanonicalCountryName(rawCode) : null;
+    addressesMap.set(a.id, {
+      ...a,
+      country: resolvedCountry && resolvedCountry !== "Unknown" ? resolvedCountry : rawCode,
+    });
+  });
+
   venuesMap.forEach((v) => {
     const addr = v.address_id ? addressesMap.get(v.address_id) : undefined;
     const addrStreet = (addr?.formatted_english || "").trim() || (addr?.formatted_local || "").trim() || null;
@@ -940,106 +1125,17 @@ async function hydrateEventRows(
     }
   });
 
-  // Fetch participants with bounded eventId chunking to prevent URL length overflow
-  const participantsMap = new Map<string, Participant[]>();
-  let participantRows: Record<string, unknown>[] = [];
-  const EVENT_ID_CHUNK_SIZE = 100;
-  for (let eIdx = 0; eIdx < eventIds.length; eIdx += EVENT_ID_CHUNK_SIZE) {
-    const eventIdChunk = eventIds.slice(eIdx, eIdx + EVENT_ID_CHUNK_SIZE);
-    const batchSize = 1000;
-    let page = 0;
-    let hasMore = true;
-    while (hasMore) {
-      const from = page * batchSize;
-      const to = from + batchSize - 1;
-      const { data, error } = await supabase
-        .from("event_people")
-        .select("id, event_id, person_id, role_label, presence_confidence, capacity_title, attendance_mode, is_central_figure, precedence_order, prominence, remote_location, notes")
-        .in("event_id", eventIdChunk)
-        .order("event_id", { ascending: true })
-        .order("person_id", { ascending: true })
-        .range(from, to);
-      if (error) {
-        throw error;
-      }
-      if (!data || data.length === 0) {
-        break;
-      }
-      participantRows = participantRows.concat(data);
-      if (data.length < batchSize) {
-        hasMore = false;
-      } else {
-        page++;
-      }
-    }
-  }
-
-  const typedParticipants = participantRows as {
-    id?: number | string;
-    event_id: string;
-    person_id: string;
-    role_label?: string;
-    presence_confidence?: string;
-    capacity_title?: string;
-    attendance_mode?: string;
-    is_central_figure?: boolean;
-    precedence_order?: number | null;
-    prominence?: string;
-    remote_location?: RemoteLocation | null;
-    notes?: string | null;
-  }[];
-
-  const personIds = Array.from(new Set(typedParticipants.map((p) => p.person_id)));
   const personNames = new Map<string, string>();
   const personSlugs = new Map<string, string>();
-  if (personIds.length > 0) {
-    const chunkSize = 1000;
-    for (let i = 0; i < personIds.length; i += chunkSize) {
-      const chunk = personIds.slice(i, i + chunkSize);
-      const { data: peopleData, error: peopleError } = await supabase
-        .from("people")
-        .select("id, slug, canonical_name, display_name")
-        .in("id", chunk);
-      if (peopleError) {
-        throw peopleError;
-      }
-      (peopleData || []).forEach((p) => {
-        personNames.set(p.id, p.display_name || p.canonical_name);
-        personSlugs.set(p.id, p.slug);
-      });
-    }
-  }
+  peopleBatches.flat().forEach((p) => {
+    personNames.set(p.id, p.display_name || p.canonical_name);
+    if (p.slug) personSlugs.set(p.id, p.slug);
+  });
 
-  const participantLocationIds = typedParticipants
-    .filter((p) => allowsPrincipalCoordinateFallback(p.remote_location))
-    .map((p) => p.id)
-    .filter((id): id is number | string => id != null);
   const principalLocations = new Map<string, { latitude?: number | null; longitude?: number | null }>();
-  const LOCATION_ID_CHUNK_SIZE = 100;
-  const LOCATION_QUERY_CONCURRENCY = 5;
-  const locationIdChunks: Array<Array<number | string>> = [];
-  for (let i = 0; i < participantLocationIds.length; i += LOCATION_ID_CHUNK_SIZE) {
-    locationIdChunks.push(participantLocationIds.slice(i, i + LOCATION_ID_CHUNK_SIZE));
-  }
-  for (let i = 0; i < locationIdChunks.length; i += LOCATION_QUERY_CONCURRENCY) {
-    const batch = locationIdChunks.slice(i, i + LOCATION_QUERY_CONCURRENCY);
-    const results = await Promise.all(
-      batch.map((chunk) =>
-        supabase
-          .from("event_person_locations")
-          .select("event_person_id, latitude, longitude")
-          .in("event_person_id", chunk)
-          .eq("is_principal_location", true)
-      )
-    );
-    for (const { data: locRows, error: locError } of results) {
-      if (locError) {
-        throw locError;
-      }
-      (locRows || []).forEach((row) => principalLocations.set(String(row.event_person_id), row));
-    }
-  }
+  locationBatches.flat().forEach((row) => principalLocations.set(String(row.event_person_id), row));
 
+  const participantsMap = new Map<string, Participant[]>();
   typedParticipants.forEach((p) => {
     const list = participantsMap.get(p.event_id) || [];
     const { role, association } = parseParticipantRoleAndAssociation(p.role_label, p.capacity_title);
@@ -1069,121 +1165,12 @@ async function hydrateEventRows(
     participantsMap.set(eventId, sortParticipantsByPrecedence(list));
   });
 
-  // Fetch source IDs and source records with bounded eventId chunking
-  const sourcesMap = new Map<string, string[]>();
-  const allSourceIds = new Set<string>();
-  let sourceRows: Record<string, unknown>[] = [];
-  for (let eIdx = 0; eIdx < eventIds.length; eIdx += EVENT_ID_CHUNK_SIZE) {
-    const eventIdChunk = eventIds.slice(eIdx, eIdx + EVENT_ID_CHUNK_SIZE);
-    const batchSize = 1000;
-    let page = 0;
-    let hasMore = true;
-    while (hasMore) {
-      const from = page * batchSize;
-      const to = from + batchSize - 1;
-      const { data, error } = await supabase
-        .from("event_sources")
-        .select("event_id, source_id, is_primary")
-        .in("event_id", eventIdChunk)
-        .order("event_id", { ascending: true })
-        .order("is_primary", { ascending: false })
-        .order("source_id", { ascending: true })
-        .range(from, to);
-      if (error) {
-        throw error;
-      }
-      if (!data || data.length === 0) {
-        break;
-      }
-      sourceRows = sourceRows.concat(data);
-      if (data.length < batchSize) {
-        hasMore = false;
-      } else {
-        page++;
-      }
-    }
-  }
-  (sourceRows as { event_id: string; source_id: string; is_primary?: boolean | null }[]).forEach((s) => {
-    const list = sourcesMap.get(s.event_id) || [];
-    if (s.is_primary) {
-      list.unshift(s.source_id);
-    } else {
-      list.push(s.source_id);
-    }
-    const deduped = Array.from(new Set(list));
-    sourcesMap.set(s.event_id, deduped);
-    allSourceIds.add(s.source_id);
+  const sourceEntitiesMap = new Map<string, SourceRecord>();
+  sourceEntityBatches.flat().forEach((src) => {
+    sourceEntitiesMap.set(src.id, mapDatabaseSource(src));
   });
 
-  const sourceEntitiesMap = new Map<string, SourceRecord>();
-  if (allSourceIds.size > 0) {
-    const sourceIdList = Array.from(allSourceIds);
-    const chunkSize = 1000;
-    for (let i = 0; i < sourceIdList.length; i += chunkSize) {
-      const chunk = sourceIdList.slice(i, i + chunkSize);
-      const { data: rawSources, error: sourcesError } = await supabase
-        .from("sources")
-        .select("*")
-        .in("id", chunk);
-      if (sourcesError) {
-        throw sourcesError;
-      }
-      (rawSources || []).forEach((src) => {
-        sourceEntitiesMap.set(src.id, mapDatabaseSource(src));
-      });
-    }
-  }
-
-  // Fetch quotes with bounded eventId chunking and range pagination
   const quotesMap = new Map<string, { text: string; speaker: string; language: string; timestamp?: string | null }[]>();
-  let quoteRows: Record<string, unknown>[] = [];
-  for (let eIdx = 0; eIdx < eventIds.length; eIdx += EVENT_ID_CHUNK_SIZE) {
-    const eventIdChunk = eventIds.slice(eIdx, eIdx + EVENT_ID_CHUNK_SIZE);
-    const batchSize = 1000;
-    let qPage = 0;
-    let hasMoreQuotes = true;
-    while (hasMoreQuotes) {
-      const from = qPage * batchSize;
-      const to = from + batchSize - 1;
-      const { data: rawQuotes, error: quotesError } = await supabase
-        .from("quotes")
-        .select("event_id, quote, speaker_id, language, timestamp_in_media")
-        .in("event_id", eventIdChunk)
-        .order("event_id", { ascending: true })
-        .order("id", { ascending: true })
-        .range(from, to);
-      if (quotesError) {
-        throw quotesError;
-      }
-      if (!rawQuotes || rawQuotes.length === 0) {
-        break;
-      }
-      quoteRows = quoteRows.concat(rawQuotes);
-      if (rawQuotes.length < batchSize) {
-        hasMoreQuotes = false;
-      } else {
-        qPage++;
-      }
-    }
-  }
-
-  // Resolve any extra speaker names from quotes if not already in personNames
-  const extraSpeakerIds = Array.from(new Set(quoteRows.map((q) => String(q.speaker_id || "")).filter((sId) => sId && !personNames.has(sId))));
-  if (extraSpeakerIds.length > 0) {
-    const chunkSize = 1000;
-    for (let i = 0; i < extraSpeakerIds.length; i += chunkSize) {
-      const chunk = extraSpeakerIds.slice(i, i + chunkSize);
-      const { data: speakerPeople, error: speakerError } = await supabase
-        .from("people")
-        .select("id, canonical_name, display_name")
-        .in("id", chunk);
-      if (speakerError) throw speakerError;
-      (speakerPeople || []).forEach((p) => {
-        personNames.set(p.id, p.display_name || p.canonical_name);
-      });
-    }
-  }
-
   quoteRows.forEach((q) => {
     const evId = String(q.event_id || "");
     const list = quotesMap.get(evId) || [];
@@ -1384,12 +1371,14 @@ export async function getEvents(
       };
     }
 
+    const sortAscending = params.sortOrder === "asc";
+
     const buildQuery = () => {
       let query = supabase
         .from("events")
         .select(selectColumns, { count: "exact" })
         .eq("publication_status", "published")
-        .order("start_date", { ascending: false })
+        .order("start_date", { ascending: sortAscending })
         .order("id", { ascending: true });
 
       if (params.search && params.search.trim()) {
@@ -1623,9 +1612,10 @@ export async function getEvents(
           typeof query.or === "function" &&
           typeof query.limit === "function";
 
+        const dateCmp = sortAscending ? "gt" : "lt";
         const batchPromise = canUseKeysetCursor
           ? query
-              .or(`start_date.lt.${cursorStartDate},and(start_date.eq.${cursorStartDate},id.gt.${cursorId})`)
+              .or(`start_date.${dateCmp}.${cursorStartDate},and(start_date.eq.${cursorStartDate},id.gt.${cursorId})`)
               .limit(SQL_BATCH_SIZE)
           : cursorStartDate === null && typeof query.limit === "function"
             ? query.limit(SQL_BATCH_SIZE)
@@ -1681,10 +1671,8 @@ export async function getEvents(
         } else {
           sqlOffset += rawRows.length;
         }
-        if (rawRows.length < SQL_BATCH_SIZE && !canUseKeysetCursor && (reportedTotal === null || sqlOffset >= reportedTotal)) {
-          break;
-        }
-        if (rawRows.length < SQL_BATCH_SIZE && canUseKeysetCursor) {
+        // A short keyset response can be a server-side row cap, so only an empty batch ends a keyset scan
+        if (rawRows.length < SQL_BATCH_SIZE && !canUseKeysetCursor && cursorStartDate === null && (reportedTotal === null || sqlOffset >= reportedTotal)) {
           break;
         }
       }
@@ -1720,7 +1708,7 @@ export async function getEvents(
         page,
         pageSize,
         totalPages: Math.ceil(totalExactCount / pageSize),
-        error: hydrateError instanceof Error ? hydrateError.message : "Failed to hydrate events",
+        error: formatUnknownError(hydrateError, "Failed to hydrate events"),
       };
     }
   } catch (err: unknown) {
@@ -1731,7 +1719,7 @@ export async function getEvents(
         page,
         pageSize,
         totalPages: 0,
-        error: err instanceof Error ? err.message : "Internal database error",
+        error: formatUnknownError(err, "Internal database error"),
       };
     }
     return getFallbackEventsResult(params);
@@ -2728,7 +2716,7 @@ export async function getAllEventsWithStatus(): Promise<{ data: EventRecord[]; e
       } catch (hydrationError) {
         return {
           data: [],
-          error: hydrationError instanceof Error ? hydrationError.message : "Failed to hydrate events",
+          error: formatUnknownError(hydrationError, "Failed to hydrate events"),
         };
       }
     }
@@ -2747,9 +2735,64 @@ export async function getAllEventsWithStatus(): Promise<{ data: EventRecord[]; e
   } catch (err) {
     return {
       data: [],
-      error: err instanceof Error ? err.message : "Failed to load events",
+      error: formatUnknownError(err, "Failed to load events"),
     };
   }
+}
+
+export const CANONICAL_PUBLISHED_EVENT_TYPES: readonly string[] = [
+  "arab-league-summit",
+  "award-ceremony",
+  "bilateral-meeting",
+  "bilateral-summit",
+  "broadcast-debate",
+  "congressional-address",
+  "declaration-of-independence",
+  "diplomatic-declaration",
+  "diplomatic-recognition",
+  "essay-publication",
+  "event-disruption",
+  "general-assembly-address",
+  "general-election",
+  "hotel-lobby-confrontation",
+  "international-commemoration",
+  "interview",
+  "judicial-ruling",
+  "judicial-trial",
+  "ministerial-summit",
+  "monarchical-ceremony",
+  "multilateral-summit",
+  "non-proliferation-accord",
+  "normalization-accord",
+  "official-visit",
+  "parliamentary-debate",
+  "peace-accord-signing",
+  "peace-conference",
+  "peace-summit",
+  "podcast-recording",
+  "police-liaison-encounter",
+  "presidential-address",
+  "press-conference",
+  "prosecutor-statement",
+  "public-dispute",
+  "public-forum",
+  "public-protest",
+  "public-rally",
+  "royal-wedding",
+  "signing-ceremony",
+  "speech-plenary",
+  "state-ceremony",
+  "state-flight",
+  "state-funeral",
+  "state-visit",
+  "street-confrontation",
+  "travelogue-recording",
+  "treaty-adoption",
+  "un-resolution",
+];
+
+export function getDistinctEventTypes(): string[] {
+  return [...CANONICAL_PUBLISHED_EVENT_TYPES];
 }
 
 /**
@@ -2814,7 +2857,7 @@ export async function getSpeechEventsWithStatus(): Promise<{ data: EventRecord[]
   } catch (err: unknown) {
     return {
       data: [],
-      error: err instanceof Error ? err.message : "Failed to load speech events",
+      error: formatUnknownError(err, "Failed to load speech events"),
     };
   }
 
