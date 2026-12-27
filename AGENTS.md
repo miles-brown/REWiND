@@ -71,7 +71,7 @@ graph LR
    ```
 
 6. **Trigger Automated AI Code Reviews**:
-   - **Gemini AI Review Agent**: Automatically runs in GitHub Actions on every PR push (`.github/workflows/gemini-pr-review.yml`) or locally via `npm run review:gemini`.
+   - **Gemini AI Review Agent** (Paused on automatic PR events to conserve usage): On-demand via manual `workflow_dispatch` (`.github/workflows/gemini-pr-review.yml`) or locally via `npm run review:gemini`.
    - **Codex AI Review**:
      ```bash
      gh pr comment <PR_NUMBER> --repo miles-brown/REWiND --body "@codex review"

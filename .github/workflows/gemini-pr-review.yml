@@ -1,8 +1,13 @@
 name: Gemini AI PR Review Agent
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, edited]
+  # Automatic pull_request triggers disabled to conserve usage; run manually or locally via `npm run review:gemini`
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Pull Request number to review"
+        required: true
+        type: number
 
 permissions:
   contents: read
@@ -33,4 +38,5 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_EVENT_PATH: ${{ github.event_path }}
+          PR_NUMBER: ${{ inputs.pr_number }}
         run: node scripts/gemini-pr-review.mjs
