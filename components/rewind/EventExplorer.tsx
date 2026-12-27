@@ -202,7 +202,7 @@ export function EventExplorer({
             <button
               type="button"
               onClick={() => navigateServerEvents({ q: query, page: 1 })}
-              aria-label="Run event search"
+              aria-label="Go: run event search"
               className="px-2 py-0.5 text-xs font-medium rounded border border-slate-600/60 text-slate-200 hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-sky-400"
             >
               Go

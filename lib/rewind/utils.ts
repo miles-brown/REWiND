@@ -809,14 +809,37 @@ export function extractStreetAddressCore(address?: string | null): string {
 function normalizeAddressLocalityIdentity(rawSeg: string): string {
   const cleaned = stripTrailingPostalSuffix(rawSeg.replace(/\s+/g, " ").trim());
   if (!cleaned) return "";
-  const key = cleaned.replace(/[.,]/g, " ").replace(/\s+/g, " ").trim();
-  if (key === "us" || key === "usa" || key === "u s" || key === "u s a" || key === "united states of america") {
+  const folded = foldLocationDiacritics(cleaned);
+  const key = folded.replace(/[.,]/g, " ").replace(/\s+/g, " ").trim();
+  if (
+    key === "us" ||
+    key === "usa" ||
+    key === "u s" ||
+    key === "u s a" ||
+    key === "united states" ||
+    key === "united states of america"
+  ) {
     return "united-states";
   }
-  if (key === "uk" || key === "u k" || key === "great britain") {
+  if (
+    key === "uk" ||
+    key === "u k" ||
+    key === "great britain" ||
+    key === "united kingdom"
+  ) {
     return "united-kingdom";
   }
-  return getCanonicalCitySlug("loc", cleaned);
+  const canonical = getCanonicalCitySlug("loc", folded);
+  if (canonical === "loc-unknown" || /[^\u0020-\u007e]/.test(folded)) {
+    const unicodeKey = folded
+      .normalize("NFKC")
+      .replace(/[^\p{L}\p{N}]+/gu, "-")
+      .replace(/^-|-$/g, "");
+    if (unicodeKey) {
+      return `loc-u-${unicodeKey}`;
+    }
+  }
+  return canonical;
 }
 
 /**

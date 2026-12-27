@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 
 export const STICKY_COMMENT_MARKER = "<!-- rewind-automated-ai-review -->";
 const GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"];
-const DEFAULT_MAX_DIFF_CHARS = 180000;
+export const DEFAULT_MAX_DIFF_CHARS = 300000;
 
 function getGitDiff() {
   try {
@@ -101,25 +101,54 @@ Provide your review in clean GitHub-Flavored Markdown with:
 - **Review Verdict**: (MUST be exactly one of: ✅ **APPROVED** / ⚠️ **APPROVED WITH NITS** / ❌ **CHANGES REQUESTED**)`;
 }
 
+function normalizeVerdictValue(raw) {
+  return String(raw || "")
+    .replace(/[\u2705\u26A0\uFE0F\u274C\u2714\u2713\u2611]/g, "")
+    .replace(/[*_`~#>[\]()]/g, "")
+    .replace(/^[\s:;\-\u2014\u2013.!]+|[\s:;\-\u2014\u2013.!]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toUpperCase();
+}
+
 export function parseReviewVerdict(reviewText) {
   if (!reviewText || typeof reviewText !== "string") {
     return { status: "UNKNOWN", blocking: true };
   }
   const normalized = reviewText.replace(/\r/g, "");
-  const verdictLineMatch = normalized.match(/review\s+verdict[^\n]*$/im);
-  const tail = verdictLineMatch ? verdictLineMatch[0] : normalized.slice(-600);
-  if (/\b(?:CHANGES\s+REQUESTED|BLOCKED)\b/i.test(tail)) {
+  const verdictMatches = Array.from(normalized.matchAll(/review\s+verdict\b([^\n]*)(?:\n([^\n]*))?/gim));
+  const lastVerdictMatch = verdictMatches.length > 0 ? verdictMatches[verdictMatches.length - 1] : null;
+  const sameLineRaw = lastVerdictMatch ? lastVerdictMatch[1] : "";
+  const nextLineRaw = lastVerdictMatch ? (lastVerdictMatch[2] || "") : "";
+  const normalizedSameLine = normalizeVerdictValue(sameLineRaw);
+  const verdictValue = normalizedSameLine || normalizeVerdictValue(nextLineRaw);
+  const tail = lastVerdictMatch ? (normalizedSameLine ? sameLineRaw : nextLineRaw) : "";
+
+  if (
+    /\b(?:CHANGES\s+REQUESTED|BLOCKED)\b/i.test(verdictValue) ||
+    /\b(?:CHANGES\s+REQUESTED|BLOCKED)\b/i.test(tail) ||
+    /(?:❌|verdict[^\n]*)\s*\**\s*(?:CHANGES\s+REQUESTED|BLOCKED)\b/i.test(normalized)
+  ) {
     return { status: "CHANGES REQUESTED", blocking: true };
   }
-  if (/\bAPPROVED\s+WITH\s+NITS\b/i.test(tail)) {
-    return { status: "APPROVED WITH NITS", blocking: false };
+
+  if (lastVerdictMatch) {
+    if (verdictValue === "APPROVED") {
+      return { status: "APPROVED", blocking: false };
+    }
+    if (verdictValue === "APPROVED WITH NITS") {
+      return { status: "APPROVED WITH NITS", blocking: false };
+    }
+    // Fail closed: any other verdict value (including "NOT APPROVED", "CONDITIONALLY APPROVED", etc.) is blocking
+    return { status: "UNKNOWN", blocking: true };
   }
-  if (/\bAPPROVED\b/i.test(tail)) {
+
+  const wholeNormalized = normalizeVerdictValue(normalized);
+  if (wholeNormalized === "APPROVED") {
     return { status: "APPROVED", blocking: false };
   }
-  // Check the whole text only for explicit blocking verdict markers
-  if (/(?:❌|verdict[^\n]*)\s*\**\s*(?:CHANGES\s+REQUESTED|BLOCKED)\b/i.test(normalized)) {
-    return { status: "CHANGES REQUESTED", blocking: true };
+  if (wholeNormalized === "APPROVED WITH NITS") {
+    return { status: "APPROVED WITH NITS", blocking: false };
   }
   // Fail closed: a response without a recognizable verdict is never treated as approval
   return { status: "UNKNOWN", blocking: true };
@@ -222,6 +251,7 @@ export async function runAutomatedReview({
   env = process.env,
   offline = false,
   fetchImpl = fetch,
+  maxDiffChars = DEFAULT_MAX_DIFF_CHARS,
 }) {
   const geminiKey = env.GEMINI_API_KEY || env.GOOGLE_API_KEY || "";
   const isCI = env.CI === "true" || env.GITHUB_ACTIONS === "true";
@@ -233,6 +263,7 @@ export async function runAutomatedReview({
       provider: "offline",
       model: null,
       verdict: { status: "UNREVIEWED", blocking: false },
+      truncated: false,
       errors: [],
       reviewBody: generateOfflinePrecheck(changedFiles),
     };
@@ -245,12 +276,14 @@ export async function runAutomatedReview({
       provider: "none",
       model: null,
       verdict: { status: "NO_DIFF", blocking: false },
+      truncated: false,
       errors: [],
       reviewBody: "No diff changes detected against `origin/main`.",
     };
   }
 
-  const prompt = buildGeminiPrompt({ diff, changedFiles, eventData });
+  const truncated = diff.length > maxDiffChars;
+  const prompt = buildGeminiPrompt({ diff, changedFiles, eventData, maxDiffChars });
   const errors = [];
   let result = null;
 
@@ -283,13 +316,21 @@ export async function runAutomatedReview({
       provider: null,
       model: null,
       verdict: { status: "BLOCKED", blocking: true },
+      truncated,
       errors,
       reviewBody: buildFailureDiagnosticComment(errors, changedFiles),
     };
   }
 
-  const verdict = parseReviewVerdict(result.text);
-  const reviewHeader = `> [!NOTE]\n> **Live AI Review Executed:** Provider **${result.provider}** · Model \`${result.model}\` · Verdict: **${verdict.status}**\n\n`;
+  const parsedVerdict = parseReviewVerdict(result.text);
+  const verdict =
+    truncated && !parsedVerdict.blocking
+      ? { status: "INCOMPLETE (DIFF TRUNCATED)", blocking: true }
+      : parsedVerdict;
+  const truncationWarning = truncated
+    ? `> [!WARNING]\n> **Partial Coverage (Blocking):** Only the first ${maxDiffChars} of ${diff.length} diff characters were sent to the model. This review is treated as incomplete (fail-closed) until the full diff is reviewed.\n\n`
+    : "";
+  const reviewHeader = `> [!NOTE]\n> **Live AI Review Executed:** Provider **${result.provider}** · Model \`${result.model}\` · Verdict: **${verdict.status}**\n\n${truncationWarning}`;
 
   return {
     ok: !verdict.blocking,
@@ -297,6 +338,7 @@ export async function runAutomatedReview({
     provider: result.provider,
     model: result.model,
     verdict,
+    truncated,
     errors,
     reviewBody: `${reviewHeader}${result.text}`,
   };

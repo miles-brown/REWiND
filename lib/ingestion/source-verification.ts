@@ -756,8 +756,14 @@ const MONTH_NAME_MAP: Record<string, string> = {
   dec: "12", december: "12",
 };
 
-const ROOM_DESIGNATOR_RE = /\b((?:(?:Committee|Conference|Briefing|Hearing|Press)\s+)?(?:Room|Hall|Chamber|Salon|Studio|Gallery))\s+([A-Z]|\d[A-Za-z0-9-]*|[A-Za-z]\d[A-Za-z0-9-]*|I|II|III|IV|V|VI|VII|VIII|IX|X|XI|XII)\b/g;
-const NUMERIC_ROOM_DESIGNATOR_RE = /\b((?:committee|conference|briefing|hearing|press)\s+)?(room|hall|chamber|salon|studio|gallery)\s+((?:\d[a-z0-9-]*|[a-z]\d[a-z0-9-]*))\b/gi;
+const ciWord = (word: string) =>
+  word.replace(/[a-z]/gi, (ch) => `[${ch.toUpperCase()}${ch.toLowerCase()}]`);
+const ROOM_MODIFIERS_PAT = ["committee", "conference", "briefing", "hearing", "press"].map(ciWord).join("|");
+const ROOM_KINDS_PAT = ["room", "hall", "chamber", "salon", "studio", "gallery"].map(ciWord).join("|");
+const ROOM_DESIGNATOR_RE = new RegExp(
+  `\\b((?:(?:${ROOM_MODIFIERS_PAT})\\s+)?(?:${ROOM_KINDS_PAT}))\\s+([A-Z]|\\d[A-Za-z0-9-]*|[A-Za-z]\\d[A-Za-z0-9-]*|I|II|III|IV|V|VI|VII|VIII|IX|X|XI|XII)\\b`,
+  "g"
+);
 const INCIDENTAL_BEFORE_DATE_RE = /\b(?:since|before|after|prior\s+to|following|until|through|between|from|recall(?:ing)?|refer(?:ring)?\s+to|amend(?:ed|ing)?|adopted\s+on|signed\s+on|passed\s+on|enacted\s+on|earlier\s+on|back\s+on)\s+$/;
 const DETERMINER_BEFORE_DATE_RE = /\b(?:the|that|this|its|his|her|their|previous|earlier|prior)\s+$/;
 const INCIDENTAL_AFTER_DATE_RE = /^\s+(?:vote|ballot|motion|resolution|bill|act|treaty|accord|agreement|referendum|election|attack|ceasefire|ruling|judgment|order|report|letter|memorandum|declaration|summit|decision|debate)\b/;
@@ -836,9 +842,6 @@ function hasSubvenueRoomConflict(rawBody: string, normalizedBody: string, subven
 
   for (const m of rawBody.matchAll(ROOM_DESIGNATOR_RE)) {
     recordMatch(m[1], m[2]);
-  }
-  for (const m of rawBody.matchAll(NUMERIC_ROOM_DESIGNATOR_RE)) {
-    recordMatch(`${m[1] || ""}${m[2]}`, m[3]);
   }
   return foundOtherRoom && !foundMatchingRoom;
 }

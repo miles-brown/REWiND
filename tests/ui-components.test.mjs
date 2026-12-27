@@ -49,28 +49,187 @@ test("emits the catalog's animation and scrolling utilities", async () => {
   assert.match(css, /prefers-reduced-motion:\s*reduce/);
 });
 
+function stripCssComments(css) {
+  let out = "";
+  let quote = null;
+  for (let i = 0; i < css.length; i++) {
+    const ch = css[i];
+    const next = css[i + 1];
+    if (quote) {
+      out += ch;
+      if (ch === "\\" && next !== undefined) {
+        out += next;
+        i++;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      out += ch;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      const end = css.indexOf("*/", i + 2);
+      const commentSlice = end === -1 ? css.slice(i) : css.slice(i, end + 2);
+      for (const c of commentSlice) {
+        out += c === "\n" ? "\n" : " ";
+      }
+      i = end === -1 ? css.length : end + 1;
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+function extractCssRuleBlocks(css) {
+  const cleanCss = stripCssComments(css);
+  const rules = [];
+  const stack = [];
+  let quote = null;
+  let parenDepth = 0;
+  let current = "";
+
+  for (let i = 0; i < cleanCss.length; i++) {
+    const ch = cleanCss[i];
+    const next = cleanCss[i + 1];
+    if (quote) {
+      current += ch;
+      if (ch === "\\" && next !== undefined) {
+        current += next;
+        i++;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === "(") {
+      parenDepth++;
+      current += ch;
+      continue;
+    }
+    if (ch === ")" && parenDepth > 0) {
+      parenDepth--;
+      current += ch;
+      continue;
+    }
+    if (parenDepth === 0 && ch === "{") {
+      stack.push({ prelude: current.trim().replace(/\s+/g, " "), declarations: [] });
+      current = "";
+      continue;
+    }
+    if (parenDepth === 0 && ch === ";") {
+      if (stack.length > 0 && current.trim()) {
+        stack[stack.length - 1].declarations.push(current.trim());
+      }
+      current = "";
+      continue;
+    }
+    if (parenDepth === 0 && ch === "}") {
+      if (stack.length > 0) {
+        const frame = stack.pop();
+        if (current.trim()) {
+          frame.declarations.push(current.trim());
+        }
+        const parsedDeclarations = [];
+        for (const rawDecl of frame.declarations) {
+          const colonIdx = rawDecl.indexOf(":");
+          if (colonIdx === -1) continue;
+          const prop = rawDecl.slice(0, colonIdx).trim().toLowerCase();
+          if (!/^-?[a-z_][a-z0-9_-]*$/i.test(prop)) continue;
+          const value = rawDecl.slice(colonIdx + 1).trim().replace(/\s+/g, " ");
+          parsedDeclarations.push([prop, value]);
+        }
+        if (parsedDeclarations.length > 0) {
+          rules.push({ prelude: frame.prelude, declarations: parsedDeclarations });
+        }
+      }
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  return rules;
+}
+
+function assertPrefixedPropertyPairing(css, propName, minPairs) {
+  const unprefixed = propName.toLowerCase();
+  const prefixed = `-webkit-${unprefixed}`;
+  const rules = extractCssRuleBlocks(css);
+  let totalPairs = 0;
+
+  for (const rule of rules) {
+    const prefixedValues = [];
+    const unprefixedValues = [];
+    for (const [prop, val] of rule.declarations) {
+      if (prop === prefixed) prefixedValues.push(val);
+      else if (prop === unprefixed) unprefixedValues.push(val);
+    }
+    if (prefixedValues.length === 0 && unprefixedValues.length === 0) continue;
+    assert.deepEqual(
+      [...prefixedValues].sort(),
+      [...unprefixedValues].sort(),
+      `CSS rule "${rule.prelude}" must pair every ${prefixed} and ${unprefixed} declaration with identical values`,
+    );
+    totalPairs += unprefixedValues.length;
+  }
+
+  assert.ok(
+    totalPairs >= minPairs,
+    `Expected at least ${minPairs} paired ${prefixed}/${unprefixed} declarations, found ${totalPairs}`,
+  );
+  return totalPairs;
+}
+
+test("assertPrefixedPropertyPairing ignores comments and rejects cross-rule or mismatched values", () => {
+  assert.throws(
+    () =>
+      assertPrefixedPropertyPairing(
+        "/* -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); */ .a { backdrop-filter: blur(8px); }",
+        "backdrop-filter",
+        1,
+      ),
+    /must pair every -webkit-backdrop-filter and backdrop-filter/,
+  );
+  assert.throws(
+    () =>
+      assertPrefixedPropertyPairing(
+        ".a { -webkit-mask-image: linear-gradient(#000, transparent); } .b { mask-image: linear-gradient(#000, transparent); }",
+        "mask-image",
+        1,
+      ),
+    /must pair every -webkit-mask-image and mask-image/,
+  );
+  assert.throws(
+    () =>
+      assertPrefixedPropertyPairing(
+        ".a { -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(12px); }",
+        "backdrop-filter",
+        1,
+      ),
+    /must pair every -webkit-backdrop-filter and backdrop-filter/,
+  );
+});
+
 test("maintains cross-browser CSS prefixes and @supports scrollbar guards in globals.css", async () => {
   const globalsCss = await readFile(path.join(root, "app/globals.css"), "utf8");
+  const cleanGlobalsCss = stripCssComments(globalsCss);
 
-  const backdropCount = (globalsCss.match(/(?<![-\w])backdrop-filter\s*:/g) || []).length;
-  const webkitBackdropCount = (globalsCss.match(/-webkit-backdrop-filter\s*:/g) || []).length;
-  assert.equal(webkitBackdropCount, backdropCount, "every backdrop-filter must be paired with -webkit-backdrop-filter");
-  assert.ok(backdropCount >= 24);
+  assertPrefixedPropertyPairing(globalsCss, "backdrop-filter", 24);
+  assertPrefixedPropertyPairing(globalsCss, "mask-image", 2);
+  assertPrefixedPropertyPairing(globalsCss, "user-select", 3);
 
-  const maskCount = (globalsCss.match(/(?<![-\w])mask-image\s*:/g) || []).length;
-  const webkitMaskCount = (globalsCss.match(/-webkit-mask-image\s*:/g) || []).length;
-  assert.equal(webkitMaskCount, maskCount, "every mask-image must be paired with -webkit-mask-image");
-  assert.ok(maskCount >= 2);
-
-  const userSelectCount = (globalsCss.match(/(?<![-\w])user-select\s*:/g) || []).length;
-  const webkitUserSelectCount = (globalsCss.match(/-webkit-user-select\s*:/g) || []).length;
-  assert.equal(webkitUserSelectCount, userSelectCount, "every user-select must be paired with -webkit-user-select");
-  assert.ok(userSelectCount >= 3);
-
-  assert.doesNotMatch(globalsCss, /min-height\s*:\s*auto\b/, "globals.css must use min-height: 0 instead of min-height: auto");
+  assert.doesNotMatch(cleanGlobalsCss, /min-height\s*:\s*auto\b/, "globals.css must use min-height: 0 instead of min-height: auto");
 
   // Verify every scrollbar-width / scrollbar-color declaration lives inside an @supports block
-  const lines = globalsCss.split("\n");
+  const lines = cleanGlobalsCss.split("\n");
   let depth = 0;
   let supportsStartDepth = null;
   for (let i = 0; i < lines.length; i++) {
@@ -95,6 +254,11 @@ test("maintains cross-browser CSS prefixes and @supports scrollbar guards in glo
       }
     }
   }
+});
+
+test("EventExplorer search button accessible name includes visible Go label", async () => {
+  const explorerSource = await readFile(path.join(root, "components/rewind/EventExplorer.tsx"), "utf8");
+  assert.match(explorerSource, /aria-label="Go: run event search"/);
 });
 
 test("forwards progress semantics to the primitive", async () => {

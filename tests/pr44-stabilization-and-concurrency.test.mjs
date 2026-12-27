@@ -670,12 +670,62 @@ test("concurrent same-day distinct-venue ingestion produces deterministic collis
 });
 
 test("gemini-pr-review.mjs fails closed in CI, rejects CHANGES REQUESTED, and never fakes [x] checks", async () => {
-  const { runAutomatedReview, parseReviewVerdict } = await import("../scripts/gemini-pr-review.mjs");
+  const { runAutomatedReview, parseReviewVerdict, DEFAULT_MAX_DIFF_CHARS } = await import("../scripts/gemini-pr-review.mjs");
 
+  assert.equal(DEFAULT_MAX_DIFF_CHARS, 300000);
   assert.equal(parseReviewVerdict("**Review Verdict**: ❌ **CHANGES REQUESTED**").blocking, true);
   assert.equal(parseReviewVerdict("**Review Verdict**: ✅ **APPROVED**").blocking, false);
+  assert.deepEqual(
+    parseReviewVerdict("**Review Verdict**: ⚠️ **APPROVED WITH NITS**"),
+    { status: "APPROVED WITH NITS", blocking: false },
+  );
+  const notApproved = parseReviewVerdict("**Review Verdict**: ❌ **NOT APPROVED**");
+  assert.equal(notApproved.blocking, true);
+  assert.notEqual(notApproved.status, "APPROVED");
+  const conditionallyApproved = parseReviewVerdict("**Review Verdict**: ⚠️ **CONDITIONALLY APPROVED**");
+  assert.equal(conditionallyApproved.blocking, true);
+  assert.notEqual(conditionallyApproved.status, "APPROVED");
+  const proseApproved = parseReviewVerdict("The proposal was approved earlier.");
+  assert.equal(proseApproved.blocking, true);
+  assert.equal(proseApproved.status, "UNKNOWN");
   assert.equal(parseReviewVerdict("Review incomplete").blocking, true);
   assert.equal(parseReviewVerdict("Review incomplete").status, "UNKNOWN");
+
+  const truncatedOutcome = await runAutomatedReview({
+    diff: "+ const x = 123456789012345678901234567890;",
+    changedFiles: ["M\tapp/page.tsx"],
+    maxDiffChars: 20,
+    env: { CI: "true", GEMINI_API_KEY: "test-key" },
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        candidates: [{ content: { parts: [{ text: "**Review Verdict**: ✅ **APPROVED**" }] } }],
+      }),
+    }),
+  });
+  assert.equal(truncatedOutcome.truncated, true);
+  assert.equal(truncatedOutcome.ok, false);
+  assert.equal(truncatedOutcome.exitCode, 1);
+  assert.equal(truncatedOutcome.verdict.blocking, true);
+  assert.match(truncatedOutcome.reviewBody, /Partial Coverage \(Blocking\)/);
+
+  const completeOutcome = await runAutomatedReview({
+    diff: "+ const x = 1;",
+    changedFiles: ["M\tapp/page.tsx"],
+    maxDiffChars: 100,
+    env: { CI: "true", GEMINI_API_KEY: "test-key" },
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        candidates: [{ content: { parts: [{ text: "**Review Verdict**: ✅ **APPROVED**" }] } }],
+      }),
+    }),
+  });
+  assert.equal(completeOutcome.truncated, false);
+  assert.equal(completeOutcome.ok, true);
+  assert.equal(completeOutcome.exitCode, 0);
 
   const failedOutcome = await runAutomatedReview({
     diff: "+ const x = 1;",
@@ -1056,7 +1106,7 @@ test("round-3 regressions: PR_NUMBER dispatch binding, room prose vs designator,
     fetchedDocumentPositivelyContradictsCandidate,
   } = await vite.ssrLoadModule("/lib/ingestion/source-verification.ts");
 
-  // 2. Ordinary prose "The room was full" must NOT conflict with subvenue "Room A", while "Room B" MUST conflict
+  // 2. Ordinary prose "The room was full" must NOT conflict with subvenue "Room A", while "Room B" and capitalization variants MUST conflict
   const proseRoomBody = "Official Transcript 2024-06-15. The room was full during remarks by Benjamin Netanyahu in Geneva.";
   assert.equal(
     fetchedDocumentCorroboratesCandidate(
@@ -1072,6 +1122,27 @@ test("round-3 regressions: PR_NUMBER dispatch binding, room prose vs designator,
         title: "Geneva Remarks",
         startDate: "2024-06-15",
         subvenue: "Room A",
+        city: "Geneva",
+        participants: [{ name: "Benjamin Netanyahu" }],
+      }
+    ),
+    true
+  );
+  const proseRoomABody = "Official Transcript 2024-06-15. The room a moment later was quiet during remarks by Benjamin Netanyahu in Geneva.";
+  assert.equal(
+    fetchedDocumentCorroboratesCandidate(
+      {
+        sourceId: "src-r3-prose-room-a",
+        url: "https://digitallibrary.un.org/record/r3-prose-room-a",
+        httpStatus: 200,
+        sha256: sha256Hex(proseRoomABody),
+        rawContent: proseRoomABody,
+        fetchProvenance: "verified-http-fetch",
+      },
+      {
+        title: "Geneva Remarks",
+        startDate: "2024-06-15",
+        subvenue: "Room B",
         city: "Geneva",
         participants: [{ name: "Benjamin Netanyahu" }],
       }
@@ -1098,6 +1169,33 @@ test("round-3 regressions: PR_NUMBER dispatch binding, room prose vs designator,
     ),
     true
   );
+  for (const [label, body, subvenue] of [
+    ["upper-room-b", "Official Transcript 2024-06-15. Press Briefing in ROOM B. Benjamin Netanyahu spoke in Geneva.", "Room A"],
+    ["lower-room-b", "Official Transcript 2024-06-15. Press Briefing in room B. Benjamin Netanyahu spoke in Geneva.", "Room A"],
+    ["committee-room-b", "Official Transcript 2024-06-15. Session in COMMITTEE ROOM B. Benjamin Netanyahu spoke in Geneva.", "Committee Room A"],
+    ["lower-room-4b", "Official Transcript 2024-06-15. Session in room 4b. Benjamin Netanyahu spoke in Geneva.", "Room 4A"],
+  ]) {
+    assert.equal(
+      fetchedDocumentPositivelyContradictsCandidate(
+        {
+          sourceId: `src-r3-${label}`,
+          url: `https://digitallibrary.un.org/record/r3-${label}`,
+          httpStatus: 200,
+          sha256: sha256Hex(body),
+          rawContent: body,
+          fetchProvenance: "verified-http-fetch",
+        },
+        {
+          title: "Geneva Remarks",
+          startDate: "2024-06-15",
+          subvenue,
+          city: "Geneva",
+        }
+      ),
+      true,
+      `Expected room conflict for ${label}`,
+    );
+  }
 
   // 3. Occurrence header date inside aligned excerpt MUST still reject mismatched sitting date
   const excerptHeaderBody = "14 June 2024 — Geneva address by Benjamin Netanyahu.";
@@ -1276,7 +1374,7 @@ test("round-3 regressions: PR_NUMBER dispatch binding, room prose vs designator,
   assert.equal(ksRes.error, null);
   assert.equal(ksRes.count, 1001, "Keyset scan must continue past batch 1's reportedTotal and retrieve evt-stale-0999");
 
-  // 6. Locality alias normalization in matchesStreetAddressIdentity ("NYC" === "New York", "Oxford" !== "London")
+  // 6. Locality alias normalization in matchesStreetAddressIdentity ("NYC" === "New York", "Oxford" !== "London", US/UK aliases, and non-Latin distinctness)
   const { matchesStreetAddressIdentity } = await vite.ssrLoadModule("/lib/rewind/utils.ts");
   assert.equal(
     matchesStreetAddressIdentity(
@@ -1288,6 +1386,34 @@ test("round-3 regressions: PR_NUMBER dispatch binding, room prose vs designator,
   );
   assert.equal(
     matchesStreetAddressIdentity("10 High Street, Oxford", "10 High Street, London", ["Oxford", "London"]),
+    false
+  );
+  assert.equal(
+    matchesStreetAddressIdentity("10 High Street, US", "10 High Street, United States"),
+    true
+  );
+  assert.equal(
+    matchesStreetAddressIdentity("10 Downing Street, UK", "10 Downing Street, United Kingdom"),
+    true
+  );
+  assert.equal(
+    matchesStreetAddressIdentity("10 Downing Street, Great Britain", "10 Downing Street, United Kingdom"),
+    true
+  );
+  assert.equal(
+    matchesStreetAddressIdentity("1-1-1, 東京", "1-1-1, 大阪"),
+    false
+  );
+  assert.equal(
+    matchesStreetAddressIdentity("1-1-1, 東京", "1-1-1, 東京"),
+    true
+  );
+  assert.equal(
+    matchesStreetAddressIdentity("1-1-1, 東京 1", "1-1-1, 大阪 1"),
+    false
+  );
+  assert.equal(
+    matchesStreetAddressIdentity("10 Lenina, Москва", "10 Lenina, Казань"),
     false
   );
 
