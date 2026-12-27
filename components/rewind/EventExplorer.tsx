@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
+import { useCallback, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronLeft, ChevronRight, Filter, Search, X } from "lucide-react";
 import type { EventRecord } from "@/lib/rewind";
@@ -37,19 +37,17 @@ export function EventExplorer({
     serverPagination?.initialSort ?? (serverPagination ? "desc" : "asc")
   );
 
-  useEffect(() => {
-    if (!serverPagination) return;
+  const serverSyncKey = serverPagination
+    ? `${serverPagination.initialQuery ?? ""}\0${serverPagination.initialType ?? "All"}\0${serverPagination.initialStatus ?? "all"}\0${serverPagination.initialSort ?? "desc"}`
+    : null;
+  const [prevServerSyncKey, setPrevServerSyncKey] = useState<string | null>(serverSyncKey);
+  if (serverPagination && serverSyncKey !== prevServerSyncKey) {
+    setPrevServerSyncKey(serverSyncKey);
     setQuery(serverPagination.initialQuery ?? "");
     setType(serverPagination.initialType ?? "All");
     setStatus(serverPagination.initialStatus ?? "all");
     setSort(serverPagination.initialSort ?? "desc");
-  }, [
-    serverPagination,
-    serverPagination?.initialQuery,
-    serverPagination?.initialType,
-    serverPagination?.initialStatus,
-    serverPagination?.initialSort,
-  ]);
+  }
 
   const navigateServerEvents = useCallback(
     (overrides: {
