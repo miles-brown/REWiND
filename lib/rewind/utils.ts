@@ -806,6 +806,19 @@ export function extractStreetAddressCore(address?: string | null): string {
   return stripTrailingPostalSuffix(head) || trimmed;
 }
 
+function normalizeAddressLocalityIdentity(rawSeg: string): string {
+  const cleaned = stripTrailingPostalSuffix(rawSeg.replace(/\s+/g, " ").trim());
+  if (!cleaned) return "";
+  const key = cleaned.replace(/[.,]/g, " ").replace(/\s+/g, " ").trim();
+  if (key === "us" || key === "usa" || key === "u s" || key === "u s a" || key === "united states of america") {
+    return "united-states";
+  }
+  if (key === "uk" || key === "u k" || key === "great britain") {
+    return "united-kingdom";
+  }
+  return getCanonicalCitySlug("loc", cleaned);
+}
+
 /**
  * Compares two street address strings by normalized street identity rather than substring containment,
  * keeping distinct street numbers (e.g. "10" vs "110", "Bahnhofstrasse 1" vs "Bahnhofstrasse 10") separate
@@ -862,11 +875,11 @@ export function matchesStreetAddressIdentity(
 
   const candLocalities = candParts.trailingSegments
     .filter((seg) => !isSubUnitSegment(seg))
-    .map((seg) => stripTrailingPostalSuffix(seg.replace(/\s+/g, " ").trim()))
+    .map(normalizeAddressLocalityIdentity)
     .filter(Boolean);
   const targetLocalities = targetParts.trailingSegments
     .filter((seg) => !isSubUnitSegment(seg))
-    .map((seg) => stripTrailingPostalSuffix(seg.replace(/\s+/g, " ").trim()))
+    .map(normalizeAddressLocalityIdentity)
     .filter(Boolean);
 
   if (candLocalities.length > 0 && targetLocalities.length > 0) {

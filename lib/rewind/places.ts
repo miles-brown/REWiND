@@ -4031,10 +4031,12 @@ export async function getGeographicHierarchyStrict(
   const cityAddressesMap = new Map<string, AddressNode[]>();
   const countryCitiesMap = new Map<string, CityNode[]>();
 
-  // Pre-calculate physical venue keys per city-venue name using identical city/country normalization as the main loop
-  const venuePhysicalKeysByName = new Map<string, Set<string>>();
-  rawPlaces.forEach((p) => {
-    if (!isVenuePlaceRecord(p)) return;
+  // Pre-calculate physical venue keys per city-venue name using the exact same classification
+  // reconciliation rules as the main VenueNode merge loop (inferred rows coalesce with explicit
+  // stationary rows, or with a sole explicit mobile vessel alias; conflicting explicit flags stay separate).
+  const explicitMobileBaseKeys = new Set<string>();
+  const explicitStationaryBaseKeys = new Set<string>();
+  const computeVenueBaseKey = (p: PlaceRecord) => {
     const venueName = (p.venue || "").trim();
     const meta = resolveMatchedPlaceMetadata(p);
     const resolvedRawCountry = p.country && p.country !== "Unknown" ? p.country : meta?.country || p.country;
@@ -4053,7 +4055,34 @@ export async function getGeographicHierarchyStrict(
     const street = isMobile ? "" : sanitizePlaceSlug(recordedStreet.trim() || meta?.streetAddress || "");
     const nameKey = `${cityKey}::${cNorm}`;
     const baseDedupKey = (meta?.canonicalVenue || !street) ? nameKey : `${nameKey}::${street}`;
-    const dedupKey = isExplicit ? `${baseDedupKey}::${isMobile ? "mobile" : "stationary"}` : baseDedupKey;
+    return { nameKey, baseDedupKey, isMobile, isExplicit };
+  };
+  const resolvePhysicalVenueDedupKey = (
+    baseDedupKey: string,
+    isMobile: boolean,
+    isExplicit: boolean
+  ): string => {
+    if (isExplicit) {
+      return `${baseDedupKey}::${isMobile ? "mobile" : "stationary"}`;
+    }
+    if (explicitMobileBaseKeys.has(baseDedupKey) && !explicitStationaryBaseKeys.has(baseDedupKey)) {
+      return `${baseDedupKey}::mobile`;
+    }
+    return `${baseDedupKey}::stationary`;
+  };
+  rawPlaces.forEach((p) => {
+    if (!isVenuePlaceRecord(p)) return;
+    const { baseDedupKey, isMobile, isExplicit } = computeVenueBaseKey(p);
+    if (!isExplicit) return;
+    if (isMobile) explicitMobileBaseKeys.add(baseDedupKey);
+    else explicitStationaryBaseKeys.add(baseDedupKey);
+  });
+
+  const venuePhysicalKeysByName = new Map<string, Set<string>>();
+  rawPlaces.forEach((p) => {
+    if (!isVenuePlaceRecord(p)) return;
+    const { nameKey, baseDedupKey, isMobile, isExplicit } = computeVenueBaseKey(p);
+    const dedupKey = resolvePhysicalVenueDedupKey(baseDedupKey, isMobile, isExplicit);
     if (!venuePhysicalKeysByName.has(nameKey)) venuePhysicalKeysByName.set(nameKey, new Set());
     venuePhysicalKeysByName.get(nameKey)!.add(dedupKey);
   });
@@ -4178,15 +4207,11 @@ export async function getGeographicHierarchyStrict(
         ? `${cityCityKey}::${canonicalVenueNorm}`
         : `${cityCityKey}::${canonicalVenueNorm}::${normStreet}`;
       const currentIsExplicitClassification = typeof p.isMobileVessel === "boolean" || Boolean(meta);
-      let venueDedupKey = baseVenueDedupKey;
-      const existingBaseVenue = venuesMap.get(baseVenueDedupKey);
-      if (existingBaseVenue && existingBaseVenue.isMobileVessel !== isMobileVessel) {
-        const existingIsExplicit = Boolean(venueClassificationExplicitMap.get(baseVenueDedupKey));
-        if (existingIsExplicit && currentIsExplicitClassification) {
-          // Keep conflicting explicit stationary/mobile venue classifications separate
-          venueDedupKey = `${baseVenueDedupKey}::${isMobileVessel ? "mobile" : "stationary"}`;
-        }
-      }
+      const venueDedupKey = resolvePhysicalVenueDedupKey(
+        baseVenueDedupKey,
+        isMobileVessel,
+        currentIsExplicitClassification
+      );
       const resolvedVenueSlug = sanitizePlaceSlug(p.slug || canonicalVenueName);
       if (!venuesMap.has(venueDedupKey)) {
         const dedupSet = new Set(currentVenueEventIds);

@@ -203,7 +203,7 @@ export function EventExplorer({
               type="button"
               onClick={() => navigateServerEvents({ q: query, page: 1 })}
               aria-label="Run event search"
-              className="px-2 py-0.5 text-xs font-medium rounded border border-slate-600/60 text-slate-200 hover:bg-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400"
+              className="px-2 py-0.5 text-xs font-medium rounded border border-slate-600/60 text-slate-200 hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-sky-400"
             >
               Go
             </button>
@@ -268,7 +268,7 @@ export function EventExplorer({
                 disabled={currentPage <= 1 || isPending}
                 onClick={() => navigateServerEvents({ page: currentPage - 1 })}
                 aria-label={`Go to previous page, page ${Math.max(1, currentPage - 1)}`}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/70 px-4 py-2 text-sm font-medium text-slate-100 transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/70 px-4 py-2 text-sm font-medium text-slate-100 transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
               >
                 <ChevronLeft size={16} aria-hidden="true" />
                 Previous
@@ -283,7 +283,7 @@ export function EventExplorer({
                 disabled={currentPage >= totalPages || isPending}
                 onClick={() => navigateServerEvents({ page: currentPage + 1 })}
                 aria-label={`Go to next page, page ${Math.min(totalPages, currentPage + 1)}`}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/70 px-4 py-2 text-sm font-medium text-slate-100 transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/70 px-4 py-2 text-sm font-medium text-slate-100 transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
               >
                 Next
                 <ChevronRight size={16} aria-hidden="true" />

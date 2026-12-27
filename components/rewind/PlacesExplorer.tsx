@@ -161,7 +161,7 @@ function VenueTargetButton({
           onToggle(venue.id);
         }
       }}
-      className={`focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#38bdf8] focus-visible:shadow-[0_0_0_2px_#0f172a,0_0_0_5px_#0f172a] rounded font-medium border transition ${paddingClass} ${!hasCoords
+      className={`focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#38bdf8] focus-visible:shadow-[0_0_0_2px_#0f172a,0_0_0_5px_#0f172a] rounded font-medium border transition ${paddingClass} ${!hasCoords
         ? "bg-slate-200 text-slate-500 border-slate-300 cursor-not-allowed opacity-50"
         : isSelected
           ? "bg-sky-700 text-white border-sky-700 shadow-sm"
@@ -878,7 +878,7 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
           role="region"
           aria-label="Interactive Full Map"
         >
-          <div className="full-map-viewport h-[750px] w-full rounded-xl overflow-hidden border border-white/15 relative">
+          <div className="full-map-viewport h-187.5 w-full rounded-xl overflow-hidden border border-white/15 relative">
             <MapGraphic
               events={mapEvents}
               disableJourneys={true}

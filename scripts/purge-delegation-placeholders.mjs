@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import { createClient } from "@supabase/supabase-js";
 
@@ -51,29 +52,63 @@ function isEligibleDelegationPlaceholder(p) {
   return isSyntheticName && hasNonPersonMetadata && lacksBiographicalIdentifiers;
 }
 
+function computePlaceholderRevisionDigest(p) {
+  return crypto
+    .createHash("sha256")
+    .update(
+      JSON.stringify([
+        p.id ?? null,
+        p.canonical_name ?? null,
+        p.slug ?? null,
+        p.classification ?? null,
+        p.primary_role ?? null,
+        p.summary ?? null,
+        p.updated_at ?? null,
+      ])
+    )
+    .digest("hex")
+    .slice(0, 12);
+}
+
 function parseConfirmedPlaceholderIds(argv) {
-  const confirmed = new Set();
+  const confirmed = new Map();
+  let exportFile = null;
+  const allowUnversioned = argv.includes("--allow-unversioned-confirm");
+
+  const registerToken = (token) => {
+    const trimmed = token.trim();
+    if (!trimmed || trimmed.startsWith("#")) return;
+    const atIdx = trimmed.lastIndexOf("@");
+    if (atIdx > 0 && /^[0-9a-f]{12}$/i.test(trimmed.slice(atIdx + 1))) {
+      confirmed.set(trimmed.slice(0, atIdx), trimmed.slice(atIdx + 1).toLowerCase());
+    } else {
+      confirmed.set(trimmed, null);
+    }
+  };
+
   for (const arg of argv) {
     if (arg.startsWith("--confirm-ids=")) {
       const raw = arg.slice("--confirm-ids=".length);
-      for (const id of raw.split(",").map((s) => s.trim()).filter(Boolean)) {
-        confirmed.add(id);
+      for (const id of raw.split(",")) {
+        registerToken(id);
       }
     } else if (arg.startsWith("--confirm-file=")) {
       const filePath = arg.slice("--confirm-file=".length).trim();
       if (filePath) {
         const contents = fs.readFileSync(filePath, "utf8");
-        for (const line of contents.split(/[\r\n,]+/).map((s) => s.trim()).filter(Boolean)) {
-          if (!line.startsWith("#")) confirmed.add(line);
+        for (const line of contents.split(/[\r\n,]+/)) {
+          registerToken(line);
         }
       }
+    } else if (arg.startsWith("--export-confirm-file=")) {
+      exportFile = arg.slice("--export-confirm-file=".length).trim() || null;
     }
   }
-  return confirmed;
+  return { confirmed, exportFile, allowUnversioned };
 }
 
 async function run() {
-  const confirmedIds = parseConfirmedPlaceholderIds(process.argv.slice(2));
+  const { confirmed: confirmedIds, exportFile, allowUnversioned } = parseConfirmedPlaceholderIds(process.argv.slice(2));
   console.log("Querying placeholder people via Supabase REST API...");
   const rawPeople = [];
   let from = 0;
@@ -108,9 +143,16 @@ async function run() {
   }
 
   console.log("Verified placeholders identified for audited archival correction:");
-  people.slice(0, 10).forEach((p) => console.log(`  - [${p.id}] ${p.canonical_name} (${p.slug})`));
+  people.slice(0, 10).forEach((p) =>
+    console.log(`  - [${p.id}@${computePlaceholderRevisionDigest(p)}] ${p.canonical_name} (${p.slug})`)
+  );
   if (people.length > 10) {
     console.log(`  ... and ${people.length - 10} more.`);
+  }
+  if (exportFile) {
+    const lines = people.map((p) => `${p.id}@${computePlaceholderRevisionDigest(p)}`);
+    fs.writeFileSync(exportFile, `${lines.join("\n")}\n`, "utf8");
+    console.log(`Wrote ${lines.length} revision-bound confirmation tokens to ${exportFile}.`);
   }
 
   // In accordance with AGENTS.md Section 5.6 Permanent Addition & Non-Deletion Rule:
@@ -206,15 +248,33 @@ async function run() {
 
   if (confirmedIds.size === 0) {
     console.log(
-      "Dry-run audit complete: no records were archived. Re-run with --confirm-ids=<id1,id2,...> or --confirm-file=<path> after per-record editorial review to archive confirmed synthetic placeholders."
+      "Dry-run audit complete: no records were archived. Re-run with --confirm-ids=<id@revision,...> or --confirm-file=<path> (or export tokens with --export-confirm-file=<path>) after per-record editorial review to archive confirmed synthetic placeholders."
     );
     return;
   }
 
-  const confirmedPeople = people.filter((p) => confirmedIds.has(p.id));
+  const confirmedPeople = [];
+  for (const p of people) {
+    if (!confirmedIds.has(p.id)) continue;
+    const expectedDigest = confirmedIds.get(p.id);
+    const actualDigest = computePlaceholderRevisionDigest(p);
+    if (expectedDigest === null && !allowUnversioned) {
+      console.warn(
+        `Skipping archival for person [${p.id}]: confirmation token lacks inspected @revision digest (expected ${p.id}@${actualDigest}). Re-run dry-run and pass --confirm-ids=${p.id}@${actualDigest}.`
+      );
+      continue;
+    }
+    if (expectedDigest !== null && expectedDigest !== actualDigest) {
+      console.warn(
+        `Skipping archival for person [${p.id}]: dossier revision changed since inspection (confirmed @${expectedDigest}, current @${actualDigest}). Re-inspect before archiving.`
+      );
+      continue;
+    }
+    confirmedPeople.push(p);
+  }
   const confirmedPersonIds = confirmedPeople.map((p) => p.id);
   if (confirmedPeople.length === 0) {
-    console.log("No eligible placeholder records matched the explicitly confirmed IDs; zero records modified.");
+    console.log("No eligible placeholder records matched the explicitly confirmed revision-bound IDs; zero records modified.");
     return;
   }
 

@@ -1006,3 +1006,298 @@ test("round-2 regressions: incidental dates, 503 vs contradiction, approve corro
   assert.equal(recheckRes.success, false, "Recheck must not certify Room A from rejected Room B source");
   assert.equal(roomAEafterMerge?.verificationStatus, "provisional");
 });
+
+test("round-3 regressions: PR_NUMBER dispatch binding, room prose vs designator, excerpt header dates, substring place match, stale keyset count, locality aliases, and role snapshot", async () => {
+  // 1. resolveDispatchedPullRequest resolves target PR base/head diff and fails closed on API error
+  const { resolveDispatchedPullRequest } = await import("../scripts/gemini-pr-review.mjs");
+  const baseSha = "1111111111111111111111111111111111111111";
+  const headSha = "2222222222222222222222222222222222222222";
+  const gitCalls = [];
+  const dispatched = await resolveDispatchedPullRequest({
+    prNumber: "44",
+    repo: "miles-brown/REWiND",
+    token: "tok",
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        number: 44,
+        title: "Stabilize PR 44",
+        base: { ref: "main", sha: baseSha },
+        head: { ref: "feature/test", sha: headSha },
+      }),
+    }),
+    execFileImpl: (cmd, args) => {
+      gitCalls.push([cmd, ...args]);
+      if (args[0] === "diff" && args[1] === "--name-status") return "M\tapp/page.tsx\n";
+      if (args[0] === "diff") return "+ const ok = true;\n";
+      return "";
+    },
+  });
+  assert.equal(dispatched.eventData.number, 44);
+  assert.equal(dispatched.diff, "+ const ok = true;\n");
+  assert.deepEqual(dispatched.changedFiles, ["M\tapp/page.tsx"]);
+  assert.ok(gitCalls.some((c) => c[1] === "diff" && c[2] === `${baseSha}...${headSha}`));
+
+  await assert.rejects(
+    () =>
+      resolveDispatchedPullRequest({
+        prNumber: "44",
+        repo: "miles-brown/REWiND",
+        token: "tok",
+        fetchImpl: async () => ({ ok: false, status: 404, json: async () => ({}) }),
+        execFileImpl: () => "",
+      }),
+    /Failed to fetch PR #44 metadata/
+  );
+
+  const {
+    fetchedDocumentCorroboratesCandidate,
+    fetchedDocumentPositivelyContradictsCandidate,
+  } = await vite.ssrLoadModule("/lib/ingestion/source-verification.ts");
+
+  // 2. Ordinary prose "The room was full" must NOT conflict with subvenue "Room A", while "Room B" MUST conflict
+  const proseRoomBody = "Official Transcript 2024-06-15. The room was full during remarks by Benjamin Netanyahu in Geneva.";
+  assert.equal(
+    fetchedDocumentCorroboratesCandidate(
+      {
+        sourceId: "src-r3-prose-room",
+        url: "https://digitallibrary.un.org/record/r3-prose-room",
+        httpStatus: 200,
+        sha256: sha256Hex(proseRoomBody),
+        rawContent: proseRoomBody,
+        fetchProvenance: "verified-http-fetch",
+      },
+      {
+        title: "Geneva Remarks",
+        startDate: "2024-06-15",
+        subvenue: "Room A",
+        city: "Geneva",
+        participants: [{ name: "Benjamin Netanyahu" }],
+      }
+    ),
+    true
+  );
+  const roomBBody = "Official Transcript 2024-06-15. Press Briefing in Room B. Benjamin Netanyahu spoke in Geneva.";
+  assert.equal(
+    fetchedDocumentPositivelyContradictsCandidate(
+      {
+        sourceId: "src-r3-room-b",
+        url: "https://digitallibrary.un.org/record/r3-room-b",
+        httpStatus: 200,
+        sha256: sha256Hex(roomBBody),
+        rawContent: roomBBody,
+        fetchProvenance: "verified-http-fetch",
+      },
+      {
+        title: "Geneva Remarks",
+        startDate: "2024-06-15",
+        subvenue: "Room A",
+        city: "Geneva",
+      }
+    ),
+    true
+  );
+
+  // 3. Occurrence header date inside aligned excerpt MUST still reject mismatched sitting date
+  const excerptHeaderBody = "14 June 2024 — Geneva address by Benjamin Netanyahu.";
+  assert.equal(
+    fetchedDocumentCorroboratesCandidate(
+      {
+        sourceId: "src-r3-excerpt-header",
+        url: "https://digitallibrary.un.org/record/r3-excerpt-header",
+        httpStatus: 200,
+        sha256: sha256Hex(excerptHeaderBody),
+        rawContent: excerptHeaderBody,
+        fetchProvenance: "verified-http-fetch",
+      },
+      {
+        title: "Geneva address",
+        startDate: "2024-06-15",
+        city: "Geneva",
+        participants: [{ name: "Benjamin Netanyahu" }],
+      },
+      excerptHeaderBody
+    ),
+    false
+  );
+  assert.equal(
+    fetchedDocumentPositivelyContradictsCandidate(
+      {
+        sourceId: "src-r3-excerpt-header-contra",
+        url: "https://digitallibrary.un.org/record/r3-excerpt-header",
+        httpStatus: 200,
+        sha256: sha256Hex(excerptHeaderBody),
+        rawContent: excerptHeaderBody,
+        fetchProvenance: "verified-http-fetch",
+      },
+      {
+        title: "Geneva address",
+        startDate: "2024-06-15",
+        city: "Geneva",
+      },
+      excerptHeaderBody
+    ),
+    true
+  );
+
+  // 4. In-memory substring place match ("Wellington Hall Annex" -> "Wellington Hall") must NOT bypass venue conflict
+  const { resolvePlace, isAuthoritativeVenuePlaceMatch } = await vite.ssrLoadModule("/lib/ingestion/resolve.ts");
+  const { findDuplicateEvent } = await vite.ssrLoadModule("/lib/ingestion/deduplicate.ts");
+  const { getRelationalStore } = await vite.ssrLoadModule("/lib/db/client.ts");
+  const store = getRelationalStore();
+  store.places.push({
+    id: "plc-r3-wellington-hall",
+    slug: "wellington-hall-r3",
+    venue: "Wellington Hall",
+    city: "Bridgetown",
+    country: "Barbados",
+    placeType: "venue",
+    latitude: null,
+    longitude: null,
+  });
+  const subPlaceRes = resolvePlace("Wellington Hall Annex", "Bridgetown", "Barbados");
+  assert.equal(subPlaceRes.placeMatchType, "substring");
+  assert.equal(isAuthoritativeVenuePlaceMatch(subPlaceRes), false);
+  store.events.push({
+    id: "evt-r3-wellington-main",
+    slug: "evt-r3-wellington-main",
+    parentId: null,
+    eventType: "press-conference",
+    title: "Caribbean Trade Forum",
+    summary: "Remarks at Wellington Hall",
+    description: null,
+    startDate: "2024-10-20",
+    endDate: null,
+    temporalPrecision: "exact-day",
+    placeId: "plc-r3-wellington-hall",
+    verificationStatus: "verified",
+    confidenceScore: 0.98,
+    publicationStatus: "published",
+    publicationLane: "auto-publish",
+    significanceScore: 70,
+    sourceIds: [],
+    participants: [{ personId: "benjamin-netanyahu", name: "Benjamin Netanyahu", role: "principal" }],
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
+  const subDupMatch = findDuplicateEvent({
+    title: "Caribbean Trade Forum",
+    summary: "Remarks at Wellington Hall Annex",
+    startDate: "2024-10-20",
+    temporalPrecision: "exact-day",
+    eventType: "press-conference",
+    venue: "Wellington Hall Annex",
+    city: "Bridgetown",
+    country: "Barbados",
+    participants: [{ name: "Benjamin Netanyahu", role: "principal" }],
+    claims: [],
+  });
+  assert.equal(subDupMatch.isDuplicate, false, "Substring place match must not collapse distinct venue annexes");
+
+  // 5. Keyset scan must NOT stop early against batch 1's stale reportedTotal when a new row appears before batch 2
+  const { getEvents } = await vite.ssrLoadModule("/lib/rewind/events.ts");
+  let ksRows = Array.from({ length: 1000 }, (_, i) => ({
+    id: `evt-stale-${String(i).padStart(4, "0")}`,
+    slug: `evt-stale-${String(i).padStart(4, "0")}`,
+    title: `Stale Count Event ${i}`,
+    summary: "Stale count regression",
+    start_date: "2024-03-01",
+    publication_status: "published",
+    verification_status: "verified",
+    city: "London",
+    country: "United Kingdom",
+    address: "12 Downing Street",
+    address_id: null,
+  }));
+  let ksCalls = 0;
+  const makeStaleBuilder = (table) => {
+    let cursorFilter = null;
+    let limitVal = 1000;
+    const builder = {
+      select: () => builder,
+      eq: () => builder,
+      ilike: () => builder,
+      like: () => builder,
+      in: () => builder,
+      order: () => builder,
+      range: () => builder,
+      maybeSingle: async () => ({ data: null, error: null }),
+      or: (expr) => {
+        cursorFilter = expr;
+        return builder;
+      },
+      limit: (n) => {
+        limitVal = n;
+        return builder;
+      },
+      then: (resolve) => {
+        if (table !== "events") return resolve({ data: [], error: null });
+        ksCalls++;
+        if (ksCalls === 2) {
+          // Insert a new row between batch 1 cursor (0499) and final original row (0999)
+          ksRows.push({
+            id: "evt-stale-0600b",
+            slug: "evt-stale-0600b",
+            title: "Newly Published Event",
+            summary: "Inserted mid-scan",
+            start_date: "2024-03-01",
+            publication_status: "published",
+            verification_status: "verified",
+            city: "London",
+            country: "United Kingdom",
+            address: "12 Downing Street",
+            address_id: null,
+          });
+          ksRows.sort((a, b) => a.id.localeCompare(b.id));
+        }
+        let subset = ksRows.slice();
+        if (cursorFilter) {
+          const m = cursorFilter.match(/id\.gt\.([^)]+)\)/);
+          if (m) subset = subset.filter((r) => r.id > m[1]);
+        }
+        resolve({ data: subset.slice(0, limitVal), count: ksRows.length, error: null });
+      },
+    };
+    return builder;
+  };
+  const ksRes = await getEvents(
+    {
+      legacyAddressQuery: {
+        streetAddress: "12 Downing Street",
+        city: "London",
+        country: "United Kingdom",
+      },
+      page: 1,
+      limit: 50,
+    },
+    { from: (table) => makeStaleBuilder(table) }
+  );
+  assert.equal(ksRes.error, null);
+  assert.equal(ksRes.count, 1001, "Keyset scan must continue past batch 1's reportedTotal and retrieve evt-stale-0999");
+
+  // 6. Locality alias normalization in matchesStreetAddressIdentity ("NYC" === "New York", "Oxford" !== "London")
+  const { matchesStreetAddressIdentity } = await vite.ssrLoadModule("/lib/rewind/utils.ts");
+  assert.equal(
+    matchesStreetAddressIdentity(
+      "10 High Street, NYC",
+      "10 High Street, New York, United States",
+      ["New York", "United States"]
+    ),
+    true
+  );
+  assert.equal(
+    matchesStreetAddressIdentity("10 High Street, Oxford", "10 High Street, London", ["Oxford", "London"]),
+    false
+  );
+
+  // 7. person_roles migration records full pre-consolidation rows in audit_log before DELETE
+  const rolesMigSql = fs.readFileSync(
+    path.join(root, "supabase/migrations/20260904170000_person_roles_natural_identity.sql"),
+    "utf-8"
+  );
+  assert.match(rolesMigSql, /'consolidated_rows',\s*v_prior_rows/);
+  assert.match(rolesMigSql, /'end_date',\s*end_date/);
+  assert.match(rolesMigSql, /'is_current',\s*is_current/);
+  assert.match(rolesMigSql, /'organisation_id',\s*organisation_id/);
+});

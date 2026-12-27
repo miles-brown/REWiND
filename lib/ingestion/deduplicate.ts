@@ -2,7 +2,13 @@ import { getRelationalStore, getDb } from "@/lib/db/client";
 import * as schema from "@/db/schema";
 import { eq, inArray, like } from "drizzle-orm";
 import type { ExtractedCandidateEvent, DeduplicationMatch } from "./types";
-import { resolveEntity, resolveEntityAsync, resolvePlace, resolvePlaceAsync } from "./resolve";
+import {
+  isAuthoritativeVenuePlaceMatch,
+  resolveEntity,
+  resolveEntityAsync,
+  resolvePlace,
+  resolvePlaceAsync,
+} from "./resolve";
 import { hasHardEventIdentityConflict } from "./source-verification";
 
 interface ParticipantIdentity {
@@ -80,7 +86,9 @@ export function findDuplicateEvent(
     candidate.latitude,
     candidate.longitude
   );
-  const candidatePlaceId = resolvedCandidatePlace.matchedExisting ? resolvedCandidatePlace.placeId : null;
+  const candidatePlaceId = isAuthoritativeVenuePlaceMatch(resolvedCandidatePlace)
+    ? resolvedCandidatePlace.placeId
+    : null;
 
   let highestMatch: DeduplicationMatch = { isDuplicate: false, similarity: 0.0 };
 
@@ -212,7 +220,7 @@ export async function findDuplicateEventAsync(
           candidate.latitude,
           candidate.longitude,
           db
-        ).then((p) => (p.matchedExisting ? p.placeId : null));
+        ).then((p) => (isAuthoritativeVenuePlaceMatch(p) ? p.placeId : null));
   // Query events on candidate date from DB
   const matchingDateEvents = await db
     .select({

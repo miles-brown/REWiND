@@ -1611,6 +1611,7 @@ export async function getEvents(
           cursorId !== null &&
           typeof query.or === "function" &&
           typeof query.limit === "function";
+        const isFirstBatch = !canUseKeysetCursor && cursorStartDate === null && sqlOffset === 0;
 
         const dateCmp = sortAscending ? "gt" : "lt";
         const batchPromise = canUseKeysetCursor
@@ -1671,7 +1672,10 @@ export async function getEvents(
         } else {
           sqlOffset += rawRows.length;
         }
-        if (reportedTotal !== null && seenSqlRowIds.size >= reportedTotal) {
+        // Stop immediately when the first response already contains every matching row,
+        // or when a keyset cursor query's own remaining count proves no rows remain after this batch.
+        // Never compare a later keyset batch against the first response's stale reportedTotal.
+        if ((isFirstBatch || canUseKeysetCursor) && typeof batchCount === "number" && rawRows.length >= batchCount) {
           break;
         }
         // A short keyset response can be a server-side row cap, so only an empty batch or exact count ends a keyset scan

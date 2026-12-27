@@ -756,26 +756,14 @@ const MONTH_NAME_MAP: Record<string, string> = {
   dec: "12", december: "12",
 };
 
-const ROOM_DESIGNATOR_RE = /\b((?:committee\s+|conference\s+|briefing\s+|hearing\s+|press\s+)?(?:room|hall|chamber|salon|studio|gallery))\s+([a-z0-9]+)\b/gi;
+const ROOM_DESIGNATOR_RE = /\b((?:(?:Committee|Conference|Briefing|Hearing|Press)\s+)?(?:Room|Hall|Chamber|Salon|Studio|Gallery))\s+([A-Z]|\d[A-Za-z0-9-]*|[A-Za-z]\d[A-Za-z0-9-]*|I|II|III|IV|V|VI|VII|VIII|IX|X|XI|XII)\b/g;
+const NUMERIC_ROOM_DESIGNATOR_RE = /\b((?:committee|conference|briefing|hearing|press)\s+)?(room|hall|chamber|salon|studio|gallery)\s+((?:\d[a-z0-9-]*|[a-z]\d[a-z0-9-]*))\b/gi;
 const INCIDENTAL_BEFORE_DATE_RE = /\b(?:since|before|after|prior\s+to|following|until|through|between|from|recall(?:ing)?|refer(?:ring)?\s+to|amend(?:ed|ing)?|adopted\s+on|signed\s+on|passed\s+on|enacted\s+on|earlier\s+on|back\s+on)\s+$/;
 const DETERMINER_BEFORE_DATE_RE = /\b(?:the|that|this|its|his|her|their|previous|earlier|prior)\s+$/;
 const INCIDENTAL_AFTER_DATE_RE = /^\s+(?:vote|ballot|motion|resolution|bill|act|treaty|accord|agreement|referendum|election|attack|ceasefire|ruling|judgment|order|report|letter|memorandum|declaration|summit|decision|debate)\b/;
 
-function extractExplicitDatesWithAttribution(
-  normalizedBody: string,
-  alignedExcerpt?: string
-): Set<string> {
+function extractExplicitDatesWithAttribution(normalizedBody: string): Set<string> {
   const occurrenceDates = new Set<string>();
-  const excerptRanges: Array<[number, number]> = [];
-  if (alignedExcerpt && alignedExcerpt.length >= 16) {
-    let searchFrom = 0;
-    while (searchFrom < normalizedBody.length) {
-      const idx = normalizedBody.indexOf(alignedExcerpt, searchFrom);
-      if (idx === -1) break;
-      excerptRanges.push([idx, idx + alignedExcerpt.length]);
-      searchFrom = idx + alignedExcerpt.length;
-    }
-  }
 
   const matches: Array<{ date: string; start: number; end: number; incidental: boolean }> = [];
   const registerMatch = (date: string, start: number, end: number) => {
@@ -784,8 +772,7 @@ function extractExplicitDatesWithAttribution(
     const isPhraseIncidental =
       INCIDENTAL_BEFORE_DATE_RE.test(beforeCtx) ||
       (DETERMINER_BEFORE_DATE_RE.test(beforeCtx) && INCIDENTAL_AFTER_DATE_RE.test(afterCtx));
-    const insideExcerpt = excerptRanges.some(([s, e]) => start >= s && end <= e);
-    matches.push({ date, start, end, incidental: isPhraseIncidental || insideExcerpt });
+    matches.push({ date, start, end, incidental: isPhraseIncidental });
   };
 
   for (const m of normalizedBody.matchAll(/\b((?:18|19|20)\d{2})-(\d{2})-(\d{2})\b/g)) {
@@ -817,7 +804,7 @@ function extractExplicitDatesWithAttribution(
   return occurrenceDates;
 }
 
-function hasSubvenueRoomConflict(normalizedBody: string, subvenue?: string | null): boolean {
+function hasSubvenueRoomConflict(rawBody: string, normalizedBody: string, subvenue?: string | null): boolean {
   const candSubNorm = (subvenue || "")
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, " ")
@@ -827,7 +814,7 @@ function hasSubvenueRoomConflict(normalizedBody: string, subvenue?: string | nul
     return false;
   }
   const candRoomMatch = candSubNorm.match(
-    /\b((?:committee\s+|conference\s+|briefing\s+|hearing\s+|press\s+)?(?:room|hall|chamber|salon|studio|gallery))\s+([a-z0-9]+)\b/i
+    /\b((?:committee\s+|conference\s+|briefing\s+|hearing\s+|press\s+)?(?:room|hall|chamber|salon|studio|gallery))\s+([a-z]|\d[a-z0-9-]*|[a-z]\d[a-z0-9-]*|i|ii|iii|iv|v|vi|vii|viii|ix|x|xi|xii)\b/i
   );
   if (!candRoomMatch) return false;
   const candRoomKind = candRoomMatch[1].replace(/\s+/g, " ").toLowerCase();
@@ -835,9 +822,9 @@ function hasSubvenueRoomConflict(normalizedBody: string, subvenue?: string | nul
 
   let foundOtherRoom = false;
   let foundMatchingRoom = false;
-  for (const m of normalizedBody.matchAll(ROOM_DESIGNATOR_RE)) {
-    const kind = m[1].replace(/\s+/g, " ").toLowerCase();
-    const code = m[2].toLowerCase();
+  const recordMatch = (kindRaw: string, codeRaw: string) => {
+    const kind = kindRaw.replace(/\s+/g, " ").toLowerCase();
+    const code = codeRaw.toLowerCase();
     if (kind === candRoomKind) {
       if (code === candRoomCode) {
         foundMatchingRoom = true;
@@ -845,6 +832,13 @@ function hasSubvenueRoomConflict(normalizedBody: string, subvenue?: string | nul
         foundOtherRoom = true;
       }
     }
+  };
+
+  for (const m of rawBody.matchAll(ROOM_DESIGNATOR_RE)) {
+    recordMatch(m[1], m[2]);
+  }
+  for (const m of rawBody.matchAll(NUMERIC_ROOM_DESIGNATOR_RE)) {
+    recordMatch(`${m[1] || ""}${m[2]}`, m[3]);
   }
   return foundOtherRoom && !foundMatchingRoom;
 }
@@ -884,10 +878,7 @@ export function fetchedDocumentCorroboratesCandidate(
   // for same-year full dates, ignore incidental references (e.g. "the 14 June 2024 vote" inside a sitting transcript)
   const candDateFull = (candidate.startDate || "").trim().slice(0, 10);
   const candYear = candDateFull.slice(0, 4);
-  const occurrenceFullDates = extractExplicitDatesWithAttribution(
-    normalizedBody,
-    hasAlignedRawText ? trimmedRawText : undefined
-  );
+  const occurrenceFullDates = extractExplicitDatesWithAttribution(normalizedBody);
   let hasExactDateMatch = false;
   if (/^\d{4}$/.test(candYear)) {
     const mentionedYears = normalizedBody.match(/\b(?:18|19|20)\d{2}\b/g);
@@ -906,7 +897,7 @@ export function fetchedDocumentCorroboratesCandidate(
   }
 
   // 2b. Reject when fetched document names a conflicting room/hall within the same building
-  if (hasSubvenueRoomConflict(normalizedBody, candidate.subvenue)) {
+  if (hasSubvenueRoomConflict(fetchRec.rawContent, normalizedBody, candidate.subvenue)) {
     return false;
   }
 
@@ -992,10 +983,7 @@ export function fetchedDocumentPositivelyContradictsCandidate(
     if (mentionedYears && mentionedYears.length > 0 && !mentionedYears.includes(candYear)) {
       return true;
     }
-    const occurrenceFullDates = extractExplicitDatesWithAttribution(
-      normalizedBody,
-      hasAlignedRawText ? trimmedRawText : undefined
-    );
+    const occurrenceFullDates = extractExplicitDatesWithAttribution(normalizedBody);
     if (/^\d{4}-\d{2}-\d{2}$/.test(candDateFull) && occurrenceFullDates.size > 0) {
       const sameYearDates = Array.from(occurrenceFullDates).filter((d) => d.startsWith(`${candYear}-`));
       if (sameYearDates.length > 0 && !sameYearDates.includes(candDateFull)) {
@@ -1004,7 +992,7 @@ export function fetchedDocumentPositivelyContradictsCandidate(
     }
   }
 
-  if (hasSubvenueRoomConflict(normalizedBody, candidate.subvenue)) {
+  if (hasSubvenueRoomConflict(fetchRec.rawContent, normalizedBody, candidate.subvenue)) {
     return true;
   }
 

@@ -4,6 +4,7 @@ DO $$
 DECLARE
   v_dup record;
   v_locked record;
+  v_prior_rows jsonb;
   v_conflict record;
   v_base_suffix text;
   v_candidate_title text;
@@ -45,6 +46,25 @@ BEGIN
     END IF;
 
     IF v_locked.distinct_org_count <= 1 THEN
+      -- Snapshot full pre-consolidation rows so any conflicting non-null end_date/is_current values remain recoverable
+      SELECT jsonb_agg(
+        jsonb_build_object(
+          'id', id,
+          'person_id', person_id,
+          'title', title,
+          'organisation_id', organisation_id,
+          'start_date', start_date,
+          'end_date', end_date,
+          'is_current', is_current
+        )
+        ORDER BY id
+      )
+      INTO v_prior_rows
+      FROM public.person_roles
+      WHERE person_id = v_dup.person_id
+        AND title = v_dup.title
+        AND COALESCE(start_date, '') = v_dup.norm_start_date;
+
       UPDATE public.person_roles
       SET
         organisation_id = COALESCE(organisation_id, v_locked.sole_org_id),
@@ -68,7 +88,8 @@ BEGIN
           'start_date', NULLIF(v_dup.norm_start_date, ''),
           'kept_id', v_locked.keep_id,
           'preserved_organisation_id', v_locked.sole_org_id,
-          'consolidated_ids', v_locked.all_ids
+          'consolidated_ids', v_locked.all_ids,
+          'consolidated_rows', v_prior_rows
         )::text
       );
 

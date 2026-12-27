@@ -13,6 +13,7 @@ function escapeIlikePattern(str: string): string {
   return str.replace(/[%_\\]/g, "\\$&");
 }
 import {
+  isAuthoritativeVenuePlaceMatch,
   resolveEntity,
   resolveEntityAsync,
   resolvePlace,
@@ -738,8 +739,10 @@ export function processCandidateEvent(
       db
     );
 
-    // Deduplicate against live PostgreSQL database events using resolved live place identity
-    const liveCandidatePlaceId = livePlaceResolution.matchedExisting ? livePlaceResolution.placeId : null;
+    // Deduplicate against live PostgreSQL database events using authoritative exact/alias place identity
+    const liveCandidatePlaceId = isAuthoritativeVenuePlaceMatch(livePlaceResolution)
+      ? livePlaceResolution.placeId
+      : null;
     const liveDeduplication = await findDuplicateEventAsync(candidate, db, liveCandidatePlaceId);
     syncResult.deduplication = liveDeduplication;
 
@@ -1596,7 +1599,7 @@ export function processCandidateEvent(
               candidateCity: candidate.city,
               candidateCountry: candidate.country,
               candidateVenue: candidate.venue,
-              candidatePlaceId: effectivePlaceId || liveCandidatePlaceId,
+              candidatePlaceId: liveCandidatePlaceId,
               candidateSubvenue: candidate.subvenue || null,
               candidateParticipants: liveSlugCandidateParticipants,
               targetParticipants: lockedTargetParticipants,

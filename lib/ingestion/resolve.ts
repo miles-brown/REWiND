@@ -499,6 +499,15 @@ export interface PlaceResolution {
   longitude?: number | null;
   confidence: number;
   matchedExisting?: boolean;
+  placeMatchType?: "exact" | "alias" | "substring" | "city-only" | "fallback";
+}
+
+export function isAuthoritativeVenuePlaceMatch(res?: PlaceResolution | null): boolean {
+  return Boolean(
+    res &&
+      res.matchedExisting &&
+      (res.placeMatchType === "exact" || res.placeMatchType === "alias")
+  );
 }
 
 function sanitizeCoordinates(lat?: number, lng?: number): { latitude?: number; longitude?: number } {
@@ -662,6 +671,8 @@ export function resolvePlace(
   if (distinctVenueCityIds.length === 1) {
     const pl = venueCityMatches.find((p) => p.id === distinctVenueCityIds[0])!;
     const resolvedCoords = resolveMatchedCoordinates(pl.latitude, pl.longitude, coords);
+    const plVenueNorm = (pl.venue || "").toLowerCase().replace(/[^\w\s]/g, "").trim();
+    const isExactVenueMatch = Boolean(normVenue && plVenueNorm === normVenue);
     return {
       placeId: pl.id,
       venue: pl.venue,
@@ -671,6 +682,7 @@ export function resolvePlace(
       longitude: resolvedCoords.longitude,
       confidence: 0.98,
       matchedExisting: true,
+      placeMatchType: isExactVenueMatch ? "exact" : "substring",
     };
   }
 
@@ -688,6 +700,7 @@ export function resolvePlace(
         longitude: resolvedCoords.longitude,
         confidence: 0.92,
         matchedExisting: true,
+        placeMatchType: "city-only",
       };
     } else if (cityOnlyMatches.length > 1) {
       const generalMatches = cityOnlyMatches.filter(
@@ -716,6 +729,7 @@ export function resolvePlace(
             longitude: resolvedCoords.longitude,
             confidence: 0.92,
             matchedExisting: true,
+            placeMatchType: "city-only",
           };
         }
       }
@@ -734,6 +748,7 @@ export function resolvePlace(
     longitude: coords.longitude,
     confidence: 0.85,
     matchedExisting: false,
+    placeMatchType: "fallback",
   };
 }
 
@@ -817,6 +832,7 @@ export async function resolvePlaceAsync(
             longitude: resolvedCoords.longitude,
             confidence: 0.98,
             matchedExisting: true,
+            placeMatchType: "exact",
           };
         }
       }
@@ -863,6 +879,7 @@ export async function resolvePlaceAsync(
             longitude: resolvedCoords.longitude,
             confidence: 0.95,
             matchedExisting: true,
+            placeMatchType: "alias",
           };
         }
       }
@@ -892,6 +909,7 @@ export async function resolvePlaceAsync(
             longitude: resolvedCoords.longitude,
             confidence: 0.92,
             matchedExisting: true,
+            placeMatchType: "city-only",
           };
         } else if (cityMatches.length > 1) {
           // If multiple places exist in the city, check for a general city marker
@@ -921,6 +939,7 @@ export async function resolvePlaceAsync(
                 longitude: resolvedCoords.longitude,
                 confidence: 0.92,
                 matchedExisting: true,
+                placeMatchType: "city-only",
               };
             }
           }

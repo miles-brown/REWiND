@@ -10,7 +10,7 @@
  * 5. Supports explicit `--offline` flag outside CI for unchecked static diff pre-checks.
  */
 
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -302,15 +302,81 @@ export async function runAutomatedReview({
   };
 }
 
-async function upsertGitHubComment(commentBody, { token, repo, eventData, fetchImpl = fetch }) {
-  if (!token || !eventData) {
-    console.log("No GitHub Actions PR context detected. Skipping PR comment post.");
-    return;
+export async function resolveDispatchedPullRequest({
+  prNumber,
+  repo,
+  token,
+  fetchImpl = fetch,
+  execFileImpl = execFileSync,
+}) {
+  const normalizedPr = String(prNumber ?? "").trim();
+  if (!/^[1-9]\d*$/.test(normalizedPr)) {
+    throw new Error(`Manual workflow_dispatch requires a positive numeric PR_NUMBER (received "${normalizedPr || ""}").`);
+  }
+  if (!token) {
+    throw new Error("Manual workflow_dispatch requires GITHUB_TOKEN to resolve target PR metadata and diff.");
   }
 
-  const prNumber = eventData.pull_request?.number || eventData.number;
-  if (!prNumber) {
-    console.log("No pull request number found in GitHub event data.");
+  const prUrl = `https://api.github.com/repos/${repo}/pulls/${normalizedPr}`;
+  const prRes = await fetchImpl(prUrl, {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/vnd.github.v3+json",
+      "User-Agent": "REWiND-Automated-Review-Agent",
+    },
+  });
+  if (!prRes.ok) {
+    throw new Error(`Failed to fetch PR #${normalizedPr} metadata from GitHub (${prRes.status}).`);
+  }
+  const pr = await prRes.json();
+  const baseSha = String(pr?.base?.sha || "").trim();
+  const headSha = String(pr?.head?.sha || "").trim();
+  if (!/^[0-9a-f]{40}$/i.test(baseSha) || !/^[0-9a-f]{40}$/i.test(headSha)) {
+    throw new Error(`PR #${normalizedPr} returned invalid base/head SHAs.`);
+  }
+
+  const fetchRefs = [`+refs/pull/${normalizedPr}/head:refs/remotes/origin/pr-${normalizedPr}-head`];
+  const baseRef = typeof pr?.base?.ref === "string" ? pr.base.ref.trim() : "";
+  if (baseRef && /^[\w./-]+$/.test(baseRef)) {
+    fetchRefs.push(`+refs/heads/${baseRef}:refs/remotes/origin/${baseRef}`);
+  }
+  execFileImpl("git", ["fetch", "--no-tags", "origin", ...fetchRefs], {
+    encoding: "utf-8",
+    maxBuffer: 10 * 1024 * 1024,
+  });
+
+  const diff = execFileImpl("git", ["diff", `${baseSha}...${headSha}`], {
+    encoding: "utf-8",
+    maxBuffer: 10 * 1024 * 1024,
+  });
+  const changedOutput = execFileImpl("git", ["diff", "--name-status", `${baseSha}...${headSha}`], {
+    encoding: "utf-8",
+    maxBuffer: 10 * 1024 * 1024,
+  });
+  const changedFiles = String(changedOutput || "")
+    .trim()
+    .split("\n")
+    .filter(Boolean);
+
+  return {
+    diff: String(diff || ""),
+    changedFiles,
+    eventData: {
+      number: Number(normalizedPr),
+      pull_request: pr,
+    },
+  };
+}
+
+async function upsertGitHubComment(commentBody, { token, repo, eventData, fetchImpl = fetch }) {
+  const fallbackPr = String(process.env.PR_NUMBER || "").trim();
+  const prNumber =
+    eventData?.pull_request?.number ||
+    eventData?.number ||
+    (/^[1-9]\d*$/.test(fallbackPr) ? Number(fallbackPr) : null);
+  if (!token || !prNumber) {
+    console.log("No GitHub Actions PR context detected. Skipping PR comment post.");
     return;
   }
 
@@ -360,9 +426,7 @@ async function main() {
   const offline = args.has("--offline");
 
   console.log("Starting REWiND Automated AI Code Review Agent...");
-  const diff = getGitDiff();
-  const changedFiles = getChangedFiles();
-
+  const repo = getRepositoryName();
   let eventData = null;
   const eventPath = process.env.GITHUB_EVENT_PATH;
   if (eventPath && fs.existsSync(eventPath)) {
@@ -371,6 +435,35 @@ async function main() {
     } catch (err) {
       console.warn("Warning: Could not parse GITHUB_EVENT_PATH:", err.message);
     }
+  }
+
+  let diff;
+  let changedFiles;
+  const rawDispatchedPr = String(process.env.PR_NUMBER || "").trim();
+  if (!offline && rawDispatchedPr && !eventData?.pull_request?.number) {
+    try {
+      const resolved = await resolveDispatchedPullRequest({
+        prNumber: rawDispatchedPr,
+        repo,
+        token: process.env.GITHUB_TOKEN,
+      });
+      diff = resolved.diff;
+      changedFiles = resolved.changedFiles;
+      eventData = resolved.eventData;
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      console.error(`Failed to resolve dispatched PR #${rawDispatchedPr}: ${errMsg}`);
+      if (process.env.GITHUB_TOKEN && /^[1-9]\d*$/.test(rawDispatchedPr)) {
+        await upsertGitHubComment(
+          `### ❌ Automated AI Review Failed (Target PR Resolution Error)\n\n${errMsg}`,
+          { token: process.env.GITHUB_TOKEN, repo, eventData: { number: Number(rawDispatchedPr) } }
+        );
+      }
+      process.exit(1);
+    }
+  } else {
+    diff = getGitDiff();
+    changedFiles = getChangedFiles();
   }
 
   const outcome = await runAutomatedReview({
@@ -385,10 +478,10 @@ async function main() {
   console.log(outcome.reviewBody);
   console.log("========================================================\n");
 
-  if (!offline && process.env.GITHUB_TOKEN && eventData) {
+  if (!offline && process.env.GITHUB_TOKEN && (eventData?.pull_request?.number || eventData?.number || /^[1-9]\d*$/.test(rawDispatchedPr))) {
     await upsertGitHubComment(outcome.reviewBody, {
       token: process.env.GITHUB_TOKEN,
-      repo: getRepositoryName(),
+      repo,
       eventData,
     });
   }
