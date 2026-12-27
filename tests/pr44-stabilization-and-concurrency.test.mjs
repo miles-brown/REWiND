@@ -5,6 +5,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { createServer } from "vite";
 
+// Isolate from any live database: these suites exercise the in-memory store
+delete process.env.DATABASE_URL;
+delete process.env.POSTGRES_URL;
+
 const root = process.cwd();
 
 let vite;
@@ -225,7 +229,7 @@ test("verifyEvent rejects uncorroborated previously-eligible links and promotes 
   assert.equal(res1.eventSlug, `${goodEventId}-slug`);
   assert.equal(res2.eventSlug, `${goodEventId}-slug`);
   const alreadyCount = [res1, res2].filter((r) => r.alreadyVerified === true).length;
-  assert.ok(alreadyCount >= 0 && alreadyCount <= 1);
+  assert.equal(alreadyCount, 1, "Exactly one concurrent verifyEvent call must report alreadyVerified");
   assert.equal(
     store.events.find((e) => e.id === goodEventId)?.verificationStatus,
     "verified"
@@ -329,7 +333,7 @@ test("admin evidence API enforces CSRF origin check, Bearer auth, no-store cache
     const crossSiteRes = await routeMod.POST(crossSiteReq);
     assert.equal(crossSiteRes.status, 403);
 
-    // 4. Same-origin cookie POST passes CSRF guard (reaches handler -> 404 for nonexistent event)
+    // 4. Same-origin cookie POST passes CSRF guard and reaches verifyEvent (400 Event not found)
     const sameOriginReq = new Request("http://localhost:3000/api/admin/evidence", {
       method: "POST",
       headers: {
@@ -340,10 +344,11 @@ test("admin evidence API enforces CSRF origin check, Bearer auth, no-store cache
       body: JSON.stringify({ action: "verify_event", eventId: "evt-does-not-exist" }),
     });
     const sameOriginRes = await routeMod.POST(sameOriginReq);
-    assert.notEqual(sameOriginRes.status, 403);
-    assert.notEqual(sameOriginRes.status, 401);
+    assert.equal(sameOriginRes.status, 400);
+    const sameOriginBody = await sameOriginRes.json();
+    assert.match(String(sameOriginBody.error || ""), /Event not found/i);
 
-    // 5. Bearer token POST bypasses cookie CSRF check
+    // 5. Bearer token POST bypasses cookie CSRF check and reaches verifyEvent (400 Event not found)
     const bearerReq = new Request("http://localhost:3000/api/admin/evidence", {
       method: "POST",
       headers: {
@@ -353,8 +358,28 @@ test("admin evidence API enforces CSRF origin check, Bearer auth, no-store cache
       body: JSON.stringify({ action: "verify_event", eventId: "evt-does-not-exist" }),
     });
     const bearerRes = await routeMod.POST(bearerReq);
-    assert.notEqual(bearerRes.status, 403);
-    assert.notEqual(bearerRes.status, 401);
+    assert.equal(bearerRes.status, 400);
+    const bearerBody = await bearerRes.json();
+    assert.match(String(bearerBody.error || ""), /Event not found/i);
+
+    // 6. Malformed pagination parameters are rejected with HTTP 400
+    const badPageReq = new Request("http://localhost:3000/api/admin/evidence?provisionalPage=2junk&provisionalPageSize=10", {
+      method: "GET",
+      headers: {
+        authorization: `Bearer ${process.env.SESSION_SECRET}`,
+      },
+    });
+    const badPageRes = await routeMod.GET(badPageReq);
+    assert.equal(badPageRes.status, 400);
+
+    const badSizeReq = new Request("http://localhost:3000/api/admin/evidence?provisionalPage=1&provisionalPageSize=10abc", {
+      method: "GET",
+      headers: {
+        authorization: `Bearer ${process.env.SESSION_SECRET}`,
+      },
+    });
+    const badSizeRes = await routeMod.GET(badSizeReq);
+    assert.equal(badSizeRes.status, 400);
   } finally {
     if (origSecret === undefined) delete process.env.SESSION_SECRET;
     else process.env.SESSION_SECRET = origSecret;
@@ -403,10 +428,12 @@ test("getEvents fails closed on empty year, preserves single-source coordinates,
     address_id: null,
   }));
   let callNum = 0;
+  const observedCursors = [];
 
   const makeKeysetBuilder = (table) => {
     let cursorFilter = null;
     let limitVal = 1000;
+    let rangeWindow = null;
     const builder = {
       select: () => builder,
       eq: () => builder,
@@ -414,7 +441,10 @@ test("getEvents fails closed on empty year, preserves single-source coordinates,
       like: () => builder,
       in: () => builder,
       order: () => builder,
-      range: () => builder,
+      range: (from, to) => {
+        rangeWindow = { from, to };
+        return builder;
+      },
       maybeSingle: async () => ({ data: null, error: null }),
       or: (expr) => {
         cursorFilter = expr;
@@ -427,6 +457,7 @@ test("getEvents fails closed on empty year, preserves single-source coordinates,
       then: (resolve) => {
         if (table !== "events") return resolve({ data: [], error: null });
         callNum++;
+        observedCursors.push(cursorFilter);
         // Simulate withdrawal of the very first row between batch 1 and batch 2
         if (callNum === 2) {
           rows = rows.filter((r) => r.id !== "evt-keyset-0000");
@@ -439,7 +470,9 @@ test("getEvents fails closed on empty year, preserves single-source coordinates,
             subset = subset.filter((r) => r.id > afterId);
           }
         }
-        const sliced = subset.slice(0, limitVal);
+        const sliced = rangeWindow
+          ? subset.slice(rangeWindow.from, rangeWindow.to + 1)
+          : subset.slice(0, limitVal);
         resolve({ data: sliced, count: rows.length, error: null });
       },
     };
@@ -460,6 +493,61 @@ test("getEvents fails closed on empty year, preserves single-source coordinates,
   );
   assert.equal(keysetRes.error, null);
   assert.equal(keysetRes.count, 505, "Keyset cursor scan must not skip still-published events after mid-scan withdrawal");
+  assert.ok(callNum >= 2, "Keyset scan must issue a second batch for 505 rows");
+  assert.match(String(observedCursors[1] || ""), /id\.gt\.evt-keyset-0499\)/, "Second batch must use cursor from last row of batch 1");
+
+  // 4. Complete single-batch response (count === returned rows) stops without issuing a second request
+  let singleBatchCalls = 0;
+  const singleBatchRow = [
+    {
+      id: "evt-single-0001",
+      slug: "evt-single-0001",
+      title: "Single Row Event",
+      summary: "Single row exact count test",
+      start_date: "2024-02-01",
+      publication_status: "published",
+      verification_status: "verified",
+      city: "London",
+      country: "United Kingdom",
+      address: "10 Downing Street",
+      address_id: null,
+    },
+  ];
+  const makeSingleBuilder = (table) => {
+    const builder = {
+      select: () => builder,
+      eq: () => builder,
+      ilike: () => builder,
+      like: () => builder,
+      in: () => builder,
+      order: () => builder,
+      range: () => builder,
+      or: () => builder,
+      limit: () => builder,
+      maybeSingle: async () => ({ data: null, error: null }),
+      then: (resolve) => {
+        if (table !== "events") return resolve({ data: [], error: null });
+        singleBatchCalls++;
+        resolve({ data: singleBatchCalls === 1 ? singleBatchRow : [], count: 1, error: null });
+      },
+    };
+    return builder;
+  };
+  const singleRes = await getEvents(
+    {
+      legacyAddressQuery: {
+        streetAddress: "10 Downing Street",
+        city: "London",
+        country: "United Kingdom",
+      },
+      page: 1,
+      limit: 50,
+    },
+    { from: (table) => makeSingleBuilder(table) }
+  );
+  assert.equal(singleRes.error, null);
+  assert.equal(singleRes.count, 1);
+  assert.equal(singleBatchCalls, 1, "Complete single-batch exact-count response must not trigger a redundant second request");
 });
 
 test("resolveEventDisplayLocation and matchesStreetAddressIdentity handle address-only, street numbers, and Flat Rock localities", async () => {
@@ -506,6 +594,15 @@ test("resolveEventDisplayLocation and matchesStreetAddressIdentity handle addres
   assert.equal(
     matchesStreetAddressIdentity("10 High Street, Flat Alpha", "10 High Street, Flat Beta", ["London"]),
     false
+  );
+  // Conflicting localities must stay distinct while bare street matches locality-suffixed form
+  assert.equal(
+    matchesStreetAddressIdentity("10 High Street, Oxford", "10 High Street, London", ["Oxford", "London"]),
+    false
+  );
+  assert.equal(
+    matchesStreetAddressIdentity("10 High Street", "10 High Street, London", ["London"]),
+    true
   );
 });
 
@@ -577,6 +674,8 @@ test("gemini-pr-review.mjs fails closed in CI, rejects CHANGES REQUESTED, and ne
 
   assert.equal(parseReviewVerdict("**Review Verdict**: ❌ **CHANGES REQUESTED**").blocking, true);
   assert.equal(parseReviewVerdict("**Review Verdict**: ✅ **APPROVED**").blocking, false);
+  assert.equal(parseReviewVerdict("Review incomplete").blocking, true);
+  assert.equal(parseReviewVerdict("Review incomplete").status, "UNKNOWN");
 
   const failedOutcome = await runAutomatedReview({
     diff: "+ const x = 1;",
@@ -646,4 +745,264 @@ test("documentation paths exist and Drizzle schemas align with reconciliation mi
   assert.match(migrationSql, /idx_people_pub_status/);
   assert.match(migrationSql, /event_person_location_sources/);
   assert.match(migrationSql, /DEFAULT 'limited'/);
+});
+
+test("round-2 regressions: incidental dates, 503 vs contradiction, approve corroboration, and rejected merge persistence", async () => {
+  const {
+    fetchedDocumentCorroboratesCandidate,
+    fetchedDocumentPositivelyContradictsCandidate,
+  } = await vite.ssrLoadModule("/lib/ingestion/source-verification.ts");
+  const { processCandidateEvent } = await vite.ssrLoadModule("/lib/ingestion/pipeline.ts");
+  const { approveCandidate, mergeCandidate, verifyEvent } = await vite.ssrLoadModule("/lib/evidence-service.ts");
+  const { getRelationalStore } = await vite.ssrLoadModule("/lib/db/client.ts");
+  const store = getRelationalStore();
+
+  // 1. Incidental date reference inside aligned transcript must not reject a month-headed sitting
+  const juneTranscriptBody =
+    "Official Hansard Sitting — June 2024. Debate on Foreign Affairs by Benjamin Netanyahu regarding the 14 June 2024 vote in parliament.";
+  assert.equal(
+    fetchedDocumentCorroboratesCandidate(
+      {
+        sourceId: "src-r2-incidental",
+        url: "https://hansard.parliament.uk/2024-06-15",
+        httpStatus: 200,
+        sha256: sha256Hex(juneTranscriptBody),
+        rawContent: juneTranscriptBody,
+        fetchProvenance: "verified-http-fetch",
+      },
+      {
+        title: "Debate on Foreign Affairs",
+        startDate: "2024-06-15",
+        city: "London",
+        participants: [{ name: "Benjamin Netanyahu" }],
+      },
+      "Debate on Foreign Affairs by Benjamin Netanyahu regarding the 14 June 2024 vote"
+    ),
+    true
+  );
+
+  // Explicit occurrence date header on wrong day still conflicts
+  const wrongHeaderBody =
+    "14 June 2024 — Debate on Foreign Affairs. Benjamin Netanyahu addressed the House in London.";
+  assert.equal(
+    fetchedDocumentPositivelyContradictsCandidate(
+      {
+        sourceId: "src-r2-wrong-header",
+        url: "https://hansard.parliament.uk/2024-06-14",
+        httpStatus: 200,
+        sha256: sha256Hex(wrongHeaderBody),
+        rawContent: wrongHeaderBody,
+        fetchProvenance: "verified-http-fetch",
+      },
+      {
+        title: "Debate on Foreign Affairs",
+        startDate: "2024-06-15",
+        city: "London",
+      }
+    ),
+    true
+  );
+
+  // 2. 503 maintenance response is unavailable evidence, NOT REW-POL-EVIDENCE-CONFLICT
+  const maintBody = "503 Service Unavailable — scheduled maintenance window.";
+  const maintRes = await processCandidateEvent(
+    {
+      title: "Maintenance Window Resilient Session 2024",
+      eventType: "official-visit",
+      summary: "Diplomatic visit unaffected by transient 503 maintenance page.",
+      startDate: "2024-09-10",
+      venue: "Palais des Nations",
+      city: "Geneva",
+      country: "Switzerland",
+      temporalPrecision: "exact-day",
+      participants: [{ name: "Benjamin Netanyahu", role: "principal" }],
+      claims: [],
+    },
+    {
+      sourceId: "src-r2-503",
+      sourceTitle: "UN Maintenance Fetch",
+      publisher: "UN",
+      sourceType: "official-transcript",
+      sourceTier: "tier-a",
+      url: "https://digitallibrary.un.org/record/503001",
+      rawText: "Diplomatic visit transcript.",
+      fetchedAt: "2026-12-19T00:00:00.000Z",
+      fetchResult: {
+        url: "https://digitallibrary.un.org/record/503001",
+        requestedUrl: "https://digitallibrary.un.org/record/503001",
+        httpStatus: 503,
+        contentType: "text/plain",
+        sha256: sha256Hex(maintBody),
+        rawContent: maintBody,
+        fetchedAt: "2026-12-19T00:00:00.000Z",
+        fetchProvenance: "verified-http-fetch",
+      },
+    }
+  );
+  assert.notEqual(maintRes.policy.ruleId, "REW-POL-EVIDENCE-CONFLICT");
+  assert.equal(maintRes.lane, "auto-publish");
+  const maintEvt = store.events.find((e) => e.id === maintRes.publishedEventId);
+  assert.ok(maintEvt);
+  assert.equal(maintEvt.verificationStatus, "provisional");
+
+  // 3. approveCandidate keeps candidate with contradicting-year fetch provisional (not verified/0.98)
+  const conflictSrcId = "src-r2-appr-conflict";
+  const conflictBody = "2021-05-05 Archival record from a completely different year for Geneva Briefing.";
+  store.sources.push({
+    id: conflictSrcId,
+    title: "UN Record Conflict",
+    publisher: "UN",
+    sourceType: "official-transcript",
+    tier: "tier-a",
+    url: "https://digitallibrary.un.org/record/r2-appr-conflict",
+    archiveUrl: null,
+    author: null,
+    publicationDate: null,
+    trustScore: 1.0,
+    sourceLevel: null,
+    independenceStatus: null,
+    derivedFromSourceId: null,
+    sourceQuality: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
+  store.sourceFetches.push({
+    id: store.sourceFetches.length + 1,
+    sourceId: conflictSrcId,
+    url: "https://digitallibrary.un.org/record/r2-appr-conflict",
+    requestedUrl: "https://digitallibrary.un.org/record/r2-appr-conflict",
+    httpStatus: 200,
+    sha256: sha256Hex(conflictBody),
+    rawContent: conflictBody,
+    contentType: "text/plain",
+    fetchProvenance: "verified-http-fetch",
+    fetchedAt: new Date(),
+  });
+  const apprCandId = "cand-r2-appr-conflict";
+  store.candidateEvents.push({
+    id: apprCandId,
+    fingerprint: "fp-r2-appr-conflict",
+    rawExtraction: JSON.stringify({
+      sourceId: conflictSrcId,
+      eventType: "press-conference",
+      summary: "Geneva Briefing 2024",
+      venue: "Palais des Nations",
+      city: "Geneva",
+      country: "Switzerland",
+      participants: [{ name: "Benjamin Netanyahu", role: "principal" }],
+    }),
+    suggestedTitle: "Geneva Briefing 2024",
+    suggestedDate: "2024-05-05",
+    suggestedPlace: "Palais des Nations, Geneva, Switzerland",
+    suggestedParticipants: JSON.stringify([{ name: "Benjamin Netanyahu", role: "principal" }]),
+    primarySourceTier: "tier-a",
+    assignedLane: "human-review",
+    duplicateMatchId: null,
+    duplicateSimilarity: 0,
+    status: "pending",
+    rejectionReason: null,
+    createdAt: new Date(),
+  });
+  const apprRes = await approveCandidate(apprCandId, "Editor R2");
+  assert.equal(apprRes.success, true);
+  assert.equal(apprRes.verificationStatus, "provisional");
+  const apprEvt = store.events.find((e) => e.id === apprRes.eventSlug);
+  assert.ok(apprEvt);
+  assert.equal(apprEvt.verificationStatus, "provisional");
+  assert.equal(apprEvt.verificationEligibleSourceIds?.includes(conflictSrcId), false);
+
+  // 4. Merging Room B into Room A marks Room B source rejected so verifyEvent cannot promote Room A from it
+  const roomAEventId = "evt-r2-room-a";
+  const roomBSrcId = "src-r2-room-b";
+  const roomBBody = "2024-11-12 Diplomatic Briefing in Room B at Palais des Nations, Geneva. Benjamin Netanyahu spoke.";
+  store.events.push({
+    id: roomAEventId,
+    slug: `${roomAEventId}-slug`,
+    parentId: null,
+    eventType: "press-conference",
+    title: "Diplomatic Briefing",
+    summary: "Briefing in Room A",
+    description: null,
+    startDate: "2024-11-12",
+    endDate: null,
+    temporalPrecision: "exact-day",
+    placeId: "plc-geneva-palais-des-nations",
+    subvenue: "Room A",
+    verificationStatus: "provisional",
+    confidenceScore: 0.5,
+    publicationStatus: "published",
+    publicationLane: "provisional",
+    significanceScore: 70,
+    sourceIds: [],
+    verificationEligibleSourceIds: [],
+    verificationRejectedSourceIds: [],
+    participants: [{ personId: "benjamin-netanyahu", name: "Benjamin Netanyahu", role: "principal" }],
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
+  store.sources.push({
+    id: roomBSrcId,
+    title: "Room B Transcript",
+    publisher: "UN",
+    sourceType: "official-transcript",
+    tier: "tier-a",
+    url: "https://digitallibrary.un.org/record/r2-room-b",
+    archiveUrl: null,
+    author: null,
+    publicationDate: null,
+    trustScore: 1.0,
+    sourceLevel: null,
+    independenceStatus: null,
+    derivedFromSourceId: null,
+    sourceQuality: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
+  store.sourceFetches.push({
+    id: store.sourceFetches.length + 1,
+    sourceId: roomBSrcId,
+    url: "https://digitallibrary.un.org/record/r2-room-b",
+    requestedUrl: "https://digitallibrary.un.org/record/r2-room-b",
+    httpStatus: 200,
+    sha256: sha256Hex(roomBBody),
+    rawContent: roomBBody,
+    contentType: "text/plain",
+    fetchProvenance: "verified-http-fetch",
+    fetchedAt: new Date(),
+  });
+  const roomBCandId = "cand-r2-room-b";
+  store.candidateEvents.push({
+    id: roomBCandId,
+    fingerprint: "fp-r2-room-b",
+    rawExtraction: JSON.stringify({
+      sourceId: roomBSrcId,
+      eventType: "press-conference",
+      summary: "Briefing in Room B",
+      venue: "Palais des Nations",
+      subvenue: "Room B",
+      city: "Geneva",
+      country: "Switzerland",
+      participants: [{ name: "Benjamin Netanyahu", role: "principal" }],
+    }),
+    suggestedTitle: "Diplomatic Briefing",
+    suggestedDate: "2024-11-12",
+    suggestedPlace: "Palais des Nations, Geneva, Switzerland",
+    suggestedParticipants: JSON.stringify([{ name: "Benjamin Netanyahu", role: "principal" }]),
+    primarySourceTier: "tier-a",
+    assignedLane: "human-review",
+    duplicateMatchId: roomAEventId,
+    duplicateSimilarity: 0.9,
+    status: "pending",
+    rejectionReason: null,
+    createdAt: new Date(),
+  });
+  const mergeRes = await mergeCandidate(roomBCandId, roomAEventId, "Editor R2");
+  assert.equal(mergeRes.success, true);
+  assert.equal(mergeRes.promotionSkippedReason, "candidate-target-mismatch");
+  const roomAEafterMerge = store.events.find((e) => e.id === roomAEventId);
+  assert.ok(roomAEafterMerge?.verificationRejectedSourceIds?.includes(roomBSrcId));
+
+  const recheckRes = await verifyEvent(roomAEventId, "Editor R2");
+  assert.equal(recheckRes.success, false, "Recheck must not certify Room A from rejected Room B source");
+  assert.equal(roomAEafterMerge?.verificationStatus, "provisional");
 });

@@ -439,8 +439,8 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
     assert.ok(scriptCode.includes('typeof qRes.count !== "number"'), "Script must validate evidence counts");
     assert.ok(scriptCode.includes("archive_delegation_placeholder"), "Script must invoke atomic body-based RPC to compare summary and update");
     assert.ok(!scriptCode.includes('query.eq("summary"'), "Script must not place unbounded summary into URL-encoded filter");
-    assert.ok(scriptCode.includes('query.is("primary_role", null)'), "Script must handle null condition on primary_role predicate");
-    assert.ok(scriptCode.includes('query.is("updated_at", null)'), "Script must handle bounded revision token on update");
+    assert.ok(scriptCode.includes("p_expected_primary_role: currentPrimaryRole ?? null"), "Script must pass null primary_role revision expectation to the audited RPC");
+    assert.ok(scriptCode.includes("p_expected_updated_at: currentUpdatedAt ?? null"), "Script must pass bounded revision token to the audited RPC");
     assert.ok(scriptCode.includes("missingIds.length > 0"), "Script must reject verification if expected IDs are missing");
 
     const migrationPath = path.join(process.cwd(), "supabase/migrations/20260904120000_archive_delegation_placeholder_rpc.sql");
@@ -1862,8 +1862,8 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
 
     const purgeSrc = fs.readFileSync(path.join(process.cwd(), "scripts/purge-delegation-placeholders.mjs"), "utf8");
     assert.ok(purgeSrc.includes("isEligibleDelegationPlaceholder"), "Delegation archival script must re-check placeholder eligibility after conflicts");
-    assert.ok(purgeSrc.includes('.is("birth_date", null)'), "REST fallback update must bind to null birth_date");
-    assert.ok(purgeSrc.includes('.is("wikidata_id", null)'), "REST fallback update must bind to null wikidata_id");
+    assert.ok(purgeSrc.includes("refusing unaudited direct archival"), "Archival must require the audited RPC and never fall back to an unaudited direct UPDATE");
+    assert.ok(!purgeSrc.includes('.from("people")\n              .update('), "Archival must not issue direct people UPDATEs");
     const migrationSql = fs.readFileSync(
       path.join(process.cwd(), "supabase/migrations/20260904120000_archive_delegation_placeholder_rpc.sql"),
       "utf8"
@@ -2441,9 +2441,12 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
 
     // 10h. Purge script & SQL migration require tightened classification + primary_role eligibility (never matching NULL/NULL)
     assert.ok(purgeSrc.includes("isSyntheticName && hasNonPersonMetadata && lacksBiographicalIdentifiers"));
-    assert.ok(purgeSrc.includes('replace(/^ +| +$/g, "") === ""'));
+    assert.ok(purgeSrc.includes("p.primary_role.trim()") && purgeSrc.includes('trimmedRole === ""'));
     assert.ok(migrationSql.includes("p.classification IN ('delegation', 'entity')"));
-    assert.ok(migrationSql.includes("p.classification IS NULL") && migrationSql.includes("p.primary_role IN ('Delegation', 'Official Delegation')"));
+    assert.ok(
+      migrationSql.includes("p.classification IS NULL") &&
+        migrationSql.includes("pg_catalog.regexp_replace(COALESCE(p.primary_role, ''), '^[[:space:]]+|[[:space:]]+$', '', 'g') IN ('Delegation', 'Official Delegation')")
+    );
 
     // 10i. Corpus sync & enrichment SQL preserve curated venue address_id (clearing mobile vessels) and backfill event addresses from persisted venue
     assert.match(syncSrc, /CASE WHEN excluded\.is_mobile_vessel THEN NULL ELSE COALESCE\(public\.venues\.address_id,\s*excluded\.address_id\) END/);

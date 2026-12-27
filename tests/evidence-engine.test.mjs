@@ -3,6 +3,10 @@ import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 
+// Isolate from any live database: these suites exercise the in-memory store
+delete process.env.DATABASE_URL;
+delete process.env.POSTGRES_URL;
+
 const root = fileURLToPath(new URL("..", import.meta.url));
 const vite = await createServer({
   appType: "custom",
@@ -131,7 +135,7 @@ test("executes end-to-end ingestion pipeline with UN primary transcript adapter"
   const { getRelationalStore } = await vite.ssrLoadModule("/lib/db/client.ts");
 
   // 1. Metadata-only Tier-A UN submission without a verified HTTP fetch must publish as provisional (0.5)
-  const metadataResult = ingestUNDocument({
+  const metadataResult = await ingestUNDocument({
     symbol: "A/66/PV.19-META",
     title: "General Assembly 66th Session Metadata-Only Record",
     meetingDate: "2011-09-22",
@@ -155,7 +159,7 @@ test("executes end-to-end ingestion pipeline with UN primary transcript adapter"
   const fetchedBody =
     "Official UN Record A/66/PV.19, 2011-09-23. General Assembly 66th Session Official Plenary. Address by Prime Minister Benjamin Netanyahu at United Nations Headquarters, New York. Mr. President, ladies and gentlemen, Israel extends its hand in peace to all our neighbors...";
   const sha256 = crypto.createHash("sha256").update(fetchedBody, "utf8").digest("hex");
-  const result = ingestUNDocument({
+  const result = await ingestUNDocument({
     symbol: "A/66/PV.19",
     title: "General Assembly 66th Session Official Plenary",
     meetingDate: "2011-09-23",

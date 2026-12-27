@@ -52,23 +52,23 @@ BEGIN
     AND p.birth_date IS NULL
     AND p.wikidata_id IS NULL
     AND (
-      LOWER(TRIM(COALESCE(p.canonical_name, ''))) LIKE '%delegation'
-      OR LOWER(TRIM(COALESCE(p.canonical_name, ''))) LIKE '%delegation (%'
-      OR LOWER(TRIM(COALESCE(p.canonical_name, ''))) LIKE 'delegation of%'
-      OR LOWER(TRIM(COALESCE(p.slug, ''))) LIKE '%-delegation'
+      LOWER(pg_catalog.regexp_replace(COALESCE(p.canonical_name, ''), '^[[:space:]]+|[[:space:]]+$', '', 'g')) LIKE '%delegation'
+      OR LOWER(pg_catalog.regexp_replace(COALESCE(p.canonical_name, ''), '^[[:space:]]+|[[:space:]]+$', '', 'g')) LIKE '%delegation (%'
+      OR LOWER(pg_catalog.regexp_replace(COALESCE(p.canonical_name, ''), '^[[:space:]]+|[[:space:]]+$', '', 'g')) LIKE 'delegation of%'
+      OR LOWER(pg_catalog.regexp_replace(COALESCE(p.slug, ''), '^[[:space:]]+|[[:space:]]+$', '', 'g')) LIKE '%-delegation'
     )
     AND (
       (
         p.classification IN ('delegation', 'entity')
         AND (
           p.primary_role IS NULL
-          OR TRIM(p.primary_role) = ''
-          OR p.primary_role IN ('Delegation', 'Official Delegation', 'Event Participant')
+          OR pg_catalog.regexp_replace(p.primary_role, '^[[:space:]]+|[[:space:]]+$', '', 'g') = ''
+          OR pg_catalog.regexp_replace(p.primary_role, '^[[:space:]]+|[[:space:]]+$', '', 'g') IN ('Delegation', 'Official Delegation', 'Event Participant')
         )
       )
       OR (
         p.classification IS NULL
-        AND p.primary_role IN ('Delegation', 'Official Delegation')
+        AND pg_catalog.regexp_replace(COALESCE(p.primary_role, ''), '^[[:space:]]+|[[:space:]]+$', '', 'g') IN ('Delegation', 'Official Delegation')
       )
     )
   RETURNING

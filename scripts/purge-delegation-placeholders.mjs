@@ -33,14 +33,15 @@ function isEligibleDelegationPlaceholder(p) {
     slug.endsWith("-delegation");
   const hasExplicitDelegationClassification =
     p.classification === "delegation" || p.classification === "entity";
+  const trimmedRole = typeof p.primary_role === "string" ? p.primary_role.trim() : p.primary_role;
   const hasExplicitDelegationRole =
-    p.primary_role === "Delegation" || p.primary_role === "Official Delegation";
+    trimmedRole === "Delegation" || trimmedRole === "Official Delegation";
   const hasPlaceholderPrimaryRole =
-    p.primary_role === null ||
-    p.primary_role === undefined ||
-    p.primary_role.replace(/^ +| +$/g, "") === "" ||
+    trimmedRole === null ||
+    trimmedRole === undefined ||
+    trimmedRole === "" ||
     hasExplicitDelegationRole ||
-    p.primary_role === "Event Participant";
+    trimmedRole === "Event Participant";
   const hasNonPersonMetadata =
     (hasExplicitDelegationClassification && hasPlaceholderPrimaryRole) ||
     ((p.classification === null || p.classification === undefined) && hasExplicitDelegationRole);
@@ -268,67 +269,15 @@ async function run() {
         );
 
         if (rpcErr) {
-          // If RPC is unavailable in remote environment, fall back to bounded REST update bound to current eligibility
+          // The audited RPC is mandatory: a direct people UPDATE would skip the audit_log entry of prior values
           if (rpcErr.code === "PGRST202" || rpcErr.message?.includes("function") || rpcErr.message?.includes("not found")) {
-            let query = supabase
-              .from("people")
-              .update({
-                classification: "delegation",
-                primary_role: currentPrimaryRole || "Official Delegation",
-                notability_basis: "diplomatic-delegation-composite",
-                publication_status: "archived",
-                summary: updatedSummary,
-                updated_at: new Date().toISOString(),
-              })
-              .eq("id", p.id)
-              .is("birth_date", null)
-              .is("wikidata_id", null);
-
-            if (currentRecord.canonical_name === null || currentRecord.canonical_name === undefined) {
-              query = query.is("canonical_name", null);
-            } else {
-              query = query.eq("canonical_name", currentRecord.canonical_name);
-            }
-
-            if (currentRecord.slug === null || currentRecord.slug === undefined) {
-              query = query.is("slug", null);
-            } else {
-              query = query.eq("slug", currentRecord.slug);
-            }
-
-            if (currentRecord.classification === null || currentRecord.classification === undefined) {
-              query = query.is("classification", null);
-            } else {
-              query = query.eq("classification", currentRecord.classification);
-            }
-
-            if (currentPrimaryRole === null || currentPrimaryRole === undefined) {
-              query = query.is("primary_role", null);
-            } else {
-              query = query.eq("primary_role", currentPrimaryRole);
-            }
-
-            if (currentUpdatedAt === null || currentUpdatedAt === undefined) {
-              query = query.is("updated_at", null);
-            } else {
-              query = query.eq("updated_at", currentUpdatedAt);
-            }
-
-            const { data: updatedRows, error: uErr } = await query.select("id");
-            if (uErr) {
-              console.error(`Failed to update placeholder person [${p.id}]:`, uErr.message);
-              process.exit(1);
-            }
-            if (updatedRows && updatedRows.length > 0) {
-              updateSucceeded = true;
-              archivedPersonIds.add(p.id);
-              totalUpdatedPeople++;
-              break;
-            }
-          } else {
-            console.error(`Failed to execute archival RPC for placeholder person [${p.id}]:`, rpcErr.message);
+            console.error(
+              `Audited RPC public.archive_delegation_placeholder is unavailable (${rpcErr.message}). Apply migration 20260904120000 and retry; refusing unaudited direct archival of [${p.id}].`
+            );
             process.exit(1);
           }
+          console.error(`Failed to execute archival RPC for placeholder person [${p.id}]:`, rpcErr.message);
+          process.exit(1);
         } else if (updateSuccess) {
           updateSucceeded = true;
           archivedPersonIds.add(p.id);
@@ -348,16 +297,30 @@ async function run() {
           console.error(`Failed to re-read person [${p.id}] on conflict:`, fErr?.message || "Record not found");
           process.exit(1);
         }
-        currentRecord = freshRecord;
-        currentSummary = freshRecord.summary;
-        currentPrimaryRole = freshRecord.primary_role;
-        currentUpdatedAt = freshRecord.updated_at;
         if (!isEligibleDelegationPlaceholder(freshRecord)) {
           console.info(`Skipping archival for person [${p.id}]: concurrent update converted it into a non-placeholder record.`);
           skippedCorrectedIds.add(p.id);
           updateSucceeded = true;
           break;
         }
+        const substantiveDossierChanged =
+          (freshRecord.canonical_name ?? null) !== (currentRecord.canonical_name ?? null) ||
+          (freshRecord.slug ?? null) !== (currentRecord.slug ?? null) ||
+          (freshRecord.classification ?? null) !== (currentRecord.classification ?? null) ||
+          (freshRecord.primary_role ?? null) !== (currentPrimaryRole ?? null) ||
+          (freshRecord.summary ?? null) !== (currentSummary ?? null);
+        if (substantiveDossierChanged) {
+          console.warn(
+            `Skipping archival for person [${p.id}]: substantive dossier fields changed since operator review; re-run inspection to review the updated revision.`
+          );
+          skippedCorrectedIds.add(p.id);
+          updateSucceeded = true;
+          break;
+        }
+        currentRecord = freshRecord;
+        currentSummary = freshRecord.summary;
+        currentPrimaryRole = freshRecord.primary_role;
+        currentUpdatedAt = freshRecord.updated_at;
       }
 
       if (!updateSucceeded) {

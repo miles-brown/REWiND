@@ -54,9 +54,9 @@ function verifySignedActor(token: string, secret: string): string | null {
   if (colonIdx === -1) return null;
   const actor = token.slice(0, colonIdx);
   const signature = token.slice(colonIdx + 1);
-  if (!actor || !signature) return null;
+  if (!actor || !signature || !/^[0-9a-f]{64}$/i.test(signature)) return null;
   const expectedSig = crypto.createHmac("sha256", secret).update(actor).digest("hex");
-  if (timingSafeCompare(signature, expectedSig)) {
+  if (timingSafeCompare(signature.toLowerCase(), expectedSig)) {
     return /^[\p{L}\p{N} ._'’-]{3,60}$/u.test(actor) ? actor : null;
   }
   return null;
@@ -73,9 +73,9 @@ function deriveVerifiedActor(req: Request, token: string, sessionSecret?: string
     // 2. Check for HMAC signed editor header
     const customActor = req.headers.get("x-editor-user");
     const actorSig = req.headers.get("x-editor-signature");
-    if (customActor && actorSig) {
+    if (customActor && actorSig && /^[0-9a-f]{64}$/i.test(actorSig)) {
       const expectedSig = crypto.createHmac("sha256", sessionSecret).update(customActor).digest("hex");
-      if (timingSafeCompare(actorSig, expectedSig) && /^[\p{L}\p{N} ._'’-]{3,60}$/u.test(customActor)) {
+      if (timingSafeCompare(actorSig.toLowerCase(), expectedSig) && /^[\p{L}\p{N} ._'’-]{3,60}$/u.test(customActor)) {
         return customActor;
       }
     }
@@ -191,8 +191,36 @@ export async function GET(req: Request) {
     }
 
     const url = new URL(req.url);
-    const provisionalPage = Number.parseInt(url.searchParams.get("provisionalPage") || "1", 10);
-    const provisionalPageSize = Number.parseInt(url.searchParams.get("provisionalPageSize") || "50", 10);
+    const rawPage = url.searchParams.get("provisionalPage");
+    const rawPageSize = url.searchParams.get("provisionalPageSize");
+    if (rawPage !== null && !/^[1-9]\d*$/.test(rawPage.trim())) {
+      const errorBody: ApiErrorResponse = {
+        success: false,
+        error: "Invalid provisionalPage parameter: expected a positive integer",
+        code: "VALIDATION_ERROR",
+      };
+      return NextResponse.json(errorBody, { status: 400 });
+    }
+    if (rawPageSize !== null && !/^[1-9]\d*$/.test(rawPageSize.trim())) {
+      const errorBody: ApiErrorResponse = {
+        success: false,
+        error: "Invalid provisionalPageSize parameter: expected a positive integer",
+        code: "VALIDATION_ERROR",
+      };
+      return NextResponse.json(errorBody, { status: 400 });
+    }
+    const parsedPage = rawPage !== null ? Number(rawPage.trim()) : 1;
+    const parsedPageSize = rawPageSize !== null ? Number(rawPageSize.trim()) : 50;
+    if (!Number.isSafeInteger(parsedPage) || !Number.isSafeInteger(parsedPageSize)) {
+      const errorBody: ApiErrorResponse = {
+        success: false,
+        error: "Invalid pagination parameter: integer exceeds safe bounds",
+        code: "VALIDATION_ERROR",
+      };
+      return NextResponse.json(errorBody, { status: 400 });
+    }
+    const provisionalPage = parsedPage;
+    const provisionalPageSize = parsedPageSize;
     const provisionalQuery = url.searchParams.get("provisionalQuery") || "";
 
     const stats = await getEvidentiaryStats();

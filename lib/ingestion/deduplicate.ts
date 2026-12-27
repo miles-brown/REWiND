@@ -2,7 +2,7 @@ import { getRelationalStore, getDb } from "@/lib/db/client";
 import * as schema from "@/db/schema";
 import { eq, inArray, like } from "drizzle-orm";
 import type { ExtractedCandidateEvent, DeduplicationMatch } from "./types";
-import { resolveEntity, resolveEntityAsync } from "./resolve";
+import { resolveEntity, resolveEntityAsync, resolvePlace, resolvePlaceAsync } from "./resolve";
 import { hasHardEventIdentityConflict } from "./source-verification";
 
 interface ParticipantIdentity {
@@ -73,6 +73,14 @@ export function findDuplicateEvent(
       names: normalizedName ? [normalizedName] : [],
     };
   });
+  const resolvedCandidatePlace = resolvePlace(
+    candidate.venue,
+    candidate.city,
+    candidate.country,
+    candidate.latitude,
+    candidate.longitude
+  );
+  const candidatePlaceId = resolvedCandidatePlace.matchedExisting ? resolvedCandidatePlace.placeId : null;
 
   let highestMatch: DeduplicationMatch = { isDuplicate: false, similarity: 0.0 };
 
@@ -147,11 +155,13 @@ export function findDuplicateEvent(
         targetCity: existingPlace?.city || null,
         targetCountry: existingPlace?.country || null,
         targetVenue: existingVenueName,
+        targetPlaceId: existing.placeId || null,
         targetVenueId: existing.venueId || null,
         targetSubvenue: existing.subvenue || null,
         candidateCity: candidate.city,
         candidateCountry: candidate.country,
         candidateVenue: candidate.venue,
+        candidatePlaceId,
         candidateSubvenue: candidate.subvenue || null,
       });
       if (hardConflict) {
@@ -182,7 +192,8 @@ type DatabaseClient =
  */
 export async function findDuplicateEventAsync(
   candidate: ExtractedCandidateEvent,
-  dbInstance?: DatabaseClient | null
+  dbInstance?: DatabaseClient | null,
+  preResolvedCandidatePlaceId?: string | null
 ): Promise<DeduplicationMatch> {
   const db = dbInstance !== undefined ? dbInstance : getDb();
   if (!db) {
@@ -191,6 +202,17 @@ export async function findDuplicateEventAsync(
 
   const candidateDate = candidate.startDate.slice(0, 10);
   const candCity = candidate.city.toLowerCase().replace(/[^\w\s]/g, "").trim();
+  const candidatePlaceId =
+    preResolvedCandidatePlaceId !== undefined
+      ? preResolvedCandidatePlaceId
+      : await resolvePlaceAsync(
+          candidate.venue,
+          candidate.city,
+          candidate.country,
+          candidate.latitude,
+          candidate.longitude,
+          db
+        ).then((p) => (p.matchedExisting ? p.placeId : null));
   // Query events on candidate date from DB
   const matchingDateEvents = await db
     .select({
@@ -335,11 +357,13 @@ export async function findDuplicateEventAsync(
         targetCity: existingPlaceObj?.city || null,
         targetCountry: existingPlaceObj?.country || null,
         targetVenue: existingPlaceObj?.venue || venueMap.get(existing.venueId || "") || null,
+        targetPlaceId: existing.placeId || null,
         targetVenueId: existing.venueId || null,
         targetSubvenue: existing.subvenue || null,
         candidateCity: candidate.city,
         candidateCountry: candidate.country,
         candidateVenue: candidate.venue,
+        candidatePlaceId,
         candidateSubvenue: candidate.subvenue || null,
       });
       if (hardConflict) {

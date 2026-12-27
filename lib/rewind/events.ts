@@ -747,7 +747,7 @@ export function mapDatabaseEvent(
     participants
   );
   const locationPrecision: LocationPrecision =
-    (!row.location_precision && gazetteerMatch?.source === "city" && derivedPrecision === "venue")
+    (!directCoordPair && gazetteerMatch?.source === "city" && derivedPrecision === "venue")
       ? "city"
       : (finalLat == null || finalLng == null) && derivedPrecision === "venue"
         ? "unknown"
@@ -1671,7 +1671,10 @@ export async function getEvents(
         } else {
           sqlOffset += rawRows.length;
         }
-        // A short keyset response can be a server-side row cap, so only an empty batch ends a keyset scan
+        if (reportedTotal !== null && seenSqlRowIds.size >= reportedTotal) {
+          break;
+        }
+        // A short keyset response can be a server-side row cap, so only an empty batch or exact count ends a keyset scan
         if (rawRows.length < SQL_BATCH_SIZE && !canUseKeysetCursor && cursorStartDate === null && (reportedTotal === null || sqlOffset >= reportedTotal)) {
           break;
         }

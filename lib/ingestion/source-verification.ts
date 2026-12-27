@@ -274,6 +274,8 @@ export async function fetchSourceLocator(
       if (contentLengthHeader) {
         const declaredLen = Number(contentLengthHeader);
         if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+          controller.abort();
+          await res.body?.cancel?.().catch(() => {});
           throw new Error(`Source response exceeded max decoded size (${maxBytes} bytes)`);
         }
       }
@@ -288,8 +290,8 @@ export async function fetchSourceLocator(
             if (!value) continue;
             totalBytes += value.byteLength;
             if (totalBytes > maxBytes) {
-              await reader.cancel().catch(() => {});
               controller.abort();
+              await reader.cancel().catch(() => {});
               throw new Error(`Source response exceeded max decoded size (${maxBytes} bytes)`);
             }
             chunks.push(value);
@@ -580,17 +582,25 @@ function hasTimezoneDesignator(raw?: string | null): boolean {
 }
 
 function parseUtcEpochInterval(bounds: TemporalBoundsInput): { startMs: number; endMs: number } | null {
-  const parseTimestampMs = (raw?: string | null, isEnd = false): number | null => {
+  const parseTimestampMs = (raw?: string | null, isEnd = false): { ms: number; isMinutePrecision: boolean } | null => {
     if (!raw || typeof raw !== "string") return null;
     const trimmed = raw.trim();
     if (!hasExplicitTimeOfDay(trimmed) || !hasTimezoneDesignator(trimmed)) return null;
     const ms = Date.parse(trimmed);
     if (Number.isNaN(ms)) return null;
     const hasSeconds = /T\d{2}:\d{2}:\d{2}/.test(trimmed);
-    return isEnd && !hasSeconds ? ms + 59_999 : ms;
+    return {
+      ms: isEnd && !hasSeconds ? ms + 59_999 : ms,
+      isMinutePrecision: !hasSeconds,
+    };
   };
 
-  const parseNaiveWithOffset = (dateStr?: string | null, timeStr?: string | null, offsetSec?: number | null, isEnd = false): number | null => {
+  const parseNaiveWithOffset = (
+    dateStr?: string | null,
+    timeStr?: string | null,
+    offsetSec?: number | null,
+    isEnd = false
+  ): { ms: number; isMinutePrecision: boolean } | null => {
     if (typeof offsetSec !== "number" || !Number.isFinite(offsetSec)) return null;
     const dayMatch = (dateStr || "").trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
     const tStr = (timeStr || "").trim();
@@ -600,29 +610,29 @@ function parseUtcEpochInterval(bounds: TemporalBoundsInput): { startMs: number; 
     const [, h, mi, sec] = hmMatch;
     const utcGuess = Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), sec ? Number(sec) : 0);
     const ms = utcGuess - offsetSec * 1000;
-    return isEnd && !sec ? ms + 59_999 : ms;
+    return {
+      ms: isEnd && !sec ? ms + 59_999 : ms,
+      isMinutePrecision: !sec,
+    };
   };
 
-  const startMs =
+  const selectedStart =
     parseTimestampMs(bounds.utcStartTime, false) ??
     parseTimestampMs(bounds.startDate, false) ??
     parseNaiveWithOffset(bounds.startDate, bounds.localStartTime || bounds.startDate, bounds.utcOffsetSeconds, false);
-  if (startMs === null) return null;
+  if (selectedStart === null) return null;
 
-  const endMs =
+  const selectedEnd =
     parseTimestampMs(bounds.utcEndTime, true) ??
     parseTimestampMs(bounds.endDate, true) ??
     parseNaiveWithOffset(bounds.endDate || bounds.startDate, bounds.localEndTime || bounds.endDate, bounds.utcOffsetSeconds, true);
 
-  const startIsMinutePrecision = Boolean(
-    (bounds.utcStartTime && hasExplicitTimeOfDay(bounds.utcStartTime) && !/T\d{2}:\d{2}:\d{2}/.test(bounds.utcStartTime.trim())) ||
-      (!bounds.utcStartTime && bounds.startDate && hasExplicitTimeOfDay(bounds.startDate) && !/T\d{2}:\d{2}:\d{2}/.test(bounds.startDate.trim())) ||
-      (!bounds.utcStartTime && bounds.localStartTime && !/:\d{2}:\d{2}/.test(bounds.localStartTime.trim()))
-  );
+  const startMs = selectedStart.ms;
+  const endMs = selectedEnd?.ms ?? null;
   const effectiveEndMs =
     endMs !== null && endMs >= startMs
       ? endMs
-      : startIsMinutePrecision
+      : selectedStart.isMinutePrecision
         ? startMs + 59_999
         : startMs;
 
@@ -637,7 +647,7 @@ function parseLocalWallClockSeconds(bounds: TemporalBoundsInput): { day: string;
   if (!dayMatch) return null;
   const day = `${dayMatch[1]}-${dayMatch[2]}-${dayMatch[3]}`;
 
-  const parseSec = (raw?: string | null, isEnd = false): number | null => {
+  const parseSec = (raw?: string | null, isEnd = false): { sec: number; isMinutePrecision: boolean } | null => {
     if (!raw || typeof raw !== "string") return null;
     const trimmed = raw.trim();
     if (trimmed.includes("T") && hasTimezoneDesignator(trimmed)) return null;
@@ -648,26 +658,27 @@ function parseLocalWallClockSeconds(bounds: TemporalBoundsInput): { day: string;
     const s = match[3] ? Number(match[3]) : 0;
     if (h > 23 || m > 59 || s > 59) return null;
     const base = h * 3600 + m * 60 + s;
-    return isEnd && !match[3] ? base + 59.999 : base;
+    return {
+      sec: isEnd && !match[3] ? base + 59.999 : base,
+      isMinutePrecision: !match[3],
+    };
   };
 
-  const startSec = parseSec(bounds.localStartTime, false) ?? parseSec(bounds.startDate, false);
-  if (startSec === null) return null;
+  const selectedStartSec = parseSec(bounds.localStartTime, false) ?? parseSec(bounds.startDate, false);
+  if (selectedStartSec === null) return null;
 
   const endDayMatch = (bounds.endDate || "").trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
   const sameEndDay = !endDayMatch || `${endDayMatch[1]}-${endDayMatch[2]}-${endDayMatch[3]}` === day;
-  const endSec = sameEndDay
+  const selectedEndSec = sameEndDay
     ? (parseSec(bounds.localEndTime, true) ?? parseSec(bounds.endDate, true))
-    : 86399;
+    : { sec: 86399, isMinutePrecision: false };
 
-  const startSecIsMinutePrecision = Boolean(
-    (bounds.localStartTime && !/:\d{2}:\d{2}/.test(bounds.localStartTime.trim())) ||
-      (!bounds.localStartTime && bounds.startDate && !/T\d{2}:\d{2}:\d{2}/.test(bounds.startDate.trim()))
-  );
+  const startSec = selectedStartSec.sec;
+  const endSec = selectedEndSec?.sec ?? null;
   const effectiveEndSec =
     endSec !== null && endSec >= startSec
       ? endSec
-      : startSecIsMinutePrecision
+      : selectedStartSec.isMinutePrecision
         ? startSec + 59.999
         : startSec;
 
@@ -745,23 +756,97 @@ const MONTH_NAME_MAP: Record<string, string> = {
   dec: "12", december: "12",
 };
 
-function extractExplicitDatesFromText(normalizedBody: string): Set<string> {
-  const dates = new Set<string>();
+const ROOM_DESIGNATOR_RE = /\b((?:committee\s+|conference\s+|briefing\s+|hearing\s+|press\s+)?(?:room|hall|chamber|salon|studio|gallery))\s+([a-z0-9]+)\b/gi;
+const INCIDENTAL_BEFORE_DATE_RE = /\b(?:since|before|after|prior\s+to|following|until|through|between|from|recall(?:ing)?|refer(?:ring)?\s+to|amend(?:ed|ing)?|adopted\s+on|signed\s+on|passed\s+on|enacted\s+on|earlier\s+on|back\s+on)\s+$/;
+const DETERMINER_BEFORE_DATE_RE = /\b(?:the|that|this|its|his|her|their|previous|earlier|prior)\s+$/;
+const INCIDENTAL_AFTER_DATE_RE = /^\s+(?:vote|ballot|motion|resolution|bill|act|treaty|accord|agreement|referendum|election|attack|ceasefire|ruling|judgment|order|report|letter|memorandum|declaration|summit|decision|debate)\b/;
+
+function extractExplicitDatesWithAttribution(
+  normalizedBody: string,
+  alignedExcerpt?: string
+): Set<string> {
+  const occurrenceDates = new Set<string>();
+  const excerptRanges: Array<[number, number]> = [];
+  if (alignedExcerpt && alignedExcerpt.length >= 16) {
+    let searchFrom = 0;
+    while (searchFrom < normalizedBody.length) {
+      const idx = normalizedBody.indexOf(alignedExcerpt, searchFrom);
+      if (idx === -1) break;
+      excerptRanges.push([idx, idx + alignedExcerpt.length]);
+      searchFrom = idx + alignedExcerpt.length;
+    }
+  }
+
+  const matches: Array<{ date: string; start: number; end: number; incidental: boolean }> = [];
+  const registerMatch = (date: string, start: number, end: number) => {
+    const beforeCtx = normalizedBody.slice(Math.max(0, start - 28), start);
+    const afterCtx = normalizedBody.slice(end, Math.min(normalizedBody.length, end + 32));
+    const isPhraseIncidental =
+      INCIDENTAL_BEFORE_DATE_RE.test(beforeCtx) ||
+      (DETERMINER_BEFORE_DATE_RE.test(beforeCtx) && INCIDENTAL_AFTER_DATE_RE.test(afterCtx));
+    const insideExcerpt = excerptRanges.some(([s, e]) => start >= s && end <= e);
+    matches.push({ date, start, end, incidental: isPhraseIncidental || insideExcerpt });
+  };
+
   for (const m of normalizedBody.matchAll(/\b((?:18|19|20)\d{2})-(\d{2})-(\d{2})\b/g)) {
-    dates.add(`${m[1]}-${m[2]}-${m[3]}`);
+    if (m.index !== undefined) {
+      registerMatch(`${m[1]}-${m[2]}-${m[3]}`, m.index, m.index + m[0].length);
+    }
   }
   const monthPat = "(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec)";
   for (const m of normalizedBody.matchAll(new RegExp(`\\b${monthPat}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+((?:18|19|20)\\d{2})\\b`, "g"))) {
     const mo = MONTH_NAME_MAP[m[1]];
     const day = m[2].padStart(2, "0");
-    if (mo) dates.add(`${m[3]}-${mo}-${day}`);
+    if (mo && m.index !== undefined) {
+      registerMatch(`${m[3]}-${mo}-${day}`, m.index, m.index + m[0].length);
+    }
   }
   for (const m of normalizedBody.matchAll(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+${monthPat}\\.?,?\\s+((?:18|19|20)\\d{2})\\b`, "g"))) {
     const mo = MONTH_NAME_MAP[m[2]];
     const day = m[1].padStart(2, "0");
-    if (mo) dates.add(`${m[3]}-${mo}-${day}`);
+    if (mo && m.index !== undefined) {
+      registerMatch(`${m[3]}-${mo}-${day}`, m.index, m.index + m[0].length);
+    }
   }
-  return dates;
+
+  for (const entry of matches) {
+    if (!entry.incidental) {
+      occurrenceDates.add(entry.date);
+    }
+  }
+  return occurrenceDates;
+}
+
+function hasSubvenueRoomConflict(normalizedBody: string, subvenue?: string | null): boolean {
+  const candSubNorm = (subvenue || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!candSubNorm || normalizedBody.includes(candSubNorm)) {
+    return false;
+  }
+  const candRoomMatch = candSubNorm.match(
+    /\b((?:committee\s+|conference\s+|briefing\s+|hearing\s+|press\s+)?(?:room|hall|chamber|salon|studio|gallery))\s+([a-z0-9]+)\b/i
+  );
+  if (!candRoomMatch) return false;
+  const candRoomKind = candRoomMatch[1].replace(/\s+/g, " ").toLowerCase();
+  const candRoomCode = candRoomMatch[2].toLowerCase();
+
+  let foundOtherRoom = false;
+  let foundMatchingRoom = false;
+  for (const m of normalizedBody.matchAll(ROOM_DESIGNATOR_RE)) {
+    const kind = m[1].replace(/\s+/g, " ").toLowerCase();
+    const code = m[2].toLowerCase();
+    if (kind === candRoomKind) {
+      if (code === candRoomCode) {
+        foundMatchingRoom = true;
+      } else {
+        foundOtherRoom = true;
+      }
+    }
+  }
+  return foundOtherRoom && !foundMatchingRoom;
 }
 
 export function fetchedDocumentCorroboratesCandidate(
@@ -770,6 +855,7 @@ export function fetchedDocumentCorroboratesCandidate(
     title?: string | null;
     startDate?: string | null;
     venue?: string | null;
+    subvenue?: string | null;
     city?: string | null;
     participants?: Array<{ name?: string | null }>;
   },
@@ -794,18 +880,22 @@ export function fetchedDocumentCorroboratesCandidate(
     }
   }
 
-  // 2. If the fetched document cites explicit 4-digit years, the candidate's year must be present
+  // 2. If the fetched document cites explicit 4-digit years, the candidate's year must be present;
+  // for same-year full dates, ignore incidental references (e.g. "the 14 June 2024 vote" inside a sitting transcript)
   const candDateFull = (candidate.startDate || "").trim().slice(0, 10);
   const candYear = candDateFull.slice(0, 4);
-  const explicitFullDates = extractExplicitDatesFromText(normalizedBody);
+  const occurrenceFullDates = extractExplicitDatesWithAttribution(
+    normalizedBody,
+    hasAlignedRawText ? trimmedRawText : undefined
+  );
   let hasExactDateMatch = false;
   if (/^\d{4}$/.test(candYear)) {
     const mentionedYears = normalizedBody.match(/\b(?:18|19|20)\d{2}\b/g);
     if (mentionedYears && mentionedYears.length > 0 && !mentionedYears.includes(candYear)) {
       return false;
     }
-    if (/^\d{4}-\d{2}-\d{2}$/.test(candDateFull) && explicitFullDates.size > 0) {
-      const sameYearDates = Array.from(explicitFullDates).filter((d) => d.startsWith(`${candYear}-`));
+    if (/^\d{4}-\d{2}-\d{2}$/.test(candDateFull) && occurrenceFullDates.size > 0) {
+      const sameYearDates = Array.from(occurrenceFullDates).filter((d) => d.startsWith(`${candYear}-`));
       if (sameYearDates.length > 0) {
         if (!sameYearDates.includes(candDateFull)) {
           return false;
@@ -813,6 +903,11 @@ export function fetchedDocumentCorroboratesCandidate(
         hasExactDateMatch = true;
       }
     }
+  }
+
+  // 2b. Reject when fetched document names a conflicting room/hall within the same building
+  if (hasSubvenueRoomConflict(normalizedBody, candidate.subvenue)) {
+    return false;
   }
 
   // 3. Require occurrence-specific anchoring — speaker name alone never establishes verification
@@ -851,6 +946,72 @@ export function fetchedDocumentCorroboratesCandidate(
 }
 
 /**
+ * Returns true ONLY when a 2xx fetched document positively contradicts candidate metadata
+ * (mismatched excerpt, conflicting occurrence year/date, or conflicting room/hall).
+ * Non-2xx responses, empty bodies, or sparse stubs return false (inconclusive, not contradictory).
+ */
+export function fetchedDocumentPositivelyContradictsCandidate(
+  fetchRec: SourceFetchVerificationRecord | null | undefined,
+  candidate: {
+    title?: string | null;
+    startDate?: string | null;
+    venue?: string | null;
+    subvenue?: string | null;
+    city?: string | null;
+  },
+  rawText?: string | null
+): boolean {
+  if (!fetchRec || typeof fetchRec.rawContent !== "string") {
+    return false;
+  }
+  if (
+    typeof fetchRec.httpStatus === "number" &&
+    (fetchRec.httpStatus < 200 || fetchRec.httpStatus >= 300 || fetchRec.httpStatus === 204)
+  ) {
+    return false;
+  }
+  const normalizedBody = fetchRec.rawContent.toLowerCase().replace(/\s+/g, " ").trim();
+  if (!normalizedBody) {
+    return false;
+  }
+
+  const trimmedRawText = typeof rawText === "string" ? rawText.toLowerCase().replace(/\s+/g, " ").trim() : "";
+  const hasAlignedRawText = trimmedRawText.length >= 16;
+  if (hasAlignedRawText) {
+    const prefixSnippet = trimmedRawText.slice(0, Math.min(48, trimmedRawText.length));
+    const matchesSnippet = normalizedBody.includes(prefixSnippet);
+    if (!matchesSnippet && tokenSimilarity(trimmedRawText, normalizedBody) < 0.35) {
+      return true;
+    }
+  }
+
+  const candDateFull = (candidate.startDate || "").trim().slice(0, 10);
+  const candYear = candDateFull.slice(0, 4);
+  if (/^\d{4}$/.test(candYear)) {
+    const mentionedYears = normalizedBody.match(/\b(?:18|19|20)\d{2}\b/g);
+    if (mentionedYears && mentionedYears.length > 0 && !mentionedYears.includes(candYear)) {
+      return true;
+    }
+    const occurrenceFullDates = extractExplicitDatesWithAttribution(
+      normalizedBody,
+      hasAlignedRawText ? trimmedRawText : undefined
+    );
+    if (/^\d{4}-\d{2}-\d{2}$/.test(candDateFull) && occurrenceFullDates.size > 0) {
+      const sameYearDates = Array.from(occurrenceFullDates).filter((d) => d.startsWith(`${candYear}-`));
+      if (sameYearDates.length > 0 && !sameYearDates.includes(candDateFull)) {
+        return true;
+      }
+    }
+  }
+
+  if (hasSubvenueRoomConflict(normalizedBody, candidate.subvenue)) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
  * Evaluates whether a candidate and target event exhibit a positive, demonstrated hard conflict
  * (incompatible temporal bounds/clocks, event type, city/country, venue building, or subvenue room)
  * as distinct from merely missing or uncorroborated metadata.
@@ -880,11 +1041,13 @@ export function hasHardEventIdentityConflict(params: {
   targetCity?: string | null;
   targetCountry?: string | null;
   targetVenue?: string | null;
+  targetPlaceId?: string | null;
   targetVenueId?: string | null;
   targetSubvenue?: string | null;
   candidateCity?: string | null;
   candidateCountry?: string | null;
   candidateVenue?: string | null;
+  candidatePlaceId?: string | null;
   candidateVenueId?: string | null;
   candidateSubvenue?: string | null;
 }): boolean {
@@ -895,11 +1058,13 @@ export function hasHardEventIdentityConflict(params: {
     targetCity,
     targetCountry,
     targetVenue,
+    targetPlaceId,
     targetVenueId,
     targetSubvenue,
     candidateCity,
     candidateCountry,
     candidateVenue,
+    candidatePlaceId,
     candidateVenueId,
     candidateSubvenue,
   } = params;
@@ -994,7 +1159,14 @@ export function hasHardEventIdentityConflict(params: {
   if (candVenueIdNorm && targetVenueIdNorm && candVenueIdNorm !== targetVenueIdNorm) {
     return true;
   }
+  const sameResolvedPlace = Boolean(
+    candidatePlaceId &&
+      targetPlaceId &&
+      candidatePlaceId.trim() &&
+      candidatePlaceId.trim() === targetPlaceId.trim()
+  );
   if (
+    !sameResolvedPlace &&
     candVenueIdentity.venueKey &&
     targetVenueIdentity.venueKey &&
     candVenueIdentity.venueKey !== targetVenueIdentity.venueKey
@@ -1037,11 +1209,13 @@ export function candidateDescribesTargetEvent(params: {
   targetCity?: string | null;
   targetCountry?: string | null;
   targetVenue?: string | null;
+  targetPlaceId?: string | null;
   targetVenueId?: string | null;
   targetSubvenue?: string | null;
   candidateCity?: string | null;
   candidateCountry?: string | null;
   candidateVenue?: string | null;
+  candidatePlaceId?: string | null;
   candidateVenueId?: string | null;
   candidateSubvenue?: string | null;
   candidateParticipants?: Array<{
@@ -1064,11 +1238,13 @@ export function candidateDescribesTargetEvent(params: {
     targetCity,
     targetCountry,
     targetVenue,
+    targetPlaceId,
     targetVenueId,
     targetSubvenue,
     candidateCity,
     candidateCountry,
     candidateVenue,
+    candidatePlaceId,
     candidateVenueId,
     candidateSubvenue,
     candidateParticipants,
@@ -1166,6 +1342,12 @@ export function candidateDescribesTargetEvent(params: {
 
   const candVenueIdNorm = (candidateVenueId || "").trim();
   const targetVenueIdNorm = (targetVenueId || "").trim();
+  const sameResolvedPlace = Boolean(
+    candidatePlaceId &&
+      targetPlaceId &&
+      candidatePlaceId.trim() &&
+      candidatePlaceId.trim() === targetPlaceId.trim()
+  );
 
   let venuesMatch = false;
   if (candVenueIdNorm && targetVenueIdNorm) {
@@ -1174,10 +1356,12 @@ export function candidateDescribesTargetEvent(params: {
       return false;
     }
   } else if (candVenueIdentity.venueKey && targetVenueIdentity.venueKey) {
-    venuesMatch = candVenueIdentity.venueKey === targetVenueIdentity.venueKey;
+    venuesMatch = sameResolvedPlace || candVenueIdentity.venueKey === targetVenueIdentity.venueKey;
     if (!venuesMatch) {
       return false;
     }
+  } else if (sameResolvedPlace) {
+    venuesMatch = true;
   }
 
   const candIdentities = Array.isArray(candidateParticipants)

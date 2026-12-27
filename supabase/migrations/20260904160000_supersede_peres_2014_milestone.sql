@@ -46,12 +46,13 @@ DO $$
 DECLARE
   v_peres_id text;
   v_corrected_id integer;
+  v_existing_2012 record;
   v_superseded record;
 BEGIN
   SELECT id INTO v_peres_id
   FROM public.people
-  WHERE slug = 'shimon-peres' OR id = 'shimon-peres'
-  ORDER BY CASE WHEN id = 'shimon-peres' THEN 0 ELSE 1 END
+  WHERE slug = 'shimon-peres' OR id IN ('shimon-peres', 'p-peres')
+  ORDER BY CASE WHEN id = 'p-peres' THEN 0 WHEN id = 'shimon-peres' THEN 1 ELSE 2 END
   LIMIT 1;
 
   IF v_peres_id IS NULL THEN
@@ -107,6 +108,41 @@ BEGIN
     'active'
   )
   ON CONFLICT (person_id, title, year) DO NOTHING;
+
+  FOR v_existing_2012 IN
+    SELECT id, date, record_status
+    FROM public.person_milestones
+    WHERE person_id = v_peres_id
+      AND title = 'Awarded US Presidential Medal of Freedom'
+      AND year = 2012
+      AND (date IS DISTINCT FROM '2012-06-13' OR record_status <> 'active')
+    FOR UPDATE
+  LOOP
+    UPDATE public.person_milestones
+    SET
+      date = '2012-06-13',
+      record_status = 'active',
+      superseded_by_id = NULL,
+      superseded_at = NULL
+    WHERE id = v_existing_2012.id;
+
+    INSERT INTO public.audit_log (event_id, candidate_id, action, rule_id, details)
+    VALUES (
+      NULL,
+      NULL,
+      'repaired-companion',
+      'milestone-supersede-peres-2014',
+      jsonb_build_object(
+        'table', 'person_milestones',
+        'person_id', v_peres_id,
+        'milestone_id', v_existing_2012.id,
+        'previous_date', v_existing_2012.date,
+        'previous_record_status', v_existing_2012.record_status,
+        'corrected_date', '2012-06-13',
+        'corrected_record_status', 'active'
+      )::text
+    );
+  END LOOP;
 
   FOR v_superseded IN
     UPDATE public.person_milestones pm

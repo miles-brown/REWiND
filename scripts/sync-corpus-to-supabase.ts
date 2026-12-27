@@ -925,17 +925,33 @@ async function syncCorpus() {
           set: updateSet,
         });
 
-      // Reconcile and synchronize event sources (event_sources)
+      // Reconcile and synchronize event sources (event_sources) while preserving verified eligibility & rejection decisions
+      const existingEventSourceLinks = await tx
+        .select({
+          sourceId: schema.eventSources.sourceId,
+          verificationEligible: schema.eventSources.verificationEligible,
+          verificationRejectionReason: schema.eventSources.verificationRejectionReason,
+        })
+        .from(schema.eventSources)
+        .where(eq(schema.eventSources.eventId, evt.id));
+      const existingLinkBySourceId = new Map(
+        existingEventSourceLinks.map((link) => [link.sourceId, link])
+      );
       await tx.delete(schema.eventSources).where(eq(schema.eventSources.eventId, evt.id));
       let isPrimarySource = true;
       for (const sId of evt.sourceIds || []) {
+        const prevLink = existingLinkBySourceId.get(sId);
         await tx
           .insert(schema.eventSources)
           .values({
             eventId: evt.id,
             sourceId: sId,
             isPrimary: isPrimarySource,
-            verificationEligible: true,
+            verificationEligible:
+              prevLink?.verificationRejectionReason != null
+                ? false
+                : Boolean(prevLink?.verificationEligible),
+            verificationRejectionReason: prevLink?.verificationRejectionReason ?? null,
           });
         isPrimarySource = false;
       }
@@ -1240,7 +1256,10 @@ async function syncCorpus() {
         ON CONFLICT (person_id, title, COALESCE(start_date, ''))
         DO UPDATE SET
           end_date = COALESCE(public.person_roles.end_date, EXCLUDED.end_date),
-          is_current = public.person_roles.is_current OR EXCLUDED.is_current;
+          is_current = CASE
+            WHEN COALESCE(public.person_roles.end_date, EXCLUDED.end_date) IS NOT NULL THEN FALSE
+            ELSE (public.person_roles.is_current OR EXCLUDED.is_current)
+          END;
       `);
     }
   }

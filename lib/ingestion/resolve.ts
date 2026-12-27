@@ -253,6 +253,7 @@ export async function resolveEntityAsync(
   }
 
   if (db) {
+    let hadLiveAmbiguity = false;
     try {
       const escapedRaw = escapeIlikePattern(rawName);
       const escapedNorm = escapeIlikePattern(normalized);
@@ -289,7 +290,6 @@ export async function resolveEntityAsync(
         };
       }
 
-      let hadLiveAmbiguity = false;
       if (peopleMatches.length > 1) {
         const exactMatches = peopleMatches.filter(
           (p) =>
@@ -390,7 +390,17 @@ export async function resolveEntityAsync(
         };
       }
     } catch {
-      // Fallback to store on DB query error
+      // Never let a query error after live ambiguity was established fall back to a seed match
+      if (hadLiveAmbiguity) {
+        return {
+          personId: null,
+          canonicalName: null,
+          confidence: 0.0,
+          isApprovedSubject: false,
+          matchType: "none",
+        };
+      }
+      // Fallback to store on DB query error before ambiguity was established
     }
   }
 
@@ -488,6 +498,7 @@ export interface PlaceResolution {
   latitude?: number | null;
   longitude?: number | null;
   confidence: number;
+  matchedExisting?: boolean;
 }
 
 function sanitizeCoordinates(lat?: number, lng?: number): { latitude?: number; longitude?: number } {
@@ -659,6 +670,7 @@ export function resolvePlace(
       latitude: resolvedCoords.latitude,
       longitude: resolvedCoords.longitude,
       confidence: 0.98,
+      matchedExisting: true,
     };
   }
 
@@ -675,6 +687,7 @@ export function resolvePlace(
         latitude: resolvedCoords.latitude,
         longitude: resolvedCoords.longitude,
         confidence: 0.92,
+        matchedExisting: true,
       };
     } else if (cityOnlyMatches.length > 1) {
       const generalMatches = cityOnlyMatches.filter(
@@ -702,6 +715,7 @@ export function resolvePlace(
             latitude: resolvedCoords.latitude,
             longitude: resolvedCoords.longitude,
             confidence: 0.92,
+            matchedExisting: true,
           };
         }
       }
@@ -719,6 +733,7 @@ export function resolvePlace(
     latitude: coords.latitude,
     longitude: coords.longitude,
     confidence: 0.85,
+    matchedExisting: false,
   };
 }
 
@@ -732,7 +747,7 @@ export async function resolvePlaceAsync(
   country?: string,
   latitude?: number,
   longitude?: number,
-  dbInstance?: ReturnType<typeof getDb>
+  dbInstance?: NonNullable<ReturnType<typeof getDb>> | TransactionClient | null
 ): Promise<PlaceResolution> {
   const db = dbInstance !== undefined ? dbInstance : getDb();
   const safeCity = city || "";
@@ -801,6 +816,7 @@ export async function resolvePlaceAsync(
             latitude: resolvedCoords.latitude,
             longitude: resolvedCoords.longitude,
             confidence: 0.98,
+            matchedExisting: true,
           };
         }
       }
@@ -846,6 +862,7 @@ export async function resolvePlaceAsync(
             latitude: resolvedCoords.latitude,
             longitude: resolvedCoords.longitude,
             confidence: 0.95,
+            matchedExisting: true,
           };
         }
       }
@@ -874,6 +891,7 @@ export async function resolvePlaceAsync(
             latitude: resolvedCoords.latitude,
             longitude: resolvedCoords.longitude,
             confidence: 0.92,
+            matchedExisting: true,
           };
         } else if (cityMatches.length > 1) {
           // If multiple places exist in the city, check for a general city marker
@@ -902,6 +920,7 @@ export async function resolvePlaceAsync(
                 latitude: resolvedCoords.latitude,
                 longitude: resolvedCoords.longitude,
                 confidence: 0.92,
+                matchedExisting: true,
               };
             }
           }

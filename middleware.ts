@@ -19,12 +19,30 @@ function timingSafeCompare(a: string, b: string): boolean {
   return diff === 0;
 }
 
+function isLocalDatabaseUrl(connStr?: string): boolean {
+  if (!connStr) return false;
+  try {
+    const url = new URL(connStr);
+    const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    return host === "localhost" || host === "127.0.0.1" || host === "::1";
+  } catch {
+    return false;
+  }
+}
+
 async function verifySignedActorToken(token: string, secret: string): Promise<boolean> {
   const colonIdx = token.lastIndexOf(":");
   if (colonIdx === -1) return false;
   const actor = token.slice(0, colonIdx);
   const signature = token.slice(colonIdx + 1);
-  if (!actor || !signature || !/^[\p{L}\p{N} ._'’-]{3,60}$/u.test(actor)) return false;
+  if (
+    !actor ||
+    !signature ||
+    !/^[0-9a-f]{64}$/i.test(signature) ||
+    !/^[\p{L}\p{N} ._'’-]{3,60}$/u.test(actor)
+  ) {
+    return false;
+  }
   try {
     const enc = new TextEncoder();
     const key = await crypto.subtle.importKey(
@@ -47,11 +65,13 @@ async function verifySignedActorToken(token: string, secret: string): Promise<bo
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
+  const dbUrl = process.env.DATABASE_URL || process.env.POSTGRES_URL;
   const requiresAuth =
     process.env.NODE_ENV === "production" ||
-    Boolean(process.env.VERCEL || process.env.VERCEL_ENV || process.env.SESSION_SECRET);
+    Boolean(process.env.VERCEL || process.env.VERCEL_ENV || process.env.SESSION_SECRET) ||
+    Boolean(dbUrl && !isLocalDatabaseUrl(dbUrl));
 
-  // Protect /admin routes in production, hosted runtimes, or whenever SESSION_SECRET is set
+  // Protect /admin routes in production, hosted runtimes, remote databases, or whenever SESSION_SECRET is set
   if (pathname.startsWith("/admin") && requiresAuth) {
     const secret = process.env.SESSION_SECRET;
     if (!secret) {
@@ -61,13 +81,7 @@ export async function middleware(request: NextRequest) {
       return NextResponse.redirect(url);
     }
 
-    const rawCookie = request.cookies.get("admin_session")?.value || "";
-    let adminCookie = rawCookie;
-    try {
-      adminCookie = decodeURIComponent(rawCookie);
-    } catch {
-      adminCookie = rawCookie;
-    }
+    const adminCookie = request.cookies.get("admin_session")?.value || "";
     const authHeader = request.headers.get("authorization") || "";
     const tokenFromHeader = authHeader.toLowerCase().startsWith("bearer ")
       ? authHeader.slice(7).trim()

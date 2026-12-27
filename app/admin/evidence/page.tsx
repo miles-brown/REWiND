@@ -275,6 +275,7 @@ export default function EvidenceControlConsole() {
   const activeModal = inspectCandidate || inspectAudit || rejectingCandidate;
   const lastActiveElementRef = useRef<HTMLElement | null>(null);
   const modalContainerRef = useRef<HTMLDivElement | null>(null);
+  const latestFetchIdRef = useRef(0);
 
   const closeRejectionModal = useCallback(() => {
     setRejectingCandidate(null);
@@ -282,6 +283,7 @@ export default function EvidenceControlConsole() {
   }, []);
 
   const fetchConsoleData = useCallback(async (opts?: { page?: number; query?: string }) => {
+    const fetchId = ++latestFetchIdRef.current;
     setLoading(true);
     setErrorMessage(null);
     const targetPage = opts?.page ?? provisionalPage;
@@ -293,6 +295,7 @@ export default function EvidenceControlConsole() {
         ...(targetQuery.trim() ? { provisionalQuery: targetQuery.trim() } : {}),
       });
       const res = await fetch(`/api/admin/evidence?${qs.toString()}`);
+      if (fetchId !== latestFetchIdRef.current) return;
       if (!res.ok) {
         if (res.status === 401) {
           setErrorMessage("Unauthorized: Admin credentials required to access the evidentiary review console.");
@@ -302,47 +305,56 @@ export default function EvidenceControlConsole() {
         return;
       }
       const data = await res.json();
+      if (fetchId !== latestFetchIdRef.current) return;
       setStats(data.stats);
       setQueue(data.queue || []);
       setAudit(data.audit || []);
       setProvisionalEvents(data.provisionalEvents || []);
       if (data.provisionalPagination) {
         setProvisionalPagination(data.provisionalPagination);
+        if (typeof data.provisionalPagination.page === "number") {
+          setProvisionalPage(data.provisionalPagination.page);
+        }
       }
     } catch (err) {
+      if (fetchId !== latestFetchIdRef.current) return;
       console.error("Failed to fetch evidence console data:", err);
       setErrorMessage("Network error: Unable to connect to evidentiary engine API.");
     } finally {
-      setLoading(false);
+      if (fetchId === latestFetchIdRef.current) {
+        setLoading(false);
+      }
     }
   }, [provisionalPage, provisionalQuery]);
 
   useEffect(() => {
     let ignore = false;
+    const fetchId = ++latestFetchIdRef.current;
     async function loadInitial() {
       try {
         const res = await fetch("/api/admin/evidence?provisionalPage=1&provisionalPageSize=50");
+        if (ignore || fetchId !== latestFetchIdRef.current) return;
         if (!res.ok) {
-          if (!ignore) {
-            setErrorMessage(`Failed to fetch initial evidence data (HTTP ${res.status}).`);
-            setLoading(false);
-          }
+          setErrorMessage(`Failed to fetch initial evidence data (HTTP ${res.status}).`);
+          setLoading(false);
           return;
         }
         const data = await res.json();
-        if (!ignore) {
-          setStats(data.stats);
-          setQueue(data.queue || []);
-          setAudit(data.audit || []);
-          setProvisionalEvents(data.provisionalEvents || []);
-          if (data.provisionalPagination) {
-            setProvisionalPagination(data.provisionalPagination);
+        if (ignore || fetchId !== latestFetchIdRef.current) return;
+        setStats(data.stats);
+        setQueue(data.queue || []);
+        setAudit(data.audit || []);
+        setProvisionalEvents(data.provisionalEvents || []);
+        if (data.provisionalPagination) {
+          setProvisionalPagination(data.provisionalPagination);
+          if (typeof data.provisionalPagination.page === "number") {
+            setProvisionalPage(data.provisionalPagination.page);
           }
-          setLoading(false);
         }
+        setLoading(false);
       } catch (err) {
         console.error("Failed to fetch initial evidence data:", err);
-        if (!ignore) {
+        if (!ignore && fetchId === latestFetchIdRef.current) {
           setErrorMessage("Network error: Unable to connect to evidentiary engine API.");
           setLoading(false);
         }

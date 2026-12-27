@@ -856,5 +856,22 @@ export function matchesStreetAddressIdentity(
     return false;
   }
 
-  return candSubUnits.every((seg, idx) => seg === targetSubUnits[idx]);
+  if (!candSubUnits.every((seg, idx) => seg === targetSubUnits[idx])) {
+    return false;
+  }
+
+  const candLocalities = candParts.trailingSegments
+    .filter((seg) => !isSubUnitSegment(seg))
+    .map((seg) => stripTrailingPostalSuffix(seg.replace(/\s+/g, " ").trim()))
+    .filter(Boolean);
+  const targetLocalities = targetParts.trailingSegments
+    .filter((seg) => !isSubUnitSegment(seg))
+    .map((seg) => stripTrailingPostalSuffix(seg.replace(/\s+/g, " ").trim()))
+    .filter(Boolean);
+
+  if (candLocalities.length > 0 && targetLocalities.length > 0) {
+    return candLocalities.some((cl) => targetLocalities.some((tl) => cl === tl));
+  }
+
+  return true;
 }

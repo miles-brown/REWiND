@@ -7,6 +7,10 @@ import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+// Isolate from any live database: these suites exercise the in-memory store
+delete process.env.DATABASE_URL;
+delete process.env.POSTGRES_URL;
+
 const root = fileURLToPath(new URL("..", import.meta.url));
 const vite = await createServer({
   appType: "custom",
@@ -417,7 +421,7 @@ test("verifies PR #13 round-4 CodeRabbit and Codex review fixes: stats filtering
   });
 
   // (a) Auto-publish candidate WITHOUT fetch proof -> provisional & 0.5
-  const noProofRes = processCandidateForScores(
+  const noProofRes = await processCandidateForScores(
     makeCandidate("Geneva Unfetched Bilateral Consultations 2024", "2024-06-11"),
     makeBaseSource("src-tes-noproof", "https://digitallibrary.un.org/record/900001")
   );
@@ -431,7 +435,7 @@ test("verifies PR #13 round-4 CodeRabbit and Codex review fixes: stats filtering
   const goodBody =
     "2024-06-12 Geneva Corroborated Bilateral Consultations 2024 at Palais des Nations, Geneva. Benjamin Netanyahu attended.";
   const goodSha = cryptoForScores.createHash("sha256").update(goodBody, "utf8").digest("hex");
-  const verifiedRes = processCandidateForScores(
+  const verifiedRes = await processCandidateForScores(
     makeCandidate("Geneva Corroborated Bilateral Consultations 2024", "2024-06-12"),
     makeBaseSource("src-tes-verified", "https://digitallibrary.un.org/record/900002", {
       url: "https://digitallibrary.un.org/record/900002",
@@ -454,7 +458,7 @@ test("verifies PR #13 round-4 CodeRabbit and Codex review fixes: stats filtering
   const conflictBody =
     "2023-06-13 Archive entry for a completely different year. Geneva Conflicting Date Consultations.";
   const conflictSha = cryptoForScores.createHash("sha256").update(conflictBody, "utf8").digest("hex");
-  const conflictRes = processCandidateForScores(
+  const conflictRes = await processCandidateForScores(
     makeCandidate("Geneva Conflicting Date Consultations", "2024-06-13"),
     makeBaseSource("src-tes-conflict", "https://digitallibrary.un.org/record/900003", {
       url: "https://digitallibrary.un.org/record/900003",

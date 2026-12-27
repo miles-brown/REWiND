@@ -71,12 +71,32 @@ export function createSourceFetchCoordinator(
               return { ...cachedSuccess, rawContent: persisted.rawContent, bodyOmittedForMemory: false };
             }
           } catch {
-            // Fall through to single refetch attempt
+            // Fall through to bounded HTTP recovery attempt
           }
         }
+        const priorRecoveryAttempts = failureAttemptsByLocator.get(locatorKey) || 0;
+        if (priorRecoveryAttempts >= maxAttemptsPerLocator) {
+          return cachedSuccess;
+        }
+        requestsAttempted++;
         const refetched = await fetchFn(url);
+        failureAttemptsByLocator.set(locatorKey, priorRecoveryAttempts + 1);
         if (refetched && refetched.httpStatus >= 200 && refetched.httpStatus < 300 && typeof refetched.rawContent === "string") {
+          succeededCount++;
           return refetched;
+        }
+        failedCount++;
+        const recoveryReason = refetched
+          ? `HTTP ${refetched.httpStatus} (body-recovery refetch)`
+          : "connection or read failure / timeout (body-recovery refetch)";
+        const recoveryReportKey = `${sourceId}::${locatorKey}::${recoveryReason}`;
+        if (!recordedFailures.has(recoveryReportKey)) {
+          recordedFailures.add(recoveryReportKey);
+          failures.push({
+            sourceId,
+            url: refetched?.url || url,
+            reason: recoveryReason,
+          });
         }
       }
       return cachedSuccess;

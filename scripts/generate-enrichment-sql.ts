@@ -683,7 +683,10 @@ export function generateAllEnrichmentSql(): {
        ON CONFLICT (person_id, title, COALESCE(start_date, ''))
        DO UPDATE SET
          end_date = COALESCE(public.person_roles.end_date, EXCLUDED.end_date),
-         is_current = public.person_roles.is_current OR EXCLUDED.is_current;`
+         is_current = CASE
+           WHEN COALESCE(public.person_roles.end_date, EXCLUDED.end_date) IS NOT NULL THEN FALSE
+           ELSE (public.person_roles.is_current OR EXCLUDED.is_current)
+         END;`
     );
   }
 

@@ -358,6 +358,7 @@ export const eventSources = pgTable("event_sources", {
     .notNull(),
   isPrimary: boolean("is_primary").default(true).notNull(),
   verificationEligible: boolean("verification_eligible").default(false).notNull(),
+  verificationRejectionReason: text("verification_rejection_reason"),
 });
 
 export const claims = pgTable("claims", {

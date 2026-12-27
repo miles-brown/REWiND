@@ -261,6 +261,11 @@ function getThemeCameraSettings(
   };
 }
 
+function normalizeMapLongitude(rawLng: number): number {
+  const wrapped = ((((rawLng + 180) % 360) + 360) % 360) - 180;
+  return Object.is(wrapped, -0) ? 0 : wrapped;
+}
+
 function fitCatalogBounds(
   map: MapLibreMap,
   pts: EventRecord[],
@@ -1290,10 +1295,11 @@ export function MapGraphic({
       const grouped = new Map<string, typeof points>();
       points.forEach((p) => {
         const venueKey = p.venueName ? p.venueName.trim().toLowerCase() : (p.city || "").toLowerCase();
+        const normLng = p.longitude != null ? normalizeMapLongitude(p.longitude).toFixed(4) : undefined;
         const key =
           p.pointType === "catalog-venue"
-            ? `${p.latitude?.toFixed(4)}_${p.longitude?.toFixed(4)}_catalog_${p.id}`
-            : `${p.latitude?.toFixed(4)}_${p.longitude?.toFixed(4)}_${venueKey || p.id}`;
+            ? `${p.latitude?.toFixed(4)}_${normLng}_catalog_${p.id}`
+            : `${p.latitude?.toFixed(4)}_${normLng}_${venueKey || p.id}`;
         const list = grouped.get(key) || [];
         list.push(p);
         grouped.set(key, list);
@@ -1303,7 +1309,7 @@ export function MapGraphic({
       grouped.forEach((eventList, groupKey) => {
         const rep = eventList.find((e) => e.id === selected || e.slug === selected) || eventList[eventList.length - 1];
         if (rep.latitude == null || rep.longitude == null) return;
-        const coordKey = `${rep.latitude.toFixed(4)}_${rep.longitude.toFixed(4)}`;
+        const coordKey = `${rep.latitude.toFixed(4)}_${normalizeMapLongitude(rep.longitude).toFixed(4)}`;
         const bucket = coordBuckets.get(coordKey) || [];
         bucket.push(groupKey);
         coordBuckets.set(coordKey, bucket);
@@ -1318,7 +1324,7 @@ export function MapGraphic({
         if (rep.latitude == null || rep.longitude == null) return;
         const { longitude, latitude } = rep;
         seenGroupKeys.add(groupKey);
-        const coordKey = `${latitude.toFixed(4)}_${longitude.toFixed(4)}`;
+        const coordKey = `${latitude.toFixed(4)}_${normalizeMapLongitude(longitude).toFixed(4)}`;
         const bucket = coordBuckets.get(coordKey) || [groupKey];
         const pinOffset = computeCoincidentPinOffset(bucket.indexOf(groupKey), bucket.length, 18);
 

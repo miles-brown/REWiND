@@ -952,6 +952,8 @@ export interface PlaceRecord {
   sourceTable?: "places" | "venues";
   addressId?: string | null;
   addressIds?: string[];
+  addressLatitude?: number | null;
+  addressLongitude?: number | null;
   streetAddress?: string | null;
   isMobileVessel?: boolean;
   vesselType?: VenueNode["vesselType"];

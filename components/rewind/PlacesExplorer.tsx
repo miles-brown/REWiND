@@ -207,6 +207,7 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
   const cityFilterId = useId();
   const venueTypeFilterId = useId();
   const sortFilterId = useId();
+  const fullMapRegionRef = useRef<HTMLDivElement | null>(null);
 
   // Expanded tree nodes state
   const [expandedCountries, setExpandedCountries] = useState<Set<string>>(() => {
@@ -870,7 +871,13 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
 
       {/* MAIN VIEW AREA (SPLIT STICKY MAP, FULL MAP, OR LIST ONLY) */}
       {mapLayout === "map" ? (
-        <div className="places-full-map-container" role="region" aria-label="Interactive Full Map">
+        <div
+          ref={fullMapRegionRef}
+          tabIndex={-1}
+          className="places-full-map-container"
+          role="region"
+          aria-label="Interactive Full Map"
+        >
           <div className="full-map-viewport h-[750px] w-full rounded-xl overflow-hidden border border-white/15 relative">
             <MapGraphic
               events={mapEvents}
@@ -889,8 +896,15 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
                   <button
                     type="button"
                     className="text-[11px] font-medium text-sky-400 hover:text-sky-300 underline transition"
-                    onClick={() => setSelectedMapVenueId(null)}
-                    aria-label="Clear selected map target"
+                    onClick={() => {
+                      setSelectedMapVenueId(null);
+                      requestAnimationFrame(() => {
+                        const target = fullMapRegionRef.current?.querySelector<HTMLElement>(
+                          "button, [tabindex='0']"
+                        );
+                        (target || fullMapRegionRef.current)?.focus();
+                      });
+                    }}
                   >
                     Clear Target
                   </button>
