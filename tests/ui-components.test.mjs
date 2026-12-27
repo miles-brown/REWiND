@@ -49,6 +49,54 @@ test("emits the catalog's animation and scrolling utilities", async () => {
   assert.match(css, /prefers-reduced-motion:\s*reduce/);
 });
 
+test("maintains cross-browser CSS prefixes and @supports scrollbar guards in globals.css", async () => {
+  const globalsCss = await readFile(path.join(root, "app/globals.css"), "utf8");
+
+  const backdropCount = (globalsCss.match(/(?<![-\w])backdrop-filter\s*:/g) || []).length;
+  const webkitBackdropCount = (globalsCss.match(/-webkit-backdrop-filter\s*:/g) || []).length;
+  assert.equal(webkitBackdropCount, backdropCount, "every backdrop-filter must be paired with -webkit-backdrop-filter");
+  assert.ok(backdropCount >= 24);
+
+  const maskCount = (globalsCss.match(/(?<![-\w])mask-image\s*:/g) || []).length;
+  const webkitMaskCount = (globalsCss.match(/-webkit-mask-image\s*:/g) || []).length;
+  assert.equal(webkitMaskCount, maskCount, "every mask-image must be paired with -webkit-mask-image");
+  assert.ok(maskCount >= 2);
+
+  const userSelectCount = (globalsCss.match(/(?<![-\w])user-select\s*:/g) || []).length;
+  const webkitUserSelectCount = (globalsCss.match(/-webkit-user-select\s*:/g) || []).length;
+  assert.equal(webkitUserSelectCount, userSelectCount, "every user-select must be paired with -webkit-user-select");
+  assert.ok(userSelectCount >= 3);
+
+  assert.doesNotMatch(globalsCss, /min-height\s*:\s*auto\b/, "globals.css must use min-height: 0 instead of min-height: auto");
+
+  // Verify every scrollbar-width / scrollbar-color declaration lives inside an @supports block
+  const lines = globalsCss.split("\n");
+  let depth = 0;
+  let supportsStartDepth = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (supportsStartDepth === null && /@supports\s*\(/.test(line)) {
+      supportsStartDepth = depth;
+    }
+    if (/(scrollbar-width|scrollbar-color)\s*:/.test(line) && !/@supports\s*\(/.test(line)) {
+      assert.notEqual(
+        supportsStartDepth,
+        null,
+        `globals.css line ${i + 1} uses scrollbar-width/scrollbar-color outside @supports`,
+      );
+    }
+    for (const ch of line) {
+      if (ch === "{") depth++;
+      else if (ch === "}") {
+        depth--;
+        if (supportsStartDepth !== null && depth <= supportsStartDepth) {
+          supportsStartDepth = null;
+        }
+      }
+    }
+  }
+});
+
 test("forwards progress semantics to the primitive", async () => {
   const { Progress } = await vite.ssrLoadModule("/components/ui/progress.tsx");
   const html = renderToStaticMarkup(React.createElement(Progress, { value: 37 }));
