@@ -1468,9 +1468,97 @@ test("hasSubvenueRoomConflict compares base room kinds when only one label has a
   assert.equal(fetchedDocumentCorroboratesCandidate(makeFetch("src-mod-2", plainRoomBBody), committeeRoomACandidate), false);
 
   // Candidate "Committee Room A" vs source "Room A" -> same base kind and code, must corroborate
-  const plainRoomABody = "Official Transcript 2024-06-15. Session in Room A. Benjamin Netanyahu spoke in Geneva.";
+  const plainRoomABody = "Official Transcript 2024-06-15. Remarks in Room A. Benjamin Netanyahu spoke in Geneva.";
   assert.equal(fetchedDocumentPositivelyContradictsCandidate(makeFetch("src-mod-3", plainRoomABody), committeeRoomACandidate), false);
   assert.equal(fetchedDocumentCorroboratesCandidate(makeFetch("src-mod-3", plainRoomABody), committeeRoomACandidate), true);
+
+  // Mixed-reference transcript: generic "Room A" must NOT suppress explicit "Committee Room B" conflict
+  const mixedRoomBody =
+    "Official Transcript 2024-06-15. Delegates passed Room A before remarks in Committee Room B. Benjamin Netanyahu spoke in Geneva.";
+  assert.equal(fetchedDocumentPositivelyContradictsCandidate(makeFetch("src-mod-mixed", mixedRoomBody), committeeRoomACandidate), true);
+  assert.equal(fetchedDocumentCorroboratesCandidate(makeFetch("src-mod-mixed", mixedRoomBody), committeeRoomACandidate), false);
+
+  // Confirm verifyEvent rejects the mixed-reference conflict while promoting the generic-room-only control
+  const { getRelationalStore } = await vite.ssrLoadModule("/lib/db/client.ts");
+  const { verifyEvent } = await vite.ssrLoadModule("/lib/evidence-service.ts");
+  const store = getRelationalStore();
+  store.places.push({
+    id: "plc-mod-geneva",
+    slug: "plc-mod-geneva",
+    venue: "Palais des Nations",
+    city: "Geneva",
+    country: "Switzerland",
+    placeType: "venue",
+    latitude: null,
+    longitude: null,
+  });
+
+  const makeSourceAndEvent = (suffix, body) => {
+    const srcId = `src-mod-ve-${suffix}`;
+    const evtId = `evt-mod-ve-${suffix}`;
+    store.sources.push({
+      id: srcId,
+      title: `UN Transcript ${suffix}`,
+      publisher: "UN",
+      sourceType: "official-transcript",
+      tier: "tier-a",
+      url: `https://digitallibrary.un.org/record/${srcId}`,
+      archiveUrl: null,
+      author: null,
+      publicationDate: null,
+      trustScore: 1.0,
+      sourceLevel: null,
+      independenceStatus: null,
+      derivedFromSourceId: null,
+      sourceQuality: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    store.sourceFetches.push({
+      sourceId: srcId,
+      url: `https://digitallibrary.un.org/record/${srcId}`,
+      httpStatus: 200,
+      sha256: sha256Hex(body),
+      rawContent: body,
+      fetchProvenance: "verified-http-fetch",
+      fetchedAt: new Date().toISOString(),
+    });
+    store.events.push({
+      id: evtId,
+      slug: `${evtId}-slug`,
+      parentId: null,
+      eventType: "speech-plenary",
+      title: "Geneva Remarks",
+      summary: "Remarks in Committee Room A",
+      description: null,
+      startDate: "2024-06-15",
+      endDate: null,
+      temporalPrecision: "exact-day",
+      placeId: "plc-mod-geneva",
+      subvenue: "Committee Room A",
+      latitude: null,
+      longitude: null,
+      verificationStatus: "provisional",
+      publicationStatus: "published",
+      confidenceScore: 0.5,
+      sourceIds: [srcId],
+      verificationEligibleSourceIds: [],
+      participants: [{ personId: "benjamin-netanyahu", name: "Benjamin Netanyahu", role: "principal" }],
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    return { srcId, evtId };
+  };
+
+  const mixedPair = makeSourceAndEvent("mixed", mixedRoomBody);
+  const mixedVerifyRes = await verifyEvent(mixedPair.evtId, "Editor Room");
+  assert.equal(mixedVerifyRes.success, false, "Mixed-reference transcript with explicit Committee Room B conflict must block promotion");
+  assert.equal(store.events.find((e) => e.id === mixedPair.evtId)?.verificationStatus, "provisional");
+
+  const controlPair = makeSourceAndEvent("control", plainRoomABody);
+  const controlVerifyRes = await verifyEvent(controlPair.evtId, "Editor Room");
+  assert.equal(controlVerifyRes.success, true, "Generic-room-only control matching base kind and code must still promote");
+  assert.equal(store.events.find((e) => e.id === controlPair.evtId)?.verificationStatus, "verified");
 
   // Candidate "Committee Room A" vs source "Press Room B" -> distinct explicit modifiers, no conflict
   const pressRoomBBody = "Official Transcript 2024-06-15. Session in Press Room B. Benjamin Netanyahu spoke in Geneva.";
@@ -1519,6 +1607,24 @@ test("parseReviewVerdict inspects verdict fields without letting quoted blocking
   );
   assert.deepEqual(
     parseReviewVerdict("Prose mentioning ❌ CHANGES REQUESTED with no verdict field."),
+    { status: "UNKNOWN", blocking: true }
+  );
+
+  // Independent verdict fields: a later blocking or empty verdict must NOT be swallowed by a prior field
+  assert.deepEqual(
+    parseReviewVerdict("- **Verdict**: ✅ **APPROVED**\n- **Review Verdict**: ❌ **CHANGES REQUESTED**"),
+    { status: "CHANGES REQUESTED", blocking: true }
+  );
+  assert.deepEqual(
+    parseReviewVerdict("**Verdict**: ✅ **APPROVED**\n\n**Review Verdict**: ❌ **BLOCKED**"),
+    { status: "CHANGES REQUESTED", blocking: true }
+  );
+  assert.deepEqual(
+    parseReviewVerdict("**Verdict**:\n  **Review Verdict**: ❌ **CHANGES REQUESTED**"),
+    { status: "CHANGES REQUESTED", blocking: true }
+  );
+  assert.deepEqual(
+    parseReviewVerdict("**Verdict**: ✅ **APPROVED**\n**Review Verdict**:"),
     { status: "UNKNOWN", blocking: true }
   );
 });
@@ -1675,4 +1781,181 @@ test("verifyEvent and sync-corpus serialize revisions and prevent stale event_so
   assert.equal(okDb.calls.eventSourcesUpdates, 1, "Must mark event_sources eligible after revision-guarded event update succeeds");
   assert.equal(okDb.calls.auditInserts.length, 1, "Must write reviewed-verified audit record");
   assert.equal(okDb.calls.auditInserts[0].action, "reviewed-verified");
+});
+
+test("reconcileCorpusEventSyncState and sync-corpus preserve Evidence Review decisions and retry personRoles ID conflicts", async () => {
+  const { reconcileCorpusEventSyncState } = await vite.ssrLoadModule("/lib/ingestion/source-verification.ts");
+
+  const baseEvent = {
+    title: "Geneva Climate Accord",
+    startDate: "2024-06-15",
+    placeId: "plc-geneva",
+    venueId: "ven-palais",
+    subvenue: null,
+  };
+
+  // 1. Provisional seed syncing an unchanged event promoted via Evidence Review preserves verified status, confidence, and reviewed source link
+  const preserved = reconcileCorpusEventSyncState({
+    existingEvent: { ...baseEvent, verificationStatus: "verified", confidenceScore: 0.98 },
+    existingLinks: [
+      { sourceId: "src-seed-1", verificationEligible: false, verificationRejectionReason: null },
+      { sourceId: "src-reviewed-1", verificationEligible: true, verificationRejectionReason: null },
+    ],
+    hasReviewedVerificationAudit: true,
+    incomingEvent: { ...baseEvent, verificationStatus: "provisional", confidenceScore: 0.7 },
+    seedSourceIds: ["src-seed-1"],
+  });
+  assert.equal(preserved.occurrenceChanged, false);
+  assert.equal(preserved.verificationStatus, "verified");
+  assert.equal(preserved.confidenceScore, 0.98);
+  assert.ok(preserved.reconciledLinks.some((l) => l.sourceId === "src-reviewed-1" && l.verificationEligible));
+
+  // 2. Verified seed syncing an event with reviewed audit whose reviewed source was removed downgrades to provisional
+  const removedReviewed = reconcileCorpusEventSyncState({
+    existingEvent: { ...baseEvent, verificationStatus: "verified", confidenceScore: 0.98 },
+    existingLinks: [
+      { sourceId: "src-seed-1", verificationEligible: false, verificationRejectionReason: null },
+    ],
+    hasReviewedVerificationAudit: true,
+    incomingEvent: { ...baseEvent, verificationStatus: "verified", confidenceScore: 1.0 },
+    seedSourceIds: ["src-seed-1"],
+  });
+  assert.equal(removedReviewed.occurrenceChanged, false);
+  assert.equal(removedReviewed.verificationStatus, "provisional");
+  assert.equal(removedReviewed.confidenceScore, 0.7);
+
+  // 3. Seed changing occurrence fields resets verificationEligible and downgrades reviewed event to provisional
+  const changedOccurrence = reconcileCorpusEventSyncState({
+    existingEvent: { ...baseEvent, verificationStatus: "verified", confidenceScore: 0.98 },
+    existingLinks: [
+      { sourceId: "src-seed-1", verificationEligible: true, verificationRejectionReason: null },
+    ],
+    hasReviewedVerificationAudit: true,
+    incomingEvent: { ...baseEvent, title: "Geneva Climate Accord Amended", verificationStatus: "verified", confidenceScore: 1.0 },
+    seedSourceIds: ["src-seed-1"],
+  });
+  assert.equal(changedOccurrence.occurrenceChanged, true);
+  assert.equal(changedOccurrence.verificationStatus, "provisional");
+  assert.equal(changedOccurrence.reconciledLinks[0].verificationEligible, false);
+
+  // 4. Source-level checks in scripts/sync-corpus-to-supabase.ts
+  const syncSrc = fs.readFileSync(path.join(root, "scripts/sync-corpus-to-supabase.ts"), "utf-8");
+  assert.match(syncSrc, /\.from\(schema\.events\)\s*\n\s*\.where\(eq\(schema\.events\.id, evt\.id\)\)\s*\n\s*\.for\("update"\)/);
+  assert.ok(syncSrc.includes('inArray(schema.auditLog.action, ["reviewed-verified", "verified-promoted"])'));
+  assert.ok(syncSrc.includes("reconcileCorpusEventSyncState("));
+  assert.match(
+    syncSrc,
+    /\.insert\(schema\.personRoles\)\s*\n\s*\.values\(chunk\)\s*\n\s*\.onConflictDoNothing\(\)\s*\n\s*\.returning\(\{ id: schema\.personRoles\.id \}\)/
+  );
+  assert.ok(syncSrc.includes("if (!insertedIds.has(role.id))"));
+});
+
+test("verifyEvent requires title binding and rejects same-day different-occurrence fetches", async () => {
+  const { fetchedDocumentCorroboratesCandidate } = await vite.ssrLoadModule("/lib/ingestion/source-verification.ts");
+  const { getRelationalStore } = await vite.ssrLoadModule("/lib/db/client.ts");
+  const { verifyEvent } = await vite.ssrLoadModule("/lib/evidence-service.ts");
+  const store = getRelationalStore();
+
+  const telAvivBody =
+    "2024-06-15 Tel Aviv Security Cabinet Briefing. Benjamin Netanyahu convened defense officials in Tel Aviv.";
+  const genevaMaritimeBody =
+    "2024-06-15 Geneva Maritime Security Press Briefing. Benjamin Netanyahu answered questions on Red Sea shipping in Geneva.";
+
+  const candidate = {
+    title: "Geneva Climate Finance Ministerial Address",
+    startDate: "2024-06-15",
+    venue: "Palais des Nations",
+    city: "Geneva",
+    participants: [{ name: "Benjamin Netanyahu" }],
+  };
+
+  assert.equal(
+    fetchedDocumentCorroboratesCandidate(
+      {
+        sourceId: "src-title-bind-1",
+        httpStatus: 200,
+        sha256: sha256Hex(telAvivBody),
+        rawContent: telAvivBody,
+        fetchProvenance: "verified-http-fetch",
+      },
+      candidate
+    ),
+    false,
+    "Same-day document with matching speaker but different event/city must not corroborate"
+  );
+  assert.equal(
+    fetchedDocumentCorroboratesCandidate(
+      {
+        sourceId: "src-title-bind-2",
+        httpStatus: 200,
+        sha256: sha256Hex(genevaMaritimeBody),
+        rawContent: genevaMaritimeBody,
+        fetchProvenance: "verified-http-fetch",
+      },
+      candidate
+    ),
+    false,
+    "Same-day, same-city, same-speaker document for a different event must not corroborate"
+  );
+
+  // Verify through verifyEvent that neither link can promote the event or become eligible
+  const srcId = "src-title-bind-ve";
+  const evtId = "evt-title-bind-ve";
+  store.sources.push({
+    id: srcId,
+    title: "Maritime Briefing Transcript",
+    publisher: "UN",
+    sourceType: "official-transcript",
+    tier: "tier-a",
+    url: "https://digitallibrary.un.org/record/title-bind-ve",
+    archiveUrl: null,
+    author: null,
+    publicationDate: null,
+    trustScore: 1.0,
+    sourceLevel: null,
+    independenceStatus: null,
+    derivedFromSourceId: null,
+    sourceQuality: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
+  store.sourceFetches.push({
+    sourceId: srcId,
+    url: "https://digitallibrary.un.org/record/title-bind-ve",
+    httpStatus: 200,
+    sha256: sha256Hex(genevaMaritimeBody),
+    rawContent: genevaMaritimeBody,
+    fetchProvenance: "verified-http-fetch",
+    fetchedAt: new Date().toISOString(),
+  });
+  store.events.push({
+    id: evtId,
+    slug: `${evtId}-slug`,
+    parentId: null,
+    eventType: "speech-plenary",
+    title: "Geneva Climate Finance Ministerial Address",
+    summary: "Ministerial address on climate finance",
+    description: null,
+    startDate: "2024-06-15",
+    endDate: null,
+    temporalPrecision: "exact-day",
+    placeId: "plc-mod-geneva",
+    subvenue: null,
+    latitude: null,
+    longitude: null,
+    verificationStatus: "provisional",
+    publicationStatus: "published",
+    confidenceScore: 0.5,
+    sourceIds: [srcId],
+    verificationEligibleSourceIds: [],
+    participants: [{ personId: "benjamin-netanyahu", name: "Benjamin Netanyahu", role: "principal" }],
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
+
+  const veRes = await verifyEvent(evtId, "Editor TitleBind");
+  assert.equal(veRes.success, false);
+  const evtAfter = store.events.find((e) => e.id === evtId);
+  assert.equal(evtAfter?.verificationStatus, "provisional");
+  assert.equal(evtAfter?.verificationEligibleSourceIds?.includes(srcId), false);
 });

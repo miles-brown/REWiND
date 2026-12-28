@@ -111,8 +111,18 @@ function normalizeVerdictValue(raw) {
     .toUpperCase();
 }
 
-const VERDICT_FIELD_RE =
-  /^[ \t]*(?:(?:[-*+]|\d+[.)]|#{1,6})[ \t]+)?[*_]{0,3}(?:review[ \t]+)?verdict(?:[*_]{0,3}[ \t]*[:\u2014\u2013-][*_]{0,3}[ \t]*([^\n]*)(?:\n[ \t\n]*([^\n]+))?|[*_]{0,3}[ \t]+(?=[\u2705\u26A0\u274C*])([^\n]*)|[*_]{0,3}[ \t]*\n[ \t\n]*([^\n]+))/gim;
+const VERDICT_LINE_START_LOOKAHEAD =
+  "[ \\t]*(?:(?:[-*+]|\\d+[.)]|#{1,6})[ \\t]+)?[*_]{0,3}(?:review[ \\t]+)?verdict\\b";
+const VERDICT_FIELD_RE = new RegExp(
+  "^[ \\t]*(?:(?:[-*+]|\\d+[.)]|#{1,6})[ \\t]+)?[*_]{0,3}(?:review[ \\t]+)?verdict" +
+    "(?:" +
+      "[*_]{0,3}[ \\t]*[:\\u2014\\u2013-][*_]{0,3}[ \\t]*([^\\s\\n][^\\n]*)" +
+      "|[*_]{0,3}[ \\t]*[:\\u2014\\u2013-][*_]{0,3}[ \\t]*(?:\\n(?:[ \\t]*\\n)*(?!" + VERDICT_LINE_START_LOOKAHEAD + ")([^\\n]+))?" +
+      "|[*_]{0,3}[ \\t]+(?=[\\u2705\\u26A0\\u274C*])([^\\n]+)" +
+      "|[*_]{0,3}[ \\t]*\\n(?:[ \\t]*\\n)*(?!" + VERDICT_LINE_START_LOOKAHEAD + ")([^\\n]+)" +
+    ")",
+  "gim"
+);
 
 export function parseReviewVerdict(reviewText) {
   if (!reviewText || typeof reviewText !== "string") {

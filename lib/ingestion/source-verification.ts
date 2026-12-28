@@ -833,20 +833,27 @@ function hasSubvenueRoomConflict(rawBody: string, normalizedBody: string, subven
   const candKind = splitRoomKind(candRoomKind);
   const candRoomCode = candRoomMatch[2].toLowerCase();
 
-  let foundOtherRoom = false;
-  let foundMatchingRoom = false;
+  let foundExactOtherRoom = false;
+  let foundExactMatchingRoom = false;
+  let foundCompatOtherRoom = false;
+  let foundCompatMatchingRoom = false;
   const recordMatch = (kindRaw: string, codeRaw: string) => {
     const kind = kindRaw.replace(/\s+/g, " ").toLowerCase();
     const code = codeRaw.toLowerCase();
     const matchedKind = splitRoomKind(kind);
-    const sameKind =
-      matchedKind.baseKind === candKind.baseKind &&
-      (matchedKind.modifier === candKind.modifier || !matchedKind.modifier || !candKind.modifier);
-    if (sameKind) {
+    if (matchedKind.baseKind !== candKind.baseKind) return;
+
+    if (matchedKind.modifier === candKind.modifier) {
       if (code === candRoomCode) {
-        foundMatchingRoom = true;
+        foundExactMatchingRoom = true;
       } else {
-        foundOtherRoom = true;
+        foundExactOtherRoom = true;
+      }
+    } else if (!matchedKind.modifier || !candKind.modifier) {
+      if (code === candRoomCode) {
+        foundCompatMatchingRoom = true;
+      } else {
+        foundCompatOtherRoom = true;
       }
     }
   };
@@ -854,7 +861,11 @@ function hasSubvenueRoomConflict(rawBody: string, normalizedBody: string, subven
   for (const m of rawBody.matchAll(ROOM_DESIGNATOR_RE)) {
     recordMatch(m[1], m[2]);
   }
-  return foundOtherRoom && !foundMatchingRoom;
+  // An explicit conflict for the candidate's modified room kind can only be cleared by an exact modified match, not a generic room mention.
+  if (candKind.modifier && foundExactOtherRoom && !foundExactMatchingRoom) {
+    return true;
+  }
+  return (foundExactOtherRoom || foundCompatOtherRoom) && !(foundExactMatchingRoom || foundCompatMatchingRoom);
 }
 
 export function fetchedDocumentCorroboratesCandidate(
@@ -924,30 +935,75 @@ export function fetchedDocumentCorroboratesCandidate(
         .filter((tok) => tok.length >= 4 && !CORROBORATION_STOPWORDS.has(tok))
     )
   );
+  const participantTokenSet = new Set(participantTokens);
   const hasParticipantMatch = participantTokens.some((tok) => bodyWords.has(tok));
 
-  const titleVenueTokens = `${candidate.title || ""} ${candidate.venue || ""} ${candidate.city || ""}`
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter((tok) => tok.length >= 4 && !CORROBORATION_STOPWORDS.has(tok));
-  const uniqueTitleVenueTokens = Array.from(new Set(titleVenueTokens));
-  const matchedTitleTokens = uniqueTitleVenueTokens.filter((tok) => bodyWords.has(tok));
+  const locationTokens = Array.from(
+    new Set(
+      `${candidate.venue || ""} ${candidate.city || ""}`
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter((tok) => tok.length >= 4 && !CORROBORATION_STOPWORDS.has(tok))
+    )
+  );
+  const locationTokenSet = new Set(locationTokens);
+  const matchedLocationTokens = locationTokens.filter((tok) => bodyWords.has(tok));
+
+  const titleTokens = Array.from(
+    new Set(
+      (candidate.title || "")
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter(
+          (tok) =>
+            tok.length >= 4 &&
+            !CORROBORATION_STOPWORDS.has(tok) &&
+            !/^(?:18|19|20)\d{2}$/.test(tok)
+        )
+    )
+  );
+  const matchedTitleTokens = titleTokens.filter((tok) => bodyWords.has(tok));
+  const distinctiveTitleTokens = titleTokens.filter(
+    (tok) => !participantTokenSet.has(tok) && !locationTokenSet.has(tok)
+  );
+  const matchedDistinctiveTitleTokens = distinctiveTitleTokens.filter((tok) => bodyWords.has(tok));
+
+  const requiredDistinctiveTitleMatches =
+    distinctiveTitleTokens.length >= 2 ? 2 : distinctiveTitleTokens.length;
+  const hasTitleBinding =
+    distinctiveTitleTokens.length > 0
+      ? matchedDistinctiveTitleTokens.length >= requiredDistinctiveTitleMatches
+      : titleTokens.length > 0 &&
+        matchedTitleTokens.length >= Math.min(2, titleTokens.length) &&
+        (locationTokens.length > 0 ? matchedLocationTokens.length >= 1 : hasParticipantMatch);
+
+  if (!hasTitleBinding) {
+    return false;
+  }
 
   if (hasAlignedRawText) {
-    return hasParticipantMatch || matchedTitleTokens.length >= 1;
+    return true;
   }
 
   if (hasExactDateMatch) {
-    return matchedTitleTokens.length >= 1 || hasParticipantMatch;
+    if (distinctiveTitleTokens.length < 2) {
+      return hasParticipantMatch || matchedLocationTokens.length >= 1;
+    }
+    return true;
   }
 
+  const uniqueTitleVenueTokens = Array.from(new Set([...titleTokens, ...locationTokens]));
+  const matchedTitleVenueTokens = uniqueTitleVenueTokens.filter((tok) => bodyWords.has(tok));
   if (uniqueTitleVenueTokens.length >= 3 && participantTokens.length > 0) {
-    return matchedTitleTokens.length >= 3 || (matchedTitleTokens.length >= 2 && hasParticipantMatch);
+    return matchedTitleVenueTokens.length >= 3 || (matchedTitleVenueTokens.length >= 2 && hasParticipantMatch);
   }
   if (uniqueTitleVenueTokens.length >= 2) {
-    return matchedTitleTokens.length >= 2 && (participantTokens.length === 0 || hasParticipantMatch || matchedTitleTokens.length >= 3);
+    return (
+      matchedTitleVenueTokens.length >= 2 &&
+      (participantTokens.length === 0 || hasParticipantMatch || matchedTitleVenueTokens.length >= 3)
+    );
   }
-  return matchedTitleTokens.length >= 1 && hasParticipantMatch && /\b\d{4}-\d{2}-\d{2}\b/.test(normalizedBody) && hasExactDateMatch;
+  return false;
 }
 
 /**
@@ -1469,4 +1525,193 @@ export function candidateDescribesTargetEvent(params: {
     (candidate.duplicateSimilarity ?? 0) >= 0.7;
 
   return hasLexicalAgreement || hasVerifiedDedupMatch;
+}
+
+export interface CorpusSyncExistingEventSnapshot {
+  title: string;
+  startDate: string;
+  placeId: string | null;
+  venueId: string | null;
+  subvenue: string | null;
+  verificationStatus: string;
+  confidenceScore: number | null;
+}
+
+export interface CorpusSyncExistingSourceLink {
+  sourceId: string;
+  verificationEligible: boolean;
+  verificationRejectionReason: string | null;
+}
+
+export interface CorpusSyncReconciledSourceLink {
+  sourceId: string;
+  isPrimary: boolean;
+  verificationEligible: boolean;
+  verificationRejectionReason: string | null;
+}
+
+export function reconcileCorpusEventSyncState(params: {
+  existingEvent: CorpusSyncExistingEventSnapshot | null;
+  existingLinks: CorpusSyncExistingSourceLink[];
+  hasReviewedVerificationAudit: boolean;
+  incomingEvent: {
+    title: string;
+    startDate: string;
+    placeId: string | null;
+    venueId: string | null;
+    subvenue: string | null;
+    verificationStatus: string;
+    confidenceScore: number;
+  };
+  seedSourceIds: string[];
+}): {
+  occurrenceChanged: boolean;
+  verificationStatus: string;
+  confidenceScore: number;
+  reconciledLinks: CorpusSyncReconciledSourceLink[];
+} {
+  const { existingEvent, existingLinks, hasReviewedVerificationAudit, incomingEvent, seedSourceIds } = params;
+  const dedupedSeedIds = Array.from(new Set(seedSourceIds.filter(Boolean)));
+  const seedIdSet = new Set(dedupedSeedIds);
+  const existingLinkBySourceId = new Map(existingLinks.map((link) => [link.sourceId, link]));
+
+  const normText = (val: string | null | undefined) => (val ?? "").trim();
+  const occurrenceChanged = Boolean(
+    existingEvent &&
+      (normText(existingEvent.title) !== normText(incomingEvent.title) ||
+        normText(existingEvent.startDate) !== normText(incomingEvent.startDate) ||
+        (existingEvent.placeId ?? null) !== (incomingEvent.placeId ?? null) ||
+        (existingEvent.venueId ?? null) !== (incomingEvent.venueId ?? null) ||
+        (existingEvent.subvenue ?? null) !== (incomingEvent.subvenue ?? null))
+  );
+
+  const reconciledLinks: CorpusSyncReconciledSourceLink[] = dedupedSeedIds.map((sourceId, idx) => {
+    const prevLink = existingLinkBySourceId.get(sourceId);
+    if (occurrenceChanged) {
+      return {
+        sourceId,
+        isPrimary: idx === 0,
+        verificationEligible: false,
+        verificationRejectionReason: null,
+      };
+    }
+    return {
+      sourceId,
+      isPrimary: idx === 0,
+      verificationEligible:
+        prevLink?.verificationRejectionReason != null
+          ? false
+          : Boolean(prevLink?.verificationEligible),
+      verificationRejectionReason: prevLink?.verificationRejectionReason ?? null,
+    };
+  });
+
+  if (!occurrenceChanged) {
+    for (const link of existingLinks) {
+      if (seedIdSet.has(link.sourceId)) continue;
+      if (link.verificationEligible || link.verificationRejectionReason != null) {
+        reconciledLinks.push({
+          sourceId: link.sourceId,
+          isPrimary: false,
+          verificationEligible:
+            link.verificationRejectionReason != null ? false : Boolean(link.verificationEligible),
+          verificationRejectionReason: link.verificationRejectionReason ?? null,
+        });
+      }
+    }
+  }
+
+  if (!existingEvent) {
+    return {
+      occurrenceChanged: false,
+      verificationStatus: incomingEvent.verificationStatus,
+      confidenceScore: incomingEvent.confidenceScore,
+      reconciledLinks,
+    };
+  }
+
+  if (existingEvent.verificationStatus === "disputed") {
+    return {
+      occurrenceChanged,
+      verificationStatus: "disputed",
+      confidenceScore: existingEvent.confidenceScore ?? incomingEvent.confidenceScore,
+      reconciledLinks,
+    };
+  }
+
+  if (occurrenceChanged) {
+    if (
+      hasReviewedVerificationAudit ||
+      (existingEvent.verificationStatus === "verified" && incomingEvent.verificationStatus === "provisional")
+    ) {
+      return {
+        occurrenceChanged,
+        verificationStatus: "provisional",
+        confidenceScore: Math.min(incomingEvent.confidenceScore, 0.7),
+        reconciledLinks,
+      };
+    }
+    return {
+      occurrenceChanged,
+      verificationStatus: incomingEvent.verificationStatus,
+      confidenceScore: incomingEvent.confidenceScore,
+      reconciledLinks,
+    };
+  }
+
+  const hasActiveEligibleReviewedSource = reconciledLinks.some(
+    (link) => link.verificationEligible && link.verificationRejectionReason == null
+  );
+  const allSourcesRejected =
+    reconciledLinks.length > 0 &&
+    reconciledLinks.every((link) => link.verificationRejectionReason != null);
+
+  if (hasReviewedVerificationAudit) {
+    if (hasActiveEligibleReviewedSource) {
+      return {
+        occurrenceChanged,
+        verificationStatus: "verified",
+        confidenceScore: Math.max(existingEvent.confidenceScore ?? 0, incomingEvent.confidenceScore),
+        reconciledLinks,
+      };
+    }
+    return {
+      occurrenceChanged,
+      verificationStatus: "provisional",
+      confidenceScore: Math.min(
+        existingEvent.confidenceScore ?? incomingEvent.confidenceScore,
+        0.7
+      ),
+      reconciledLinks,
+    };
+  }
+
+  if (
+    existingEvent.verificationStatus === "verified" &&
+    incomingEvent.verificationStatus === "provisional" &&
+    hasActiveEligibleReviewedSource
+  ) {
+    return {
+      occurrenceChanged,
+      verificationStatus: "verified",
+      confidenceScore: Math.max(existingEvent.confidenceScore ?? 0, incomingEvent.confidenceScore),
+      reconciledLinks,
+    };
+  }
+
+  if (allSourcesRejected) {
+    return {
+      occurrenceChanged,
+      verificationStatus: "provisional",
+      confidenceScore: Math.min(incomingEvent.confidenceScore, 0.7),
+      reconciledLinks,
+    };
+  }
+
+  return {
+    occurrenceChanged,
+    verificationStatus: incomingEvent.verificationStatus,
+    confidenceScore: incomingEvent.confidenceScore,
+    reconciledLinks,
+  };
 }

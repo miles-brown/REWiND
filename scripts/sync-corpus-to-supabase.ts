@@ -16,10 +16,11 @@
 
 import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
-import { and, eq, notInArray, sql } from "drizzle-orm";
+import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
 import * as schema from "../db/schema";
 import { getPostgresSslConfig } from "../lib/db/client";
 import { normalizePlaceCountry } from "../lib/ingestion/resolve";
+import { reconcileCorpusEventSyncState } from "../lib/ingestion/source-verification";
 import {
   GLOBAL_GAZETTEER_METADATA,
   resolveVenueMetadata,
@@ -920,15 +921,20 @@ async function syncCorpus() {
       // Serialize event, source-link, and participant updates with ingestion, manual merges, and Evidence Review rechecks
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${evt.id}))`);
 
-      await tx
-        .insert(schema.events)
-        .values(eventValues)
-        .onConflictDoUpdate({
-          target: schema.events.id,
-          set: updateSet,
-        });
+      const [existingEvt] = await tx
+        .select({
+          title: schema.events.title,
+          startDate: schema.events.startDate,
+          placeId: schema.events.placeId,
+          venueId: schema.events.venueId,
+          subvenue: schema.events.subvenue,
+          verificationStatus: schema.events.verificationStatus,
+          confidenceScore: schema.events.confidenceScore,
+        })
+        .from(schema.events)
+        .where(eq(schema.events.id, evt.id))
+        .for("update");
 
-      // Reconcile and synchronize event sources (event_sources) while preserving verified eligibility & rejection decisions
       const existingEventSourceLinks = await tx
         .select({
           sourceId: schema.eventSources.sourceId,
@@ -937,26 +943,64 @@ async function syncCorpus() {
         })
         .from(schema.eventSources)
         .where(eq(schema.eventSources.eventId, evt.id));
-      const existingLinkBySourceId = new Map(
-        existingEventSourceLinks.map((link) => [link.sourceId, link])
-      );
+
+      const reviewedAuditRows = await tx
+        .select({ id: schema.auditLog.id })
+        .from(schema.auditLog)
+        .where(
+          and(
+            eq(schema.auditLog.eventId, evt.id),
+            inArray(schema.auditLog.action, ["reviewed-verified", "verified-promoted"])
+          )
+        )
+        .limit(1);
+
+      const effectiveIncomingVenueId = venueId
+        ? (existingEvt?.venueId ?? venueId)
+        : (existingEvt?.venueId ?? null);
+
+      const reconciled = reconcileCorpusEventSyncState({
+        existingEvent: existingEvt ?? null,
+        existingLinks: existingEventSourceLinks,
+        hasReviewedVerificationAudit: reviewedAuditRows.length > 0,
+        incomingEvent: {
+          title: eventValues.title,
+          startDate: eventValues.startDate,
+          placeId: eventValues.placeId,
+          venueId: effectiveIncomingVenueId,
+          subvenue: eventValues.subvenue,
+          verificationStatus: eventValues.verificationStatus,
+          confidenceScore: eventValues.confidenceScore,
+        },
+        seedSourceIds: evt.sourceIds || [],
+      });
+
+      const txUpdateSet: Record<string, unknown> = {
+        ...updateSet,
+        verificationStatus: reconciled.verificationStatus,
+        confidenceScore: reconciled.confidenceScore,
+      };
+
+      await tx
+        .insert(schema.events)
+        .values(eventValues)
+        .onConflictDoUpdate({
+          target: schema.events.id,
+          set: txUpdateSet,
+        });
+
+      // Reconcile and synchronize event sources (event_sources) while preserving reviewed eligibility & rejection decisions
       await tx.delete(schema.eventSources).where(eq(schema.eventSources.eventId, evt.id));
-      let isPrimarySource = true;
-      for (const sId of evt.sourceIds || []) {
-        const prevLink = existingLinkBySourceId.get(sId);
+      for (const link of reconciled.reconciledLinks) {
         await tx
           .insert(schema.eventSources)
           .values({
             eventId: evt.id,
-            sourceId: sId,
-            isPrimary: isPrimarySource,
-            verificationEligible:
-              prevLink?.verificationRejectionReason != null
-                ? false
-                : Boolean(prevLink?.verificationEligible),
-            verificationRejectionReason: prevLink?.verificationRejectionReason ?? null,
+            sourceId: link.sourceId,
+            isPrimary: link.isPrimary,
+            verificationEligible: link.verificationEligible,
+            verificationRejectionReason: link.verificationRejectionReason,
           });
-        isPrimarySource = false;
       }
 
       // Reconcile and synchronize event participants (event_people) via deterministic ID upsert
@@ -1234,10 +1278,26 @@ async function syncCorpus() {
   }
 
   for (let i = 0; i < rolesToInsertWithId.length; i += 50) {
-    await db
+    const chunk = rolesToInsertWithId.slice(i, i + 50);
+    const inserted = await db
       .insert(schema.personRoles)
-      .values(rolesToInsertWithId.slice(i, i + 50))
-      .onConflictDoNothing();
+      .values(chunk)
+      .onConflictDoNothing()
+      .returning({ id: schema.personRoles.id });
+    const insertedIds = new Set(inserted.map((row) => row.id));
+    for (const role of chunk) {
+      if (!insertedIds.has(role.id)) {
+        // A concurrent writer claimed this explicit ID or natural key after the occupancy snapshot;
+        // retry through the serial natural-key upsert path instead of omitting the tenure.
+        rolesToInsertSerial.push({
+          personId: role.personId,
+          title: role.title,
+          startDate: role.startDate,
+          endDate: role.endDate,
+          isCurrent: role.isCurrent,
+        });
+      }
+    }
   }
 
   if (!isDryRun && (rolesToInsertWithId.length > 0 || rolesToInsertSerial.length > 0)) {
