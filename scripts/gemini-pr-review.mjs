@@ -111,28 +111,30 @@ function normalizeVerdictValue(raw) {
     .toUpperCase();
 }
 
+const VERDICT_FIELD_RE =
+  /^[ \t]*(?:(?:[-*+]|\d+[.)]|#{1,6})[ \t]+)?[*_]{0,3}(?:review[ \t]+)?verdict(?:[*_]{0,3}[ \t]*[:\u2014\u2013-][*_]{0,3}[ \t]*([^\n]*)(?:\n[ \t\n]*([^\n]+))?|[*_]{0,3}[ \t]+(?=[\u2705\u26A0\u274C*])([^\n]*)|[*_]{0,3}[ \t]*\n[ \t\n]*([^\n]+))/gim;
+
 export function parseReviewVerdict(reviewText) {
   if (!reviewText || typeof reviewText !== "string") {
     return { status: "UNKNOWN", blocking: true };
   }
   const normalized = reviewText.replace(/\r/g, "");
-  const verdictMatches = Array.from(normalized.matchAll(/review\s+verdict\b([^\n]*)(?:\n([^\n]*))?/gim));
+  const verdictSearchText = normalized.replace(/^```[^\n]*\n[\s\S]*?^```[ \t]*$/gm, "");
+  const verdictMatches = Array.from(verdictSearchText.matchAll(VERDICT_FIELD_RE));
   const lastVerdictMatch = verdictMatches.length > 0 ? verdictMatches[verdictMatches.length - 1] : null;
-  const sameLineRaw = lastVerdictMatch ? lastVerdictMatch[1] : "";
-  const nextLineRaw = lastVerdictMatch ? (lastVerdictMatch[2] || "") : "";
+  const sameLineRaw = lastVerdictMatch ? (lastVerdictMatch[1] ?? lastVerdictMatch[3] ?? "") : "";
+  const nextLineRaw = lastVerdictMatch ? (lastVerdictMatch[2] ?? lastVerdictMatch[4] ?? "") : "";
   const normalizedSameLine = normalizeVerdictValue(sameLineRaw);
   const verdictValue = normalizedSameLine || normalizeVerdictValue(nextLineRaw);
   const tail = lastVerdictMatch ? (normalizedSameLine ? sameLineRaw : nextLineRaw) : "";
 
-  if (
-    /\b(?:CHANGES\s+REQUESTED|BLOCKED)\b/i.test(verdictValue) ||
-    /\b(?:CHANGES\s+REQUESTED|BLOCKED)\b/i.test(tail) ||
-    /(?:❌|verdict[^\n]*)\s*\**\s*(?:CHANGES\s+REQUESTED|BLOCKED)\b/i.test(normalized)
-  ) {
-    return { status: "CHANGES REQUESTED", blocking: true };
-  }
-
   if (lastVerdictMatch) {
+    if (
+      /\b(?:CHANGES\s+REQUESTED|BLOCKED)\b/i.test(verdictValue) ||
+      /\b(?:CHANGES\s+REQUESTED|BLOCKED)\b/i.test(tail)
+    ) {
+      return { status: "CHANGES REQUESTED", blocking: true };
+    }
     if (verdictValue === "APPROVED") {
       return { status: "APPROVED", blocking: false };
     }
@@ -143,7 +145,10 @@ export function parseReviewVerdict(reviewText) {
     return { status: "UNKNOWN", blocking: true };
   }
 
-  const wholeNormalized = normalizeVerdictValue(normalized);
+  const wholeNormalized = normalizeVerdictValue(verdictSearchText);
+  if (/^(?:CHANGES\s+REQUESTED|BLOCKED)\b/i.test(wholeNormalized)) {
+    return { status: "CHANGES REQUESTED", blocking: true };
+  }
   if (wholeNormalized === "APPROVED") {
     return { status: "APPROVED", blocking: false };
   }

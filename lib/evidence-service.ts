@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { getRelationalStore, getDb } from "@/lib/db/client";
 import * as schema from "@/db/schema";
-import { eq, asc, desc, count, or, and, ilike, inArray, sql } from "drizzle-orm";
+import { eq, asc, desc, count, or, and, ilike, inArray, isNull, sql } from "drizzle-orm";
 import { recordAuditEvent, recordAuditEventInTransaction, recordAuditEventStoreOnly } from "@/lib/ingestion/audit";
 import { resolveEntity, resolveEntityAsync, createParticipantStubId, resolvePersonEntityInTransaction } from "@/lib/ingestion/resolve";
 import { deriveEventSlug } from "@/lib/ingestion/pipeline";
@@ -2223,7 +2223,8 @@ export function ingestSampleCandidateStream(editorActor = "Autonomous Ingestion 
  */
 export async function verifyEvent(
   eventId: string,
-  editorName = "Senior Historical Editor"
+  editorName = "Senior Historical Editor",
+  dbOverride?: ReturnType<typeof getDb>
 ): Promise<{
   success: boolean;
   eventId?: string;
@@ -2236,7 +2237,7 @@ export async function verifyEvent(
   error?: string;
 }> {
   const store = getRelationalStore();
-  const db = getDb();
+  const db = dbOverride !== undefined ? dbOverride : getDb();
 
   if (db) {
     try {
@@ -2265,9 +2266,11 @@ export async function verifyEvent(
             subvenue: schema.events.subvenue,
             verificationStatus: schema.events.verificationStatus,
             confidenceScore: schema.events.confidenceScore,
+            updatedAtText: sql<string>`${schema.events.updatedAt}::text`,
           })
           .from(schema.events)
-          .where(eq(schema.events.id, eventId));
+          .where(eq(schema.events.id, eventId))
+          .for("update");
 
         if (!evt) {
           txResult = { success: false, error: "Event not found" };
@@ -2392,18 +2395,6 @@ export async function verifyEvent(
           return;
         }
 
-        if (!qualifyingSource.verificationEligible) {
-          await tx
-            .update(schema.eventSources)
-            .set({ verificationEligible: true })
-            .where(
-              and(
-                eq(schema.eventSources.eventId, eventId),
-                eq(schema.eventSources.sourceId, qualifyingSource.id)
-              )
-            );
-        }
-
         const promotedConfidence = Math.max(evt.confidenceScore ?? 0, 0.98);
         const updated = await tx
           .update(schema.events)
@@ -2415,12 +2406,34 @@ export async function verifyEvent(
           .where(
             and(
               eq(schema.events.id, eventId),
-              eq(schema.events.verificationStatus, "provisional")
+              eq(schema.events.verificationStatus, "provisional"),
+              eq(schema.events.title, evt.title),
+              eq(schema.events.startDate, evt.startDate),
+              evt.placeId === null ? isNull(schema.events.placeId) : eq(schema.events.placeId, evt.placeId),
+              evt.venueId === null ? isNull(schema.events.venueId) : eq(schema.events.venueId, evt.venueId),
+              evt.subvenue === null ? isNull(schema.events.subvenue) : eq(schema.events.subvenue, evt.subvenue),
+              evt.updatedAtText == null
+                ? isNull(schema.events.updatedAt)
+                : sql`${schema.events.updatedAt}::text = ${evt.updatedAtText}`,
+              sql`EXISTS (SELECT 1 FROM public.event_sources es WHERE es.event_id = ${eventId} AND es.source_id = ${qualifyingSource.id} AND es.verification_rejection_reason IS NULL)`
             )
           )
           .returning({ id: schema.events.id });
 
         if (updated.length > 0) {
+          if (!qualifyingSource.verificationEligible) {
+            await tx
+              .update(schema.eventSources)
+              .set({ verificationEligible: true })
+              .where(
+                and(
+                  eq(schema.eventSources.eventId, eventId),
+                  eq(schema.eventSources.sourceId, qualifyingSource.id),
+                  isNull(schema.eventSources.verificationRejectionReason)
+                )
+              );
+          }
+
           await recordAuditEventInTransaction(
             tx,
             "reviewed-verified",

@@ -917,6 +917,9 @@ async function syncCorpus() {
 
     // Execute in a transaction so deferred trigger trg_verify_published_event_sources passes upon commit
     await db.transaction(async (tx) => {
+      // Serialize event, source-link, and participant updates with ingestion, manual merges, and Evidence Review rechecks
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${evt.id}))`);
+
       await tx
         .insert(schema.events)
         .values(eventValues)

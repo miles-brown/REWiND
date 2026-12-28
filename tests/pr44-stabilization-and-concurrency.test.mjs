@@ -1427,3 +1427,252 @@ test("round-3 regressions: PR_NUMBER dispatch binding, room prose vs designator,
   assert.match(rolesMigSql, /'is_current',\s*is_current/);
   assert.match(rolesMigSql, /'organisation_id',\s*organisation_id/);
 });
+
+test("hasSubvenueRoomConflict compares base room kinds when only one label has a modifier", async () => {
+  const {
+    fetchedDocumentCorroboratesCandidate,
+    fetchedDocumentPositivelyContradictsCandidate,
+  } = await vite.ssrLoadModule("/lib/ingestion/source-verification.ts");
+
+  const makeFetch = (id, body) => ({
+    sourceId: id,
+    url: `https://digitallibrary.un.org/record/${id}`,
+    httpStatus: 200,
+    sha256: sha256Hex(body),
+    rawContent: body,
+    fetchProvenance: "verified-http-fetch",
+  });
+
+  // Candidate "Room A" vs source "committee Room B" -> conflict, must NOT corroborate
+  const committeeRoomBBody = "Official Transcript 2024-06-15. Session in committee Room B. Benjamin Netanyahu spoke in Geneva.";
+  const roomACandidate = {
+    title: "Geneva Remarks",
+    startDate: "2024-06-15",
+    subvenue: "Room A",
+    city: "Geneva",
+    participants: [{ name: "Benjamin Netanyahu" }],
+  };
+  assert.equal(fetchedDocumentPositivelyContradictsCandidate(makeFetch("src-mod-1", committeeRoomBBody), roomACandidate), true);
+  assert.equal(fetchedDocumentCorroboratesCandidate(makeFetch("src-mod-1", committeeRoomBBody), roomACandidate), false);
+
+  // Candidate "Committee Room A" vs source "room B" -> conflict, must NOT corroborate
+  const plainRoomBBody = "Official Transcript 2024-06-15. Session in room B. Benjamin Netanyahu spoke in Geneva.";
+  const committeeRoomACandidate = {
+    title: "Geneva Remarks",
+    startDate: "2024-06-15",
+    subvenue: "Committee Room A",
+    city: "Geneva",
+    participants: [{ name: "Benjamin Netanyahu" }],
+  };
+  assert.equal(fetchedDocumentPositivelyContradictsCandidate(makeFetch("src-mod-2", plainRoomBBody), committeeRoomACandidate), true);
+  assert.equal(fetchedDocumentCorroboratesCandidate(makeFetch("src-mod-2", plainRoomBBody), committeeRoomACandidate), false);
+
+  // Candidate "Committee Room A" vs source "Room A" -> same base kind and code, must corroborate
+  const plainRoomABody = "Official Transcript 2024-06-15. Session in Room A. Benjamin Netanyahu spoke in Geneva.";
+  assert.equal(fetchedDocumentPositivelyContradictsCandidate(makeFetch("src-mod-3", plainRoomABody), committeeRoomACandidate), false);
+  assert.equal(fetchedDocumentCorroboratesCandidate(makeFetch("src-mod-3", plainRoomABody), committeeRoomACandidate), true);
+
+  // Candidate "Committee Room A" vs source "Press Room B" -> distinct explicit modifiers, no conflict
+  const pressRoomBBody = "Official Transcript 2024-06-15. Session in Press Room B. Benjamin Netanyahu spoke in Geneva.";
+  assert.equal(fetchedDocumentPositivelyContradictsCandidate(makeFetch("src-mod-4", pressRoomBBody), committeeRoomACandidate), false);
+});
+
+test("parseReviewVerdict inspects verdict fields without letting quoted blocking examples override approvals", async () => {
+  const { parseReviewVerdict } = await import("../scripts/gemini-pr-review.mjs");
+
+  const quotedExamples = [
+    "### Audit Summary",
+    "Confirmed the parser rejects `❌ CHANGES REQUESTED` and \"Verdict: BLOCKED\".",
+    "> **Verdict**: ❌ **CHANGES REQUESTED**",
+    "```md",
+    "**Review Verdict**: ❌ **CHANGES REQUESTED**",
+    "```",
+  ].join("\n");
+
+  assert.deepEqual(
+    parseReviewVerdict(`${quotedExamples}\n- **Review Verdict**: ✅ **APPROVED**`),
+    { status: "APPROVED", blocking: false }
+  );
+  assert.deepEqual(
+    parseReviewVerdict(`${quotedExamples}\n- **Review Verdict**: ⚠️ **APPROVED WITH NITS**`),
+    { status: "APPROVED WITH NITS", blocking: false }
+  );
+
+  // Actual blocking verdict fields remain blocking
+  assert.deepEqual(
+    parseReviewVerdict("**Verdict**: ❌ **CHANGES REQUESTED**"),
+    { status: "CHANGES REQUESTED", blocking: true }
+  );
+  assert.deepEqual(
+    parseReviewVerdict("### Review Verdict\n\n❌ **BLOCKED**"),
+    { status: "CHANGES REQUESTED", blocking: true }
+  );
+  assert.deepEqual(
+    parseReviewVerdict("❌ **CHANGES REQUESTED**"),
+    { status: "CHANGES REQUESTED", blocking: true }
+  );
+
+  // Unknown verdicts and unlabelled blocking prose stay blocking (fail-closed)
+  assert.deepEqual(
+    parseReviewVerdict("**Review Verdict**: 🤔 **NEEDS DISCUSSION**"),
+    { status: "UNKNOWN", blocking: true }
+  );
+  assert.deepEqual(
+    parseReviewVerdict("Prose mentioning ❌ CHANGES REQUESTED with no verdict field."),
+    { status: "UNKNOWN", blocking: true }
+  );
+});
+
+test("verifyEvent and sync-corpus serialize revisions and prevent stale event_sources or audit writes", async () => {
+  const syncSrc = fs.readFileSync(path.join(root, "scripts/sync-corpus-to-supabase.ts"), "utf-8");
+  const evidenceSrc = fs.readFileSync(path.join(root, "lib/evidence-service.ts"), "utf-8");
+
+  // Source-level concurrency invariants
+  const syncTxIdx = syncSrc.indexOf("await db.transaction(async (tx) => {");
+  const syncLockIdx = syncSrc.indexOf("await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${evt.id}))`);", syncTxIdx);
+  const syncInsertIdx = syncSrc.indexOf("await tx\n        .insert(schema.events)", syncTxIdx);
+  assert.ok(syncTxIdx > 0 && syncLockIdx > syncTxIdx && syncInsertIdx > syncLockIdx, "sync-corpus must acquire pg_advisory_xact_lock before upserting schema.events");
+
+  const verifyFnStart = evidenceSrc.indexOf("export async function verifyEvent(");
+  const verifyFnSrc = evidenceSrc.slice(verifyFnStart);
+  assert.ok(verifyFnSrc.includes('.for("update")'), "verifyEvent must lock the event row with FOR UPDATE");
+  assert.ok(verifyFnSrc.includes("::text = ${evt.updatedAtText}"), "verifyEvent update guard must compare updated_at text to preserve microseconds");
+  assert.ok(verifyFnSrc.includes("EXISTS (SELECT 1 FROM public.event_sources es"), "verifyEvent update guard must verify qualifying source remains linked and unrejected");
+
+  // Runtime mock DB checks for verifyEvent revision drift vs matching revision
+  const schema = await vite.ssrLoadModule("/db/schema.ts");
+  const { verifyEvent } = await vite.ssrLoadModule("/lib/evidence-service.ts");
+
+  const eventId = "evt-pr44-rev-check";
+  const sourceId = "src-pr44-rev-check";
+  const body = "2024-07-04 Geneva Peace Verification Forum formal transcript in Geneva by Benjamin Netanyahu.";
+
+  const createMockDb = ({ returningRows }) => {
+    const calls = {
+      advisoryLock: false,
+      forUpdate: false,
+      eventSourcesUpdates: 0,
+      auditInserts: [],
+    };
+    const tx = {
+      execute: async (query) => {
+        const chunks = Array.isArray(query?.queryChunks) ? query.queryChunks.map((c) => (typeof c === "string" ? c : c?.value?.join?.("") || "")).join("") : "";
+        if (chunks.includes("pg_advisory_xact_lock")) {
+          calls.advisoryLock = true;
+        }
+        return [];
+      },
+      select: () => ({
+        from: (table) => {
+          const resolveRows = () => {
+            if (table === schema.events) {
+              return [{
+                id: eventId,
+                slug: `${eventId}-slug`,
+                title: "Geneva Peace Verification Forum",
+                startDate: "2024-07-04",
+                placeId: "plc-geneva",
+                venueId: null,
+                subvenue: null,
+                verificationStatus: "provisional",
+                confidenceScore: 0.5,
+                updatedAtText: "2024-07-04 12:00:00.123456",
+              }];
+            }
+            if (table === schema.places) {
+              return [{ venue: "Palais des Nations", city: "Geneva" }];
+            }
+            if (table === schema.eventPeople) {
+              return [{ notes: null, displayName: "Benjamin Netanyahu", canonicalName: "Benjamin Netanyahu" }];
+            }
+            if (table === schema.eventSources) {
+              return [{
+                id: sourceId,
+                tier: "tier-a",
+                sourceType: "official-transcript",
+                url: "https://digitallibrary.un.org/record/rev-check",
+                archiveUrl: null,
+                verificationEligible: false,
+                verificationRejectionReason: null,
+              }];
+            }
+            if (table === schema.sourceFetches) {
+              return [{
+                sourceId,
+                url: "https://digitallibrary.un.org/record/rev-check",
+                requestedUrl: "https://digitallibrary.un.org/record/rev-check",
+                sha256: sha256Hex(body),
+                httpStatus: 200,
+                fetchProvenance: "verified-http-fetch",
+                rawContent: body,
+              }];
+            }
+            return [];
+          };
+          const chain = {
+            leftJoin: () => chain,
+            innerJoin: () => chain,
+            where: () => {
+              const p = Promise.resolve(resolveRows());
+              p.for = (strength) => {
+                if (strength === "update" && table === schema.events) {
+                  calls.forUpdate = true;
+                }
+                return Promise.resolve(resolveRows());
+              };
+              return p;
+            },
+          };
+          return chain;
+        },
+      }),
+      update: (table) => ({
+        set: () => ({
+          where: () => {
+            if (table === schema.eventSources) {
+              calls.eventSourcesUpdates++;
+              return Promise.resolve([]);
+            }
+            return {
+              returning: async () => returningRows,
+            };
+          },
+        }),
+      }),
+      insert: (table) => ({
+        values: async (vals) => {
+          if (table === schema.auditLog) {
+            calls.auditInserts.push(vals);
+          }
+          return [];
+        },
+      }),
+    };
+    return {
+      calls,
+      transaction: async (fn) => fn(tx),
+    };
+  };
+
+  // Case A: concurrent revision drift -> returning() yields []
+  const driftDb = createMockDb({ returningRows: [] });
+  const driftRes = await verifyEvent(eventId, "Editor Rev", driftDb);
+  assert.equal(driftDb.calls.advisoryLock, true);
+  assert.equal(driftDb.calls.forUpdate, true);
+  assert.equal(driftRes.success, false);
+  assert.equal(driftRes.error, "Event verification state changed concurrently");
+  assert.equal(driftDb.calls.eventSourcesUpdates, 0, "Must not mark event_sources eligible when revision guard fails");
+  assert.equal(driftDb.calls.auditInserts.length, 0, "Must not write audit record when revision guard fails");
+
+  // Case B: matching revision -> returning() yields [{ id: eventId }]
+  const okDb = createMockDb({ returningRows: [{ id: eventId }] });
+  const okRes = await verifyEvent(eventId, "Editor Rev", okDb);
+  assert.equal(okDb.calls.advisoryLock, true);
+  assert.equal(okDb.calls.forUpdate, true);
+  assert.equal(okRes.success, true);
+  assert.equal(okRes.verificationStatus, "verified");
+  assert.equal(okRes.verifiedBySourceId, sourceId);
+  assert.equal(okDb.calls.eventSourcesUpdates, 1, "Must mark event_sources eligible after revision-guarded event update succeeds");
+  assert.equal(okDb.calls.auditInserts.length, 1, "Must write reviewed-verified audit record");
+  assert.equal(okDb.calls.auditInserts[0].action, "reviewed-verified");
+});

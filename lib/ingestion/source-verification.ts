@@ -823,7 +823,14 @@ function hasSubvenueRoomConflict(rawBody: string, normalizedBody: string, subven
     /\b((?:committee\s+|conference\s+|briefing\s+|hearing\s+|press\s+)?(?:room|hall|chamber|salon|studio|gallery))\s+([a-z]|\d[a-z0-9-]*|[a-z]\d[a-z0-9-]*|i|ii|iii|iv|v|vi|vii|viii|ix|x|xi|xii)\b/i
   );
   if (!candRoomMatch) return false;
+  const splitRoomKind = (kindNorm: string): { modifier: string | null; baseKind: string } => {
+    const parts = kindNorm.split(" ");
+    return parts.length > 1
+      ? { modifier: parts[0], baseKind: parts[parts.length - 1] }
+      : { modifier: null, baseKind: parts[0] };
+  };
   const candRoomKind = candRoomMatch[1].replace(/\s+/g, " ").toLowerCase();
+  const candKind = splitRoomKind(candRoomKind);
   const candRoomCode = candRoomMatch[2].toLowerCase();
 
   let foundOtherRoom = false;
@@ -831,7 +838,11 @@ function hasSubvenueRoomConflict(rawBody: string, normalizedBody: string, subven
   const recordMatch = (kindRaw: string, codeRaw: string) => {
     const kind = kindRaw.replace(/\s+/g, " ").toLowerCase();
     const code = codeRaw.toLowerCase();
-    if (kind === candRoomKind) {
+    const matchedKind = splitRoomKind(kind);
+    const sameKind =
+      matchedKind.baseKind === candKind.baseKind &&
+      (matchedKind.modifier === candKind.modifier || !matchedKind.modifier || !candKind.modifier);
+    if (sameKind) {
       if (code === candRoomCode) {
         foundMatchingRoom = true;
       } else {
