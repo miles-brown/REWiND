@@ -968,14 +968,30 @@ export function fetchedDocumentCorroboratesCandidate(
   );
   const matchedDistinctiveTitleTokens = distinctiveTitleTokens.filter((tok) => bodyWords.has(tok));
 
+  const normalizedTitle = (candidate.title || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+  const normalizedBodyAlphaNum = normalizedBody.replace(/[^a-z0-9]+/g, " ").trim();
+  const hasExactTitleFallback =
+    titleTokens.length === 0 &&
+    normalizedTitle.length >= 2 &&
+    ` ${normalizedBodyAlphaNum} `.includes(` ${normalizedTitle} `) &&
+    (hasAlignedRawText ||
+      (hasExactDateMatch &&
+        (participantTokens.length > 0
+          ? hasParticipantMatch
+          : matchedLocationTokens.length >= 1)));
+
   const requiredDistinctiveTitleMatches =
     distinctiveTitleTokens.length >= 2 ? 2 : distinctiveTitleTokens.length;
   const hasTitleBinding =
     distinctiveTitleTokens.length > 0
       ? matchedDistinctiveTitleTokens.length >= requiredDistinctiveTitleMatches
-      : titleTokens.length > 0 &&
-        matchedTitleTokens.length >= Math.min(2, titleTokens.length) &&
-        (locationTokens.length > 0 ? matchedLocationTokens.length >= 1 : hasParticipantMatch);
+      : titleTokens.length > 0
+        ? matchedTitleTokens.length >= Math.min(2, titleTokens.length) &&
+          (locationTokens.length > 0 ? matchedLocationTokens.length >= 1 : hasParticipantMatch)
+        : hasExactTitleFallback;
 
   if (!hasTitleBinding) {
     return false;
@@ -1533,8 +1549,21 @@ export interface CorpusSyncExistingEventSnapshot {
   placeId: string | null;
   venueId: string | null;
   subvenue: string | null;
+  eventType?: string | null;
+  endDate?: string | null;
+  temporalPrecision?: string | null;
+  localStartTime?: string | null;
+  localEndTime?: string | null;
+  utcStartTime?: string | null;
+  utcEndTime?: string | null;
+  utcOffsetSeconds?: number | null;
   verificationStatus: string;
   confidenceScore: number | null;
+}
+
+export interface CorpusSyncParticipantSnapshot {
+  personId: string;
+  attendanceMode?: string | null;
 }
 
 export interface CorpusSyncExistingSourceLink {
@@ -1554,12 +1583,22 @@ export function reconcileCorpusEventSyncState(params: {
   existingEvent: CorpusSyncExistingEventSnapshot | null;
   existingLinks: CorpusSyncExistingSourceLink[];
   hasReviewedVerificationAudit: boolean;
+  existingParticipants?: CorpusSyncParticipantSnapshot[];
+  incomingParticipants?: CorpusSyncParticipantSnapshot[];
   incomingEvent: {
     title: string;
     startDate: string;
     placeId: string | null;
     venueId: string | null;
     subvenue: string | null;
+    eventType?: string | null;
+    endDate?: string | null;
+    temporalPrecision?: string | null;
+    localStartTime?: string | null;
+    localEndTime?: string | null;
+    utcStartTime?: string | null;
+    utcEndTime?: string | null;
+    utcOffsetSeconds?: number | null;
     verificationStatus: string;
     confidenceScore: number;
   };
@@ -1570,20 +1609,64 @@ export function reconcileCorpusEventSyncState(params: {
   confidenceScore: number;
   reconciledLinks: CorpusSyncReconciledSourceLink[];
 } {
-  const { existingEvent, existingLinks, hasReviewedVerificationAudit, incomingEvent, seedSourceIds } = params;
+  const {
+    existingEvent,
+    existingLinks,
+    hasReviewedVerificationAudit,
+    existingParticipants,
+    incomingParticipants,
+    incomingEvent,
+    seedSourceIds,
+  } = params;
   const dedupedSeedIds = Array.from(new Set(seedSourceIds.filter(Boolean)));
   const seedIdSet = new Set(dedupedSeedIds);
   const existingLinkBySourceId = new Map(existingLinks.map((link) => [link.sourceId, link]));
 
   const normText = (val: string | null | undefined) => (val ?? "").trim();
-  const occurrenceChanged = Boolean(
+  const normOptText = (val: string | null | undefined) => {
+    if (val == null) return null;
+    const trimmed = val.trim();
+    return trimmed || null;
+  };
+  const buildParticipantKeySet = (rows: CorpusSyncParticipantSnapshot[] | undefined): string[] => {
+    if (!rows) return [];
+    const keys = new Set<string>();
+    for (const row of rows) {
+      const pid = (row.personId || "").trim();
+      if (!pid) continue;
+      const mode = (row.attendanceMode || "physical").trim().toLowerCase();
+      keys.add(`${pid}|${mode}`);
+    }
+    return Array.from(keys).sort();
+  };
+
+  const eventFieldsChanged = Boolean(
     existingEvent &&
       (normText(existingEvent.title) !== normText(incomingEvent.title) ||
         normText(existingEvent.startDate) !== normText(incomingEvent.startDate) ||
         (existingEvent.placeId ?? null) !== (incomingEvent.placeId ?? null) ||
         (existingEvent.venueId ?? null) !== (incomingEvent.venueId ?? null) ||
-        (existingEvent.subvenue ?? null) !== (incomingEvent.subvenue ?? null))
+        (existingEvent.subvenue ?? null) !== (incomingEvent.subvenue ?? null) ||
+        normOptText(existingEvent.eventType) !== normOptText(incomingEvent.eventType) ||
+        normOptText(existingEvent.endDate) !== normOptText(incomingEvent.endDate) ||
+        normOptText(existingEvent.temporalPrecision) !== normOptText(incomingEvent.temporalPrecision) ||
+        normOptText(existingEvent.localStartTime) !== normOptText(incomingEvent.localStartTime) ||
+        normOptText(existingEvent.localEndTime) !== normOptText(incomingEvent.localEndTime) ||
+        normOptText(existingEvent.utcStartTime) !== normOptText(incomingEvent.utcStartTime) ||
+        normOptText(existingEvent.utcEndTime) !== normOptText(incomingEvent.utcEndTime) ||
+        (existingEvent.utcOffsetSeconds ?? null) !== (incomingEvent.utcOffsetSeconds ?? null))
   );
+
+  let participantsChanged = false;
+  if (existingEvent && (existingParticipants !== undefined || incomingParticipants !== undefined)) {
+    const existingKeys = buildParticipantKeySet(existingParticipants);
+    const incomingKeys = buildParticipantKeySet(incomingParticipants);
+    participantsChanged =
+      existingKeys.length !== incomingKeys.length ||
+      existingKeys.some((key, idx) => key !== incomingKeys[idx]);
+  }
+
+  const occurrenceChanged = Boolean(existingEvent && (eventFieldsChanged || participantsChanged));
 
   const reconciledLinks: CorpusSyncReconciledSourceLink[] = dedupedSeedIds.map((sourceId, idx) => {
     const prevLink = existingLinkBySourceId.get(sourceId);
@@ -1640,8 +1723,12 @@ export function reconcileCorpusEventSyncState(params: {
   }
 
   if (occurrenceChanged) {
+    const hasEligibleExistingLink = existingLinks.some(
+      (link) => link.verificationEligible && link.verificationRejectionReason == null
+    );
     if (
       hasReviewedVerificationAudit ||
+      hasEligibleExistingLink ||
       (existingEvent.verificationStatus === "verified" && incomingEvent.verificationStatus === "provisional")
     ) {
       return {

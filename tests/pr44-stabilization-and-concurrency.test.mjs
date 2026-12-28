@@ -1627,6 +1627,28 @@ test("parseReviewVerdict inspects verdict fields without letting quoted blocking
     parseReviewVerdict("**Verdict**: ✅ **APPROVED**\n**Review Verdict**:"),
     { status: "UNKNOWN", blocking: true }
   );
+
+  // Closing bold formatting after colon (`**Review Verdict:**`) must fall through to the next line
+  assert.deepEqual(
+    parseReviewVerdict("**Review Verdict:**\n✅ **APPROVED**"),
+    { status: "APPROVED", blocking: false }
+  );
+  assert.deepEqual(
+    parseReviewVerdict("**Review Verdict:**\n\n❌ **CHANGES REQUESTED**"),
+    { status: "CHANGES REQUESTED", blocking: true }
+  );
+  assert.deepEqual(
+    parseReviewVerdict("**Review Verdict:** **APPROVED**"),
+    { status: "APPROVED", blocking: false }
+  );
+  assert.deepEqual(
+    parseReviewVerdict("**Verdict:**\n**Review Verdict:** ❌ **CHANGES REQUESTED**"),
+    { status: "CHANGES REQUESTED", blocking: true }
+  );
+  assert.deepEqual(
+    parseReviewVerdict("**Verdict:** ✅ **APPROVED**\n**Review Verdict:**"),
+    { status: "UNKNOWN", blocking: true }
+  );
 });
 
 test("verifyEvent and sync-corpus serialize revisions and prevent stale event_sources or audit writes", async () => {
@@ -1848,6 +1870,116 @@ test("reconcileCorpusEventSyncState and sync-corpus preserve Evidence Review dec
     /\.insert\(schema\.personRoles\)\s*\n\s*\.values\(chunk\)\s*\n\s*\.onConflictDoNothing\(\)\s*\n\s*\.returning\(\{ id: schema\.personRoles\.id \}\)/
   );
   assert.ok(syncSrc.includes("if (!insertedIds.has(role.id))"));
+
+  // 5. Temporal bounds & participant changes invalidate reviewed certification even when core label/place match
+  const temporalBase = {
+    ...baseEvent,
+    eventType: "summit",
+    endDate: "2024-06-15",
+    temporalPrecision: "exact-minute",
+    localStartTime: "10:00",
+    localEndTime: "11:00",
+    utcStartTime: "2024-06-15T08:00:00Z",
+    utcEndTime: "2024-06-15T09:00:00Z",
+    utcOffsetSeconds: 7200,
+  };
+  const baseParticipants = [
+    { personId: "person-a", attendanceMode: "physical" },
+    { personId: "person-b", attendanceMode: "remote-live" },
+  ];
+
+  const temporalChanged = reconcileCorpusEventSyncState({
+    existingEvent: { ...temporalBase, verificationStatus: "verified", confidenceScore: 0.98 },
+    existingLinks: [
+      { sourceId: "src-seed-1", verificationEligible: true, verificationRejectionReason: null },
+      { sourceId: "src-reviewed-extra", verificationEligible: true, verificationRejectionReason: null },
+    ],
+    hasReviewedVerificationAudit: true,
+    existingParticipants: baseParticipants,
+    incomingParticipants: baseParticipants,
+    incomingEvent: {
+      ...temporalBase,
+      utcStartTime: "2024-06-15T14:00:00Z",
+      verificationStatus: "verified",
+      confidenceScore: 1.0,
+    },
+    seedSourceIds: ["src-seed-1"],
+  });
+  assert.equal(temporalChanged.occurrenceChanged, true);
+  assert.equal(temporalChanged.verificationStatus, "provisional");
+  assert.equal(temporalChanged.reconciledLinks.length, 1);
+  assert.equal(temporalChanged.reconciledLinks[0].verificationEligible, false);
+
+  const endDateChanged = reconcileCorpusEventSyncState({
+    existingEvent: { ...temporalBase, verificationStatus: "verified", confidenceScore: 0.98 },
+    existingLinks: [
+      { sourceId: "src-seed-1", verificationEligible: true, verificationRejectionReason: null },
+    ],
+    hasReviewedVerificationAudit: true,
+    existingParticipants: baseParticipants,
+    incomingParticipants: baseParticipants,
+    incomingEvent: { ...temporalBase, endDate: "2024-06-16", verificationStatus: "verified", confidenceScore: 1.0 },
+    seedSourceIds: ["src-seed-1"],
+  });
+  assert.equal(endDateChanged.occurrenceChanged, true);
+  assert.equal(endDateChanged.verificationStatus, "provisional");
+
+  const localTimeChanged = reconcileCorpusEventSyncState({
+    existingEvent: { ...temporalBase, verificationStatus: "verified", confidenceScore: 0.98 },
+    existingLinks: [
+      { sourceId: "src-seed-1", verificationEligible: true, verificationRejectionReason: null },
+    ],
+    hasReviewedVerificationAudit: true,
+    existingParticipants: baseParticipants,
+    incomingParticipants: baseParticipants,
+    incomingEvent: { ...temporalBase, localStartTime: "16:00", verificationStatus: "verified", confidenceScore: 1.0 },
+    seedSourceIds: ["src-seed-1"],
+  });
+  assert.equal(localTimeChanged.occurrenceChanged, true);
+  assert.equal(localTimeChanged.verificationStatus, "provisional");
+
+  const participantModeChanged = reconcileCorpusEventSyncState({
+    existingEvent: { ...temporalBase, verificationStatus: "verified", confidenceScore: 0.98 },
+    existingLinks: [
+      { sourceId: "src-seed-1", verificationEligible: true, verificationRejectionReason: null },
+    ],
+    hasReviewedVerificationAudit: true,
+    existingParticipants: baseParticipants,
+    incomingParticipants: [
+      { personId: "person-a", attendanceMode: "remote-live" },
+      { personId: "person-b", attendanceMode: "remote-live" },
+    ],
+    incomingEvent: { ...temporalBase, verificationStatus: "verified", confidenceScore: 1.0 },
+    seedSourceIds: ["src-seed-1"],
+  });
+  assert.equal(participantModeChanged.occurrenceChanged, true);
+  assert.equal(participantModeChanged.verificationStatus, "provisional");
+  assert.equal(participantModeChanged.reconciledLinks[0].verificationEligible, false);
+
+  const reorderedUnchanged = reconcileCorpusEventSyncState({
+    existingEvent: { ...temporalBase, verificationStatus: "verified", confidenceScore: 0.98 },
+    existingLinks: [
+      { sourceId: "src-seed-1", verificationEligible: false, verificationRejectionReason: null },
+      { sourceId: "src-reviewed-1", verificationEligible: true, verificationRejectionReason: null },
+    ],
+    hasReviewedVerificationAudit: true,
+    existingParticipants: baseParticipants,
+    incomingParticipants: [baseParticipants[1], baseParticipants[0]],
+    incomingEvent: { ...temporalBase, verificationStatus: "provisional", confidenceScore: 0.7 },
+    seedSourceIds: ["src-seed-1"],
+  });
+  assert.equal(reorderedUnchanged.occurrenceChanged, false);
+  assert.equal(reorderedUnchanged.verificationStatus, "verified");
+  assert.ok(reorderedUnchanged.reconciledLinks.some((l) => l.sourceId === "src-reviewed-1" && l.verificationEligible));
+
+  // Source-level checks confirming sync-corpus selects temporal bounds and eventPeople
+  assert.ok(syncSrc.includes("endDate: schema.events.endDate"));
+  assert.ok(syncSrc.includes("temporalPrecision: schema.events.temporalPrecision"));
+  assert.ok(syncSrc.includes("utcStartTime: schema.events.utcStartTime"));
+  assert.ok(syncSrc.includes("localStartTime: schema.events.localStartTime"));
+  assert.ok(syncSrc.includes("from(schema.eventPeople)"));
+  assert.ok(syncSrc.includes("existingParticipants: existingEventPeople"));
+  assert.ok(syncSrc.includes("incomingParticipants: resolvedIncomingParticipants"));
 });
 
 test("verifyEvent requires title binding and rejects same-day different-occurrence fetches", async () => {
@@ -1958,4 +2090,115 @@ test("verifyEvent requires title binding and rejects same-day different-occurren
   const evtAfter = store.events.find((e) => e.id === evtId);
   assert.equal(evtAfter?.verificationStatus, "provisional");
   assert.equal(evtAfter?.verificationEligibleSourceIds?.includes(srcId), false);
+});
+
+test("fetchedDocumentCorroboratesCandidate allows exact-title fallback for short titles with date and speaker", async () => {
+  const { fetchedDocumentCorroboratesCandidate } = await vite.ssrLoadModule("/lib/ingestion/source-verification.ts");
+  const { getRelationalStore } = await vite.ssrLoadModule("/lib/db/client.ts");
+  const { verifyEvent } = await vite.ssrLoadModule("/lib/evidence-service.ts");
+  const store = getRelationalStore();
+
+  const shortTitleCandidate = {
+    title: "G7 Aid",
+    startDate: "2024-06-15",
+    city: "Geneva",
+    participants: [{ name: "Benjamin Netanyahu" }],
+  };
+
+  const exactMatchBody = "2024-06-15 G7 Aid briefing by Benjamin Netanyahu in Geneva.";
+  const speakerCityOnlyBody = "2024-06-15 Tel Aviv Security Briefing by Benjamin Netanyahu in Geneva.";
+  const missingSpeakerBody = "2024-06-15 G7 Aid briefing in Geneva by another delegation.";
+
+  const mkFetch = (id, rawContent) => ({
+    sourceId: id,
+    httpStatus: 200,
+    sha256: sha256Hex(rawContent),
+    rawContent,
+    fetchProvenance: "verified-http-fetch",
+  });
+
+  assert.equal(
+    fetchedDocumentCorroboratesCandidate(mkFetch("src-short-ok", exactMatchBody), shortTitleCandidate),
+    true,
+    "Short title with exact phrase, matching date, and matching speaker must corroborate"
+  );
+  assert.equal(
+    fetchedDocumentCorroboratesCandidate(mkFetch("src-short-no-title", speakerCityOnlyBody), shortTitleCandidate),
+    false,
+    "Speaker and city match without the exact short title must stay rejected"
+  );
+  assert.equal(
+    fetchedDocumentCorroboratesCandidate(mkFetch("src-short-no-speaker", missingSpeakerBody), shortTitleCandidate),
+    false,
+    "Short exact title without matching speaker must stay rejected"
+  );
+
+  // Verify through verifyEvent
+  const addShortFixture = (suffix, rawContent) => {
+    const srcId = `src-short-ve-${suffix}`;
+    const evtId = `evt-short-ve-${suffix}`;
+    store.sources.push({
+      id: srcId,
+      title: `Short Title Source ${suffix}`,
+      publisher: "UN",
+      sourceType: "official-transcript",
+      tier: "tier-a",
+      url: `https://digitallibrary.un.org/record/${srcId}`,
+      archiveUrl: null,
+      author: null,
+      publicationDate: null,
+      trustScore: 1.0,
+      sourceLevel: null,
+      independenceStatus: null,
+      derivedFromSourceId: null,
+      sourceQuality: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    store.sourceFetches.push({
+      sourceId: srcId,
+      url: `https://digitallibrary.un.org/record/${srcId}`,
+      httpStatus: 200,
+      sha256: sha256Hex(rawContent),
+      rawContent,
+      fetchProvenance: "verified-http-fetch",
+      fetchedAt: new Date().toISOString(),
+    });
+    store.events.push({
+      id: evtId,
+      slug: `${evtId}-slug`,
+      parentId: null,
+      eventType: "speech-plenary",
+      title: "G7 Aid",
+      summary: "Short-title briefing",
+      description: null,
+      startDate: "2024-06-15",
+      endDate: null,
+      temporalPrecision: "exact-day",
+      placeId: "plc-mod-geneva",
+      subvenue: null,
+      latitude: null,
+      longitude: null,
+      verificationStatus: "provisional",
+      publicationStatus: "published",
+      confidenceScore: 0.5,
+      sourceIds: [srcId],
+      verificationEligibleSourceIds: [],
+      participants: [{ personId: "benjamin-netanyahu", name: "Benjamin Netanyahu", role: "principal" }],
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    return evtId;
+  };
+
+  const goodEvtId = addShortFixture("ok", exactMatchBody);
+  const badEvtId = addShortFixture("bad", speakerCityOnlyBody);
+
+  const okRes = await verifyEvent(goodEvtId, "Editor ShortTitle");
+  assert.equal(okRes.success, true);
+  assert.equal(store.events.find((e) => e.id === goodEvtId)?.verificationStatus, "verified");
+
+  const badRes = await verifyEvent(badEvtId, "Editor ShortTitle");
+  assert.equal(badRes.success, false);
+  assert.equal(store.events.find((e) => e.id === badEvtId)?.verificationStatus, "provisional");
 });

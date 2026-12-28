@@ -928,6 +928,14 @@ async function syncCorpus() {
           placeId: schema.events.placeId,
           venueId: schema.events.venueId,
           subvenue: schema.events.subvenue,
+          eventType: schema.events.eventType,
+          endDate: schema.events.endDate,
+          temporalPrecision: schema.events.temporalPrecision,
+          localStartTime: schema.events.localStartTime,
+          localEndTime: schema.events.localEndTime,
+          utcStartTime: schema.events.utcStartTime,
+          utcEndTime: schema.events.utcEndTime,
+          utcOffsetSeconds: schema.events.utcOffsetSeconds,
           verificationStatus: schema.events.verificationStatus,
           confidenceScore: schema.events.confidenceScore,
         })
@@ -943,6 +951,23 @@ async function syncCorpus() {
         })
         .from(schema.eventSources)
         .where(eq(schema.eventSources.eventId, evt.id));
+
+      const existingEventPeople = await tx
+        .select({
+          personId: schema.eventPeople.personId,
+          attendanceMode: schema.eventPeople.attendanceMode,
+        })
+        .from(schema.eventPeople)
+        .where(eq(schema.eventPeople.eventId, evt.id));
+
+      const resolvedIncomingParticipants = (evt.participants || []).map((part) => {
+        const canonicalPersonRef = PARTICIPANT_ID_ALIASES[part.personId] || part.personId;
+        const dbPersonId =
+          resolvedPersonIdMap.get(canonicalPersonRef) ||
+          resolvedPersonIdMap.get((part as { slug?: string }).slug || "") ||
+          canonicalPersonRef;
+        return { part, dbPersonId, attendanceMode: part.attendanceMode || "physical" };
+      });
 
       const reviewedAuditRows = await tx
         .select({ id: schema.auditLog.id })
@@ -963,12 +988,25 @@ async function syncCorpus() {
         existingEvent: existingEvt ?? null,
         existingLinks: existingEventSourceLinks,
         hasReviewedVerificationAudit: reviewedAuditRows.length > 0,
+        existingParticipants: existingEventPeople,
+        incomingParticipants: resolvedIncomingParticipants.map(({ dbPersonId, attendanceMode }) => ({
+          personId: dbPersonId,
+          attendanceMode,
+        })),
         incomingEvent: {
           title: eventValues.title,
           startDate: eventValues.startDate,
           placeId: eventValues.placeId,
           venueId: effectiveIncomingVenueId,
           subvenue: eventValues.subvenue,
+          eventType: eventValues.eventType,
+          endDate: eventValues.endDate,
+          temporalPrecision: eventValues.temporalPrecision,
+          localStartTime: eventValues.localStartTime,
+          localEndTime: eventValues.localEndTime,
+          utcStartTime: eventValues.utcStartTime,
+          utcEndTime: eventValues.utcEndTime,
+          utcOffsetSeconds: eventValues.utcOffsetSeconds,
           verificationStatus: eventValues.verificationStatus,
           confidenceScore: eventValues.confidenceScore,
         },
@@ -1005,9 +1043,7 @@ async function syncCorpus() {
 
       // Reconcile and synchronize event participants (event_people) via deterministic ID upsert
       const syncedEventPersonIds: string[] = [];
-      for (const part of evt.participants || []) {
-        const canonicalPersonRef = PARTICIPANT_ID_ALIASES[part.personId] || part.personId;
-        const dbPersonId = resolvedPersonIdMap.get(canonicalPersonRef) || resolvedPersonIdMap.get((part as { slug?: string }).slug || "") || canonicalPersonRef;
+      for (const { part, dbPersonId, attendanceMode } of resolvedIncomingParticipants) {
         const eventPersonId = `ep-${evt.id}-${dbPersonId}`;
         syncedEventPersonIds.push(eventPersonId);
 
@@ -1018,7 +1054,7 @@ async function syncCorpus() {
           involvementType: part.role === "attendee" ? "attendee" : "principal",
           roleLabel: part.role || "Participant",
           capacityTitle: part.capacityTitle || null,
-          attendanceMode: part.attendanceMode || "physical",
+          attendanceMode,
           presenceConfidence: part.presenceConfidence || "confirmed",
           roleConfidence: "confirmed" as const,
           isCentralFigure: Boolean(part.isCentralFigure),
