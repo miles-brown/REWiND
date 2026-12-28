@@ -33,6 +33,7 @@ Use this router (or `npm run docs:find -- "<subject>"`) to jump directly to the 
 | --- | --- | --- | --- |
 | `DES-A11Y-001` | [REWiND Accessibility & Interaction Contract](../ACCESSIBILITY.md) | [1. WAI-ARIA Slider Semantics](../ACCESSIBILITY.md#1-wai-aria-slider-semantics)<br/>[2. Live Regions & Announcements](../ACCESSIBILITY.md#2-live-regions--screen-reader-announcements)<br/>[3. Keyboard Navigation Contract](../ACCESSIBILITY.md#3-keyboard-navigation-contract) | `accessibility`, `wcag`, `aria`, `slider`, `keyboard` |
 | `DES-KEY-001` | [Keyboard Navigation & Shortcuts Guide](../guides/keyboard-shortcuts.md) | [1. Global Timeline Hotkeys](../guides/keyboard-shortcuts.md#1-global-timeline-hotkeys)<br/>[2. Global Search & Command Palette](../guides/keyboard-shortcuts.md#2-global-search--command-palette) | `keyboard`, `shortcuts`, `hotkeys`, `playback`, `command palette` |
+| `DES-SYS-001` | [REWiND Evidence Atlas — Modernized Workstation Design System & Alignment Specification](../architecture/DESIGN_SYSTEM_AND_ALIGNMENT.md) | [1. Color System: Deep Oceanic Obsidian](../architecture/DESIGN_SYSTEM_AND_ALIGNMENT.md#1-color-system-deep-oceanic-obsidian)<br/>[2. Typography: High-Contrast Technical Grotesk](../architecture/DESIGN_SYSTEM_AND_ALIGNMENT.md#2-typography-high-contrast-technical-grotesk)<br/>[3. Two-Column Workstation Layout & Collapsible Map Rail](../architecture/DESIGN_SYSTEM_AND_ALIGNMENT.md#3-two-column-workstation-layout--collapsible-map-rail) | `design system`, `workstation`, `collapsible map rail`, `micro-bar`, `obsidian` |
 
 ### Events
 
@@ -76,6 +77,7 @@ Use this router (or `npm run docs:find -- "<subject>"`) to jump directly to the 
 
 | ID | Specification | Primary Sections | Keywords |
 | --- | --- | --- | --- |
+| `ING-DED-001` | [Deduplication, Stub Resolution & Participant Capacity Standard](../standards/DEDUPLICATION_AND_STUB_RESOLUTION.md) | [1. Core Evidentiary Problem](../standards/DEDUPLICATION_AND_STUB_RESOLUTION.md#1-core-evidentiary-problem-why-simple-deduplication-fails)<br/>[2. The 4-Tier Non-Assuming Verification Classification](../standards/DEDUPLICATION_AND_STUB_RESOLUTION.md#2-the-4-tier-non-assuming-verification-classification)<br/>[3. Stub Completeness Scoring Heuristic](../standards/DEDUPLICATION_AND_STUB_RESOLUTION.md#3-stub-completeness-scoring-heuristic) | `deduplication`, `stub resolution`, `participant capacity`, `same-day events`, `association` |
 | `ING-PUB-001` | [REWiND Policy: Autonomous Publication & Review Lanes](../policy/AUTOPUBLISH_POLICY.md) | [1. Core Rule: Never Publish Directly](../policy/AUTOPUBLISH_POLICY.md#1-core-rule-the-crawler--llm-never-publish-directly)<br/>[2. The Three Publication Lanes](../policy/AUTOPUBLISH_POLICY.md#2-the-three-publication-lanes)<br/>[3. Real-Time Tracking Embargo](../policy/AUTOPUBLISH_POLICY.md#3-real-time-tracking-embargo-for-living-figures) | `autopublish`, `publication lanes`, `ingestion`, `review queue`, `embargo` |
 
 ### Navigation

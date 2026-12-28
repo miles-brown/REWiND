@@ -1216,6 +1216,59 @@
         { "anchor": "4-formal-dispute-workflow", "title": "4. Formal Dispute Workflow", "summary": "Recording contested claims and evidentiary adjudications" }
       ],
       "requirements": []
+    },
+    {
+      "id": "DES-SYS-001",
+      "title": "REWiND Evidence Atlas — Modernized Workstation Design System & Alignment Specification",
+      "path": "docs/architecture/DESIGN_SYSTEM_AND_ALIGNMENT.md",
+      "domain": "design",
+      "authority": "canonical",
+      "status": "accepted",
+      "implementation_status": "verified",
+      "scope": "Deep Oceanic Obsidian color system, typography, two-column workstation layout, collapsible map rail, dockable timeline micro-bar, and spacing standards",
+      "reviewed_at": "2026-12-28",
+      "keywords": ["design system", "workstation", "collapsible map rail", "micro-bar", "obsidian", "typography", "layout"],
+      "governed_by": ["GOV-AGT-001", "DES-A11Y-001"],
+      "depends_on": ["DES-KEY-001"],
+      "related_to": ["ARC-GEO-001"],
+      "implemented_by": ["app/globals.css", "app/layout.tsx", "components/rewind/CollapsibleMapRail.tsx", "components/rewind/PersonTimeline.tsx", "components/rewind/RewindExplorer.tsx", "components/rewind/PlacesExplorer.tsx"],
+      "verified_by": ["tests/pr45-workstation-review-fixes.test.mjs"],
+      "tables": [],
+      "routes": [],
+      "sections": [
+        { "anchor": "1-color-system-deep-oceanic-obsidian", "title": "1. Color System: Deep Oceanic Obsidian", "summary": "Unified dark palette tokens and WCAG contrast ratios" },
+        { "anchor": "2-typography-high-contrast-technical-grotesk", "title": "2. Typography: High-Contrast Technical Grotesk", "summary": "Inter and JetBrains Mono pairing with tabular numerals" },
+        { "anchor": "3-two-column-workstation-layout--collapsible-map-rail", "title": "3. Two-Column Workstation Layout & Collapsible Map Rail", "summary": "Sticky left map rail with M keyboard toggle and scrollable chronology column" },
+        { "anchor": "4-dockable-timeline-console-with-quick-collapse-micro-bar", "title": "4. Dockable Timeline Console with Quick-Collapse Micro-Bar", "summary": "Bottom timeline console with 38px collapsed micro-bar and T keyboard toggle" },
+        { "anchor": "5-8pt-spacing-grid--de-squashed-modular-cards", "title": "5. 8pt Spacing Grid & De-Squashed Modular Cards", "summary": "Spacing rhythm and modular card density rules" }
+      ],
+      "requirements": []
+    },
+    {
+      "id": "ING-DED-001",
+      "title": "Deduplication, Stub Resolution & Participant Capacity Standard",
+      "path": "docs/standards/DEDUPLICATION_AND_STUB_RESOLUTION.md",
+      "domain": "ingestion",
+      "authority": "canonical",
+      "status": "accepted",
+      "implementation_status": "verified",
+      "scope": "4-tier non-assuming event deduplication, stub completeness scoring, and separation of official role vs event participation capacity",
+      "reviewed_at": "2026-12-28",
+      "keywords": ["deduplication", "stub resolution", "participant capacity", "same-day events", "association", "completeness"],
+      "governed_by": ["GOV-AGT-001", "ING-PUB-001"],
+      "depends_on": ["EVT-VEN-001", "EVD-STD-001"],
+      "related_to": ["ARC-EV2-001", "PER-BIO-001"],
+      "implemented_by": ["lib/rewind/deduplication.ts", "components/rewind/AddParticipantModal.tsx"],
+      "verified_by": ["tests/pr45-workstation-review-fixes.test.mjs"],
+      "tables": [],
+      "routes": [],
+      "sections": [
+        { "anchor": "1-core-evidentiary-problem-why-simple-deduplication-fails", "title": "1. Core Evidentiary Problem", "summary": "Why binary deduplication causes false merges and stub duplication" },
+        { "anchor": "2-the-4-tier-non-assuming-verification-classification", "title": "2. The 4-Tier Non-Assuming Verification Classification", "summary": "Multi-signal classification into exact duplicate, stub enrichment, distinct same-day, or new record" },
+        { "anchor": "3-stub-completeness-scoring-heuristic", "title": "3. Stub Completeness Scoring Heuristic", "summary": "4-pillar completeness index across summary, venue, sources, and roster" },
+        { "anchor": "4-participant-capacity-vs-official-role-questionnaire", "title": "4. Participant Capacity vs. Official Role Questionnaire", "summary": "Distinguishing official title/office from event capacity and remote attendance mode" }
+      ],
+      "requirements": []
     }
   ]
 }

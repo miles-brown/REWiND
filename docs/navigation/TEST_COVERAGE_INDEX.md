@@ -2,7 +2,7 @@
 
 # Test Coverage Index
 
-Maps all **22** Node.js verification suites under `tests/` to documented specifications and requirements.
+Maps all **23** Node.js verification suites under `tests/` to documented specifications and requirements.
 
 | Test Suite | Governing Specifications | Verified Requirement IDs |
 | --- | --- | --- |
@@ -17,6 +17,7 @@ Maps all **22** Node.js verification suites under `tests/` to documented specifi
 | `tests/people-directory.test.mjs` | [PER-BIO-001](../standards/BIOGRAPHICAL_STANDARD.md), [PER-ELG-001](../policy/PERSON_ELIGIBILITY_POLICY.md), [PER-INC-001](../standards/PEOPLE_AND_INCLUSION_STANDARD.md) | — |
 | `tests/person-bio-and-roles-coverage.test.mjs` | [PER-BIO-001](../standards/BIOGRAPHICAL_STANDARD.md) | `PER-BIO-001-R01 (PER-BIO-001)` |
 | `tests/places-hierarchy.test.mjs` | [EVT-VEN-001](../standards/EVENT_AND_VENUE_STANDARD.md), [GEO-LOC-001](../standards/LOCATION_STANDARD.md) | `GEO-LOC-001-R01 (GEO-LOC-001)` |
+| `tests/pr45-workstation-review-fixes.test.mjs` | [DES-SYS-001](../architecture/DESIGN_SYSTEM_AND_ALIGNMENT.md), [ING-DED-001](../standards/DEDUPLICATION_AND_STUB_RESOLUTION.md) | — |
 | `tests/remote-attendance-and-places-fix.test.mjs` | [ARC-EV2-001](../architecture/EVENT_MODEL_V2.md), [EVT-VEN-001](../standards/EVENT_AND_VENUE_STANDARD.md), [GEO-LOC-001](../standards/LOCATION_STANDARD.md) | `EVT-VEN-001-R01 (EVT-VEN-001)` |
 | `tests/rendered-html.test.mjs` | [DES-A11Y-001](../ACCESSIBILITY.md) | — |
 | `tests/security-audit.test.mjs` | [DB-SCH-001](../DATA_SCHEMA.md) | — |
