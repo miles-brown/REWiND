@@ -55,6 +55,26 @@ export function RewindExplorer({
   const [citeOpen, setCiteOpen] = useState(false);
   const [consoleCollapsed, setConsoleCollapsed] = useState(false);
 
+  // Global hotkey: 't' toggles bottom console
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement ||
+        (e.target as HTMLElement | null)?.isContentEditable
+      ) {
+        return;
+      }
+      if ((e.key === "t" || e.key === "T") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        setConsoleCollapsed((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
+
   const resetFilters = () => {
     setType(DEFAULT_EXPLORER_TYPE);
     setStatus(DEFAULT_EXPLORER_STATUS);
@@ -377,8 +397,8 @@ export function RewindExplorer({
               type="button"
               className="console-expand-toggle-btn"
               onClick={() => setConsoleCollapsed(false)}
-              aria-label="Expand full scrubber"
-              title="Expand full scrubber"
+              aria-label="Expand full scrubber (Hotkey: T)"
+              title="Expand full scrubber (Hotkey: T)"
             >
               <ChevronUp size={14} />
               <span>Expand Scrubber</span>
@@ -505,8 +525,8 @@ export function RewindExplorer({
               type="button"
               className="console-minimize-toggle-btn"
               onClick={() => setConsoleCollapsed(true)}
-              aria-label="Minimize scrubber to micro-bar"
-              title="Minimize scrubber to micro-bar"
+              aria-label="Minimize scrubber to micro-bar (Hotkey: T)"
+              title="Minimize scrubber to micro-bar (Hotkey: T)"
             >
               <ChevronDown size={14} />
               <span>Minimize</span>

@@ -19,8 +19,9 @@ import {
   Search,
   ShieldCheck,
 } from "lucide-react";
-import type { EventRecord, GeographicHierarchyTree } from "@/lib/rewind";
+import type { GeographicHierarchyTree } from "@/lib/rewind";
 import { CollapsibleMapRail } from "./CollapsibleMapRail";
+import type { MapVenuePoint } from "./MapGraphic";
 
 export type HierarchyTab = "tree" | "countries" | "cities" | "venues" | "addresses";
 export type SortOption = "events-desc" | "name-asc" | "venues-desc";
@@ -104,29 +105,25 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
   const [selectedMapVenueId, setSelectedMapVenueId] = useState<string | null>(null);
   const [mapCollapsed, setMapCollapsed] = useState<boolean>(false);
 
-  const mapVenuePoints: EventRecord[] = useMemo(() => {
+  const mapVenues: MapVenuePoint[] = useMemo(() => {
     return hierarchy.allVenues
-      .filter((v) => v.latitude != null && v.longitude != null)
+      .filter((v): v is typeof v & { latitude: number; longitude: number } => v.latitude != null && v.longitude != null)
       .map((v) => ({
         id: v.id,
         slug: v.slug,
-        eventName: v.name,
-        startDate: "2024-01-01",
+        name: v.name,
         city: v.city,
         country: v.country,
         latitude: v.latitude,
         longitude: v.longitude,
-        venueName: v.name,
-        summary: `Documented venue in ${v.city}, ${v.country}`,
-        verificationStatus: "verified" as const,
-        sourceIds: [],
-        participants: [],
-      } as unknown as EventRecord));
+        venueType: v.venueType,
+        eventCount: v.eventCount,
+      }));
   }, [hierarchy.allVenues]);
 
-  const selectedVenueRecord = useMemo(() => {
-    return mapVenuePoints.find((v) => v.id === selectedMapVenueId) || mapVenuePoints[0] || null;
-  }, [mapVenuePoints, selectedMapVenueId]);
+  const selectedVenue = useMemo(() => {
+    return mapVenues.find((v) => v.id === selectedMapVenueId) || mapVenues[0] || null;
+  }, [mapVenues, selectedMapVenueId]);
 
   const searchInputId = useId();
   const countryFilterId = useId();
@@ -680,12 +677,12 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
       {/* Two-Column Workstation Layout with Collapsible Map Rail */}
       <div className={`workstation-split-stage ${mapCollapsed ? "map-minimized" : "map-expanded"}`}>
         <CollapsibleMapRail
-          events={mapVenuePoints}
-          allEvents={mapVenuePoints}
+          mode="venues"
+          venues={mapVenues}
           selected={selectedMapVenueId || undefined}
           onSelect={(id) => setSelectedMapVenueId(id)}
-          currentEvent={selectedVenueRecord}
-          defaultCollapsed={mapCollapsed}
+          currentVenue={selectedVenue}
+          collapsed={mapCollapsed}
           onCollapseChange={setMapCollapsed}
         />
 

@@ -77,22 +77,20 @@ export function PersonTimeline({
   const [consoleCollapsed, setConsoleCollapsed] = useState(false);
   const [mapCollapsed, setMapCollapsed] = useState(false);
 
-  // Global hotkeys: 't' toggles bottom console, 'm' toggles map rail
+  // Global hotkey: 't' toggles bottom console ('m' is handled solely by CollapsibleMapRail)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement ||
-        e.target instanceof HTMLSelectElement
+        e.target instanceof HTMLSelectElement ||
+        (e.target as HTMLElement | null)?.isContentEditable
       ) {
         return;
       }
       if ((e.key === "t" || e.key === "T") && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         setConsoleCollapsed((prev) => !prev);
-      } else if ((e.key === "m" || e.key === "M") && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        e.preventDefault();
-        setMapCollapsed((prev) => !prev);
       }
     };
     window.addEventListener("keydown", handleKeyDown);
@@ -368,7 +366,7 @@ export function PersonTimeline({
           activeJourney={activeJourney}
           currentEvent={event}
           progress={progress}
-          defaultCollapsed={mapCollapsed}
+          collapsed={mapCollapsed}
           onCollapseChange={setMapCollapsed}
         />
 

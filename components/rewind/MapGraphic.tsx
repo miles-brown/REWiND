@@ -555,19 +555,53 @@ function updateActiveLegRoute(
   }
 }
 
-export function MapGraphic({
-  events,
-  allEvents,
-  currentIndex,
-  selected,
-  onSelect,
-}: {
-  events: EventRecord[];
+export interface MapVenuePoint {
+  id: string;
+  slug: string;
+  name: string;
+  city: string;
+  country: string;
+  latitude: number;
+  longitude: number;
+  venueType?: string;
+  eventCount?: number;
+}
+
+export interface MapGraphicProps {
+  events?: EventRecord[];
   allEvents?: EventRecord[];
+  venues?: MapVenuePoint[];
+  mode?: "chronology" | "venues";
   currentIndex?: number;
   selected?: string;
   onSelect?: (id: string) => void;
-}) {
+}
+
+interface MapRenderPoint {
+  id: string;
+  slug: string;
+  title: string;
+  venueName?: string;
+  city: string;
+  country: string;
+  latitude: number;
+  longitude: number;
+  startDate?: string;
+  verificationStatus?: string;
+  eventCount?: number;
+  isVenueOnly: boolean;
+}
+
+export function MapGraphic({
+  events = [],
+  allEvents,
+  venues = [],
+  mode = "chronology",
+  currentIndex,
+  selected,
+  onSelect,
+}: MapGraphicProps) {
+  const isVenueMode = mode === "venues";
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<MapLibreMap | null>(null);
   const markersRef = useRef<MapLibreMarker[]>([]);
@@ -637,33 +671,78 @@ export function MapGraphic({
     return () => cancelAnimationFrame(handle);
   }, []);
 
-  // All valid points across the subject's entire documented life
+  // All valid event points across the subject's entire documented life (chronology mode only)
   const points = useMemo(
-    () => (allEvents && allEvents.length > 0 ? allEvents : events).filter((e) => e.latitude != null && e.longitude != null),
-    [allEvents, events]
+    () =>
+      isVenueMode
+        ? []
+        : (allEvents && allEvents.length > 0 ? allEvents : events).filter(
+            (e) => e.latitude != null && e.longitude != null
+          ),
+    [isVenueMode, allEvents, events]
   );
 
-  // Chronological points reached up to the active timeline index
+  // Unified render points for markers (venue-only points never synthesize dates or chronology)
+  const renderPoints: MapRenderPoint[] = useMemo(() => {
+    if (isVenueMode) {
+      return venues
+        .filter((v) => v.latitude != null && v.longitude != null)
+        .map((v) => ({
+          id: v.id,
+          slug: v.slug,
+          title: v.name,
+          venueName: v.name,
+          city: v.city,
+          country: v.country,
+          latitude: v.latitude,
+          longitude: v.longitude,
+          eventCount: v.eventCount,
+          isVenueOnly: true,
+        }));
+    }
+    return points.map((e) => ({
+      id: e.id,
+      slug: e.slug,
+      title: e.eventName,
+      venueName: e.venueName ?? undefined,
+      city: e.city,
+      country: e.country,
+      latitude: e.latitude!,
+      longitude: e.longitude!,
+      startDate: e.startDate,
+      verificationStatus: e.verificationStatus,
+      isVenueOnly: false,
+    }));
+  }, [isVenueMode, venues, points]);
+
+  // Chronological points reached up to the active timeline index (disabled in venue mode)
   const chronologicalPoints = useMemo(
-    () => events.filter((e) => e.latitude != null && e.longitude != null),
-    [events]
+    () => (isVenueMode ? [] : events.filter((e) => e.latitude != null && e.longitude != null)),
+    [isVenueMode, events]
   );
 
   const coords = useMemo(
-    () => points.map((e) => ({ ...project(e.latitude!, e.longitude!), e })),
-    [points]
+    () => renderPoints.map((e) => ({ ...project(e.latitude, e.longitude), e })),
+    [renderPoints]
   );
 
-  const selectedEvent = useMemo(() => {
+  const selectedRenderPoint = useMemo(() => {
     if (selected) {
-      const found = points.find((p) => p.id === selected);
+      const found = renderPoints.find((p) => p.id === selected || p.slug === selected);
       if (found) return found;
     }
-    return chronologicalPoints[chronologicalPoints.length - 1] || points[points.length - 1] || null;
-  }, [points, chronologicalPoints, selected]);
+    if (isVenueMode) {
+      return renderPoints[0] || null;
+    }
+    const lastChronological = chronologicalPoints[chronologicalPoints.length - 1];
+    if (lastChronological) {
+      return renderPoints.find((p) => p.id === lastChronological.id) || null;
+    }
+    return renderPoints[renderPoints.length - 1] || null;
+  }, [renderPoints, chronologicalPoints, selected, isVenueMode]);
 
   const selectedIndex = useMemo(() => {
-    if (!chronologicalPoints.length) return -1;
+    if (isVenueMode || !chronologicalPoints.length) return -1;
     if (selected) {
       const idx = chronologicalPoints.findIndex((p) => p.id === selected || p.slug === selected);
       if (idx !== -1) return idx;
@@ -677,14 +756,17 @@ export function MapGraphic({
       return Math.min(currentIndex, chronologicalPoints.length - 1);
     }
     return chronologicalPoints.length - 1;
-  }, [allEvents, events, chronologicalPoints, selected, currentIndex]);
+  }, [isVenueMode, allEvents, events, chronologicalPoints, selected, currentIndex]);
 
-  const prevEvent = selectedIndex > 0 ? chronologicalPoints[selectedIndex - 1] : null;
-  const currEvent = selectedIndex >= 0 ? chronologicalPoints[selectedIndex] : null;
+  const prevEvent = !isVenueMode && selectedIndex > 0 ? chronologicalPoints[selectedIndex - 1] : null;
+  const currEvent = !isVenueMode && selectedIndex >= 0 ? chronologicalPoints[selectedIndex] : null;
 
   const activeJourney = useMemo(
-    () => resolveJourneyTransport(prevEvent, currEvent),
-    [prevEvent, currEvent]
+    () =>
+      isVenueMode
+        ? resolveJourneyTransport(null, null)
+        : resolveJourneyTransport(prevEvent, currEvent),
+    [isVenueMode, prevEvent, currEvent]
   );
 
   const hasVerifiedFlightEvidence = useMemo(
@@ -740,18 +822,20 @@ export function MapGraphic({
   }, [hudExpanded]);
 
   const pointsRef = useRef(points);
+  const isVenueModeRef = useRef(isVenueMode);
   const mapThemeRef = useRef(mapTheme);
-  const selectedEventRef = useRef(selectedEvent);
+  const selectedRenderPointRef = useRef(selectedRenderPoint);
   const activeJourneyRef = useRef(activeJourney);
 
   const selectedIndexRef = useRef(selectedIndex);
   useEffect(() => {
     pointsRef.current = points;
+    isVenueModeRef.current = isVenueMode;
     mapThemeRef.current = mapTheme;
-    selectedEventRef.current = selectedEvent;
+    selectedRenderPointRef.current = selectedRenderPoint;
     activeJourneyRef.current = activeJourney;
     selectedIndexRef.current = selectedIndex;
-  }, [points, mapTheme, selectedEvent, activeJourney, selectedIndex]);
+  }, [points, isVenueMode, mapTheme, selectedRenderPoint, activeJourney, selectedIndex]);
 
   // Escape key collapses expanded map view
   useEffect(() => {
@@ -779,8 +863,10 @@ export function MapGraphic({
     return Array.from(map.values()).map((group) => {
       const topPt = group.find((p) => p.e.id === selected || p.e.slug === selected) || group[group.length - 1];
       const hasSelected = group.some((p) => p.e.id === selected || p.e.slug === selected);
-      const isVisited = group.some((p) => chronologicalPoints.some((cp) => cp.id === p.e.id));
-      const allVerified = group.every((p) => p.e.verificationStatus === "verified");
+      const isVisited = isVenueMode
+        ? true
+        : group.some((p) => chronologicalPoints.some((cp) => cp.id === p.e.id));
+      const allVerified = group.every((p) => p.e.isVenueOnly || p.e.verificationStatus === "verified");
       return {
         x: topPt.x,
         y: topPt.y,
@@ -791,10 +877,10 @@ export function MapGraphic({
         allVerified,
       };
     });
-  }, [coords, selected, chronologicalPoints]);
+  }, [coords, selected, chronologicalPoints, isVenueMode]);
 
   const { pastArcs, futureArcs } = useMemo(() => {
-    if (coords.length < 2) return { pastArcs: "", futureArcs: "" };
+    if (isVenueMode || coords.length < 2) return { pastArcs: "", futureArcs: "" };
     const pastIdx = Math.max(0, selectedIndex);
     const pastCoords = coords.slice(0, pastIdx + 1);
     const futureCoords = coords.slice(pastIdx);
@@ -814,10 +900,10 @@ export function MapGraphic({
       pastArcs: buildArcString(pastCoords),
       futureArcs: buildArcString(futureCoords),
     };
-  }, [coords, selectedIndex]);
+  }, [isVenueMode, coords, selectedIndex]);
 
   const arcs = useMemo(() => {
-    if (coords.length < 2) return "";
+    if (isVenueMode || coords.length < 2) return "";
     return coords.reduce((acc, curr, i, arr) => {
       if (i === 0) return `M ${curr.x} ${curr.y}`;
       const prev = arr[i - 1];
@@ -825,11 +911,11 @@ export function MapGraphic({
       const my = Math.min(prev.y, curr.y) - 6;
       return `${acc} Q ${mx} ${my} ${curr.x} ${curr.y}`;
     }, "");
-  }, [coords]);
+  }, [isVenueMode, coords]);
 
   // Active Journey SVG arc path
   const activeSvgArc = useMemo(() => {
-    if (!activeJourney.isJourney || !prevEvent || !currEvent || prevEvent.latitude == null || prevEvent.longitude == null || currEvent.latitude == null || currEvent.longitude == null) {
+    if (isVenueMode || !activeJourney.isJourney || !prevEvent || !currEvent || prevEvent.latitude == null || prevEvent.longitude == null || currEvent.latitude == null || currEvent.longitude == null) {
       return "";
     }
     const p1 = project(prevEvent.latitude, prevEvent.longitude);
@@ -837,7 +923,7 @@ export function MapGraphic({
     const mx = (p1.x + p2.x) / 2;
     const my = Math.min(p1.y, p2.y) - 8;
     return `M ${p1.x} ${p1.y} Q ${mx} ${my} ${p2.x} ${p2.y}`;
-  }, [activeJourney.isJourney, prevEvent, currEvent]);
+  }, [isVenueMode, activeJourney.isJourney, prevEvent, currEvent]);
 
   // Transform Request to attach Mapbox access token or CARTO key to resource requests
   const transformRequest = useCallback((url: string) => {
@@ -870,8 +956,8 @@ export function MapGraphic({
         if (isCancelled || !mapContainerRef.current) return;
 
         const initialCenter: [number, number] =
-          selectedEventRef.current?.longitude != null && selectedEventRef.current?.latitude != null
-            ? [selectedEventRef.current.longitude, selectedEventRef.current.latitude]
+          selectedRenderPointRef.current
+            ? [selectedRenderPointRef.current.longitude, selectedRenderPointRef.current.latitude]
             : pointsRef.current.length > 0 &&
               pointsRef.current[pointsRef.current.length - 1].longitude != null &&
               pointsRef.current[pointsRef.current.length - 1].latitude != null
@@ -893,7 +979,7 @@ export function MapGraphic({
         const isAir = isAirTransport(activeJourneyRef.current.mode);
         const cam = getThemeCameraSettings(mapThemeRef.current, isAir, activeJourneyRef.current.bearing);
 
-        const initialZoom = selectedEventRef.current?.venueName
+        const initialZoom = selectedRenderPointRef.current?.venueName
           ? (mapThemeRef.current === "satellite" ? 13.0 : 11.5)
           : (mapThemeRef.current === "satellite" ? 6.5 : 5.0);
 
@@ -939,9 +1025,17 @@ export function MapGraphic({
         const setupMapLayers = () => {
           if (isCancelled) return;
           setMapLoaded(true);
-          syncMapTrajectories(map, pointsRef.current, selectedIndexRef.current, mapThemeRef.current);
-          if (activeLegRouteRef.current) {
+          syncMapTrajectories(
+            map,
+            isVenueModeRef.current ? [] : pointsRef.current,
+            isVenueModeRef.current ? -1 : selectedIndexRef.current,
+            mapThemeRef.current
+          );
+          if (!isVenueModeRef.current && activeLegRouteRef.current) {
             updateActiveLegRoute(map, activeLegRouteRef.current.curvePoints, activeLegRouteRef.current.mode);
+          } else if (isVenueModeRef.current) {
+            activeLegRouteRef.current = null;
+            updateActiveLegRoute(map, [], activeJourneyRef.current.mode);
           }
           map.resize();
         };
@@ -949,9 +1043,17 @@ export function MapGraphic({
         map.on("load", setupMapLayers);
         map.on("style.load", () => {
           if (!isCancelled) {
-            syncMapTrajectories(map, pointsRef.current, selectedIndexRef.current, mapThemeRef.current);
-            if (activeLegRouteRef.current) {
+            syncMapTrajectories(
+              map,
+              isVenueModeRef.current ? [] : pointsRef.current,
+              isVenueModeRef.current ? -1 : selectedIndexRef.current,
+              mapThemeRef.current
+            );
+            if (!isVenueModeRef.current && activeLegRouteRef.current) {
               updateActiveLegRoute(map, activeLegRouteRef.current.curvePoints, activeLegRouteRef.current.mode);
+            } else if (isVenueModeRef.current) {
+              activeLegRouteRef.current = null;
+              updateActiveLegRoute(map, [], activeJourneyRef.current.mode);
             }
           }
         });
@@ -1045,10 +1147,10 @@ export function MapGraphic({
       if (isCancelled) return;
 
       // Group points by location and venue identity so distinct venues receive distinct pins
-      const grouped = new Map<string, typeof points>();
-      points.forEach((p) => {
+      const grouped = new Map<string, MapRenderPoint[]>();
+      renderPoints.forEach((p) => {
         const venueKey = p.venueName ? p.venueName.trim().toLowerCase() : (p.city || "").toLowerCase();
-        const key = `${p.latitude?.toFixed(4)}_${p.longitude?.toFixed(4)}_${venueKey}`;
+        const key = `${p.latitude.toFixed(4)}_${p.longitude.toFixed(4)}_${venueKey}`;
         const list = grouped.get(key) || [];
         list.push(p);
         grouped.set(key, list);
@@ -1056,14 +1158,13 @@ export function MapGraphic({
 
       const visitedIdSet = new Set(chronologicalPoints.map((cp) => cp.id));
 
-      grouped.forEach((eventList) => {
-        const rep = eventList.find((e) => e.id === selected || e.slug === selected) || eventList[eventList.length - 1];
-        if (rep.latitude == null || rep.longitude == null) return;
+      grouped.forEach((pointList) => {
+        const rep = pointList.find((e) => e.id === selected || e.slug === selected) || pointList[pointList.length - 1];
         const { longitude, latitude } = rep;
 
-        const isSelected = eventList.some((e) => e.id === selected || e.slug === selected);
-        const isVisited = eventList.some((e) => visitedIdSet.has(e.id));
-        const isVerified = eventList.every((e) => e.verificationStatus === "verified");
+        const isSelected = pointList.some((e) => e.id === selected || e.slug === selected);
+        const isVisited = isVenueMode ? true : pointList.some((e) => visitedIdSet.has(e.id));
+        const isVerified = pointList.every((e) => e.isVenueOnly || e.verificationStatus === "verified");
 
         const el = document.createElement("button");
         el.type = "button";
@@ -1072,12 +1173,22 @@ export function MapGraphic({
         } ${mapTheme === "satellite" ? "satellite-theme" : mapTheme === "geopolitical" ? "geopolitical-theme" : "dark-theme"}`;
 
         const venueDisplayName = rep.venueName || rep.city;
-        const tooltipText = `${venueDisplayName} · ${
-          eventList.length > 1 ? `${eventList.length} events` : rep.eventName
-        }`;
-        const ariaLabelText = `${isSelected ? "Active stop: " : ""}${rep.eventName}, ${
-          rep.venueName ? `Venue: ${rep.venueName}, ` : ""
-        }${rep.city}, ${rep.country} (${eventList.length} documented record${eventList.length > 1 ? "s" : ""})`;
+        const tooltipText = rep.isVenueOnly
+          ? pointList.length > 1
+            ? `${venueDisplayName} · ${pointList.length} venues`
+            : `${venueDisplayName} · ${rep.city}, ${rep.country}${
+                rep.eventCount != null ? ` (${rep.eventCount} event${rep.eventCount === 1 ? "" : "s"})` : ""
+              }`
+          : `${venueDisplayName} · ${pointList.length > 1 ? `${pointList.length} events` : rep.title}`;
+        const ariaLabelText = rep.isVenueOnly
+          ? `${isSelected ? "Selected venue: " : "Venue: "}${venueDisplayName}, ${rep.city}, ${rep.country}${
+              rep.eventCount != null
+                ? ` (${rep.eventCount} documented event${rep.eventCount === 1 ? "" : "s"})`
+                : ""
+            }`
+          : `${isSelected ? "Active stop: " : ""}${rep.title}, ${
+              rep.venueName ? `Venue: ${rep.venueName}, ` : ""
+            }${rep.city}, ${rep.country} (${pointList.length} documented record${pointList.length > 1 ? "s" : ""})`;
 
         el.setAttribute("aria-label", ariaLabelText);
         el.setAttribute("aria-pressed", isSelected ? "true" : "false");
@@ -1123,10 +1234,10 @@ export function MapGraphic({
         dot.setAttribute("aria-hidden", "true");
         pinWrap.appendChild(dot);
 
-        if (eventList.length > 1) {
+        if (pointList.length > 1) {
           const countBadge = document.createElement("span");
           countBadge.className = "marker-count";
-          countBadge.textContent = String(eventList.length);
+          countBadge.textContent = String(pointList.length);
           countBadge.setAttribute("aria-hidden", "true");
           pinWrap.appendChild(countBadge);
         }
@@ -1177,11 +1288,17 @@ export function MapGraphic({
         markersRef.current.push(marker);
       });
 
-      // Synchronize darkened past trails and future trajectories
-      syncMapTrajectories(map, points, selectedIndex, mapTheme);
+      // Synchronize darkened past trails and future trajectories (cleared in venue mode)
+      syncMapTrajectories(
+        map,
+        isVenueMode ? [] : points,
+        isVenueMode ? -1 : selectedIndex,
+        mapTheme
+      );
 
       // Dynamic Transit Animation: Air/Helicopter 3D Arc vs Ground Progressively Drawn Network Path
       if (
+        !isVenueMode &&
         activeJourney.isJourney &&
         prevEvent &&
         currEvent &&
@@ -1444,6 +1561,8 @@ export function MapGraphic({
     };
   }, [
     points,
+    renderPoints,
+    isVenueMode,
     chronologicalPoints,
     selected,
     selectedIndex,
@@ -1461,8 +1580,7 @@ export function MapGraphic({
 
   // Smooth fly-to camera movement on selection change with high-resolution venue zoom
   useEffect(() => {
-    if (mapMode !== "webgl" || !mapInstanceRef.current || !selectedEvent) return;
-    if (selectedEvent.longitude == null || selectedEvent.latitude == null) return;
+    if (mapMode !== "webgl" || !mapInstanceRef.current || !selectedRenderPoint) return;
     if (activeJourney.isJourney) return; // Managed by journey camera framing
 
     const isAir = isAirTransport(activeJourney.mode);
@@ -1470,18 +1588,18 @@ export function MapGraphic({
 
     const targetZoom =
       mapTheme === "satellite"
-        ? (selectedEvent.venueName ? 13.5 : 11.0)
-        : (selectedEvent.venueName ? 12.0 : 7.0);
+        ? (selectedRenderPoint.venueName ? 13.5 : 11.0)
+        : (selectedRenderPoint.venueName ? 12.0 : 7.0);
 
     mapInstanceRef.current.flyTo({
-      center: [selectedEvent.longitude, selectedEvent.latitude],
+      center: [selectedRenderPoint.longitude, selectedRenderPoint.latitude],
       zoom: targetZoom,
       pitch: cam.pitch,
       bearing: cam.bearing,
       duration: 1100,
       essential: true,
     });
-  }, [selectedEvent, mapMode, mapTheme, activeJourney.isJourney, activeJourney.mode]);
+  }, [selectedRenderPoint, mapMode, mapTheme, activeJourney.isJourney, activeJourney.mode]);
 
   return (
     <div
@@ -1493,12 +1611,20 @@ export function MapGraphic({
           : "dark-active"
       }`}
       role="group"
-      aria-label={`Geospatial map showing ${points.length} documented event locations and chronological trajectories`}
+      aria-label={
+        isVenueMode
+          ? `Geospatial map showing ${renderPoints.length} documented venues`
+          : `Geospatial map showing ${renderPoints.length} documented event locations and chronological trajectories`
+      }
     >
       {/* Live Region for Screen Readers */}
       <div className="sr-only" role="status" aria-live="polite">
-        {selected && selectedEvent && selectedEvent.id === selected
-          ? `Selected event: ${selectedEvent.eventName}, ${selectedEvent.city}, ${selectedEvent.startDate}`
+        {selected &&
+        selectedRenderPoint &&
+        (selectedRenderPoint.id === selected || selectedRenderPoint.slug === selected)
+          ? isVenueMode
+            ? `Selected venue: ${selectedRenderPoint.title}, ${selectedRenderPoint.city}, ${selectedRenderPoint.country}`
+            : `Selected event: ${selectedRenderPoint.title}, ${selectedRenderPoint.city}, ${selectedRenderPoint.startDate}`
           : ""}
       </div>
 
@@ -1690,12 +1816,8 @@ export function MapGraphic({
                   pitch: cam.pitch,
                   bearing: cam.bearing,
                 };
-                if (
-                  selectedEvent &&
-                  selectedEvent.longitude != null &&
-                  selectedEvent.latitude != null
-                ) {
-                  flyOptions.center = [selectedEvent.longitude, selectedEvent.latitude];
+                if (selectedRenderPoint) {
+                  flyOptions.center = [selectedRenderPoint.longitude, selectedRenderPoint.latitude];
                   flyOptions.zoom = 4.2;
                 }
                 mapInstanceRef.current.flyTo(flyOptions);
@@ -1797,14 +1919,22 @@ export function MapGraphic({
             const venueLabel = c.event.venueName || c.event.city;
             return (
               <button
-                key={`${c.x}-${c.y}`}
+                key={`${c.x}-${c.y}-${c.event.id}`}
                 type="button"
                 className={`forensic-svg-pin ${isSelected ? "selected active-focus" : isVisited ? "visited" : "future-location"} ${
                   c.allVerified ? "verified" : "provisional"
                 }`}
                 style={{ left: `${c.x}%`, top: `${c.y}%` }}
                 onClick={() => onSelect?.(c.event.id)}
-                aria-label={`${isSelected ? "Active stop: " : ""}${c.event.venueName ? `${c.event.venueName}, ` : ""}${c.event.city}, ${c.event.eventName} (${c.count} records)`}
+                aria-label={
+                  c.event.isVenueOnly
+                    ? `${isSelected ? "Selected venue: " : "Venue: "}${venueLabel}, ${c.event.city}, ${c.event.country}${
+                        c.event.eventCount != null
+                          ? ` (${c.event.eventCount} documented event${c.event.eventCount === 1 ? "" : "s"})`
+                          : ""
+                      }`
+                    : `${isSelected ? "Active stop: " : ""}${c.event.venueName ? `${c.event.venueName}, ` : ""}${c.event.city}, ${c.event.title} (${c.count} records)`
+                }
                 aria-pressed={isSelected}
               >
                 <div className="svg-pin-wrapper">

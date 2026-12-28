@@ -19,6 +19,7 @@ export interface AddParticipantModalProps {
   eventId?: string;
   eventName: string;
   existingParticipants?: Participant[];
+  existingPersonIds?: string[];
   isOpen: boolean;
   onClose: () => void;
   onAddParticipant: (participant: Participant) => void;
@@ -28,6 +29,7 @@ export function AddParticipantModal({
   eventId,
   eventName,
   existingParticipants = [],
+  existingPersonIds = [],
   isOpen,
   onClose,
   onAddParticipant,
@@ -67,11 +69,31 @@ export function AddParticipantModal({
       return;
     }
 
-    const slug = personId.trim() || trimmedName.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    const rawSlug = personId.trim() || trimmedName;
+    const slug = rawSlug
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+    if (!slug) {
+      setValidationError("Please provide an alphanumeric Person ID / Slug for this participant.");
+      return;
+    }
 
-    // Guard against duplicate addition
-    if (existingParticipants.some((p) => p.personId === slug || p.name.toLowerCase() === trimmedName.toLowerCase())) {
+    // Guard against duplicate addition on this event and any provided global ID list
+    if (
+      existingParticipants.some(
+        (p) =>
+          p.personId === slug ||
+          p.slug === slug ||
+          p.name.toLowerCase() === trimmedName.toLowerCase()
+      )
+    ) {
       setValidationError(`'${trimmedName}' is already attached to this event.`);
+      return;
+    }
+
+    if (existingPersonIds.includes(slug)) {
+      setValidationError(`Person ID '${slug}' is already in use. Please enter a unique Person ID / Slug.`);
       return;
     }
 

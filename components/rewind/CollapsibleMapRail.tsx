@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import type { EventRecord, PersonStayRecord } from "@/lib/rewind/types";
 import type { resolveJourneyTransport } from "@/lib/rewind/transport";
-import { MapGraphic } from "./MapGraphic";
+import { MapGraphic, type MapVenuePoint } from "./MapGraphic";
 
 export type ActiveJourneyType = ReturnType<typeof resolveJourneyTransport>;
 export type ActiveStayType =
@@ -20,51 +20,66 @@ export type ActiveStayType =
   | null;
 
 export interface CollapsibleMapRailProps {
-  events: EventRecord[];
+  events?: EventRecord[];
   allEvents?: EventRecord[];
+  venues?: MapVenuePoint[];
+  mode?: "chronology" | "venues";
   currentIndex?: number;
   selected?: string;
   onSelect?: (id: string) => void;
   activeStay?: ActiveStayType;
   activeJourney?: ActiveJourneyType | null;
   currentEvent?: EventRecord | null;
+  currentVenue?: MapVenuePoint | null;
   progress?: number;
   className?: string;
+  collapsed?: boolean;
   defaultCollapsed?: boolean;
   onCollapseChange?: (collapsed: boolean) => void;
+  enableHotkey?: boolean;
 }
 
 export function CollapsibleMapRail({
-  events,
+  events = [],
   allEvents,
+  venues = [],
+  mode = "chronology",
   currentIndex = 0,
   selected,
   onSelect,
   activeStay,
   activeJourney,
   currentEvent,
+  currentVenue,
   progress = 0,
   className = "",
+  collapsed,
   defaultCollapsed = false,
   onCollapseChange,
+  enableHotkey = true,
 }: CollapsibleMapRailProps) {
-  const [isCollapsed, setIsCollapsed] = useState(defaultCollapsed);
+  const isVenueMode = mode === "venues";
+  const [uncontrolledCollapsed, setUncontrolledCollapsed] = useState(defaultCollapsed);
+  const isControlled = collapsed !== undefined;
+  const isCollapsed = isControlled ? collapsed : uncontrolledCollapsed;
 
   const toggleCollapse = useCallback(() => {
-    setIsCollapsed((prev) => {
-      const next = !prev;
-      onCollapseChange?.(next);
-      return next;
-    });
-  }, [onCollapseChange]);
+    const next = !isCollapsed;
+    if (!isControlled) {
+      setUncontrolledCollapsed(next);
+    }
+    onCollapseChange?.(next);
+  }, [isCollapsed, isControlled, onCollapseChange]);
 
   // Global keyboard shortcut: 'm' or 'M' toggles map rail
   useEffect(() => {
+    if (!enableHotkey) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement ||
-        e.target instanceof HTMLSelectElement
+        e.target instanceof HTMLSelectElement ||
+        (e.target as HTMLElement | null)?.isContentEditable
       ) {
         return;
       }
@@ -77,12 +92,13 @@ export function CollapsibleMapRail({
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [toggleCollapse]);
+  }, [enableHotkey, toggleCollapse]);
 
-  const activeCity = currentEvent?.city || "Worldwide";
-  const activeCountry = currentEvent?.country || "";
-  const activeLat = currentEvent?.latitude != null ? currentEvent.latitude.toFixed(3) : null;
-  const activeLng = currentEvent?.longitude != null ? currentEvent.longitude.toFixed(3) : null;
+  const activePoint = isVenueMode ? currentVenue : currentEvent;
+  const activeCity = activePoint?.city || "Worldwide";
+  const activeCountry = activePoint?.country || "";
+  const activeLat = activePoint?.latitude != null ? activePoint.latitude.toFixed(3) : null;
+  const activeLng = activePoint?.longitude != null ? activePoint.longitude.toFixed(3) : null;
 
   return (
     <aside
@@ -144,13 +160,13 @@ export function CollapsibleMapRail({
                 <div className="telemetry-coords-row font-mono text-xs text-slate-400">
                   <span>LAT {activeLat}°</span>
                   <span>LNG {activeLng}°</span>
-                  {progress > 0 && <span className="text-sky-400">· {progress}%</span>}
+                  {!isVenueMode && progress > 0 && <span className="text-sky-400">· {progress}%</span>}
                 </div>
               )}
             </div>
 
             <div className="rail-header-actions">
-              {activeStay && (
+              {!isVenueMode && activeStay && (
                 <span
                   className="rail-stay-badge"
                   title={`Base of Operations: ${activeStay.stayName || activeStay.venueName}`}
@@ -175,7 +191,7 @@ export function CollapsibleMapRail({
             </div>
           </div>
 
-          {activeJourney?.isJourney && (
+          {!isVenueMode && activeJourney?.isJourney && (
             <div className="rail-active-journey-banner" title={activeJourney.description}>
               <Navigation size={13} className="text-amber-400 shrink-0" />
               <span className="truncate">
@@ -189,8 +205,10 @@ export function CollapsibleMapRail({
 
           <div className="rail-map-stage-wrapper">
             <MapGraphic
-              events={events}
-              allEvents={allEvents}
+              mode={mode}
+              events={isVenueMode ? [] : events}
+              allEvents={isVenueMode ? undefined : allEvents}
+              venues={isVenueMode ? venues : undefined}
               currentIndex={currentIndex}
               selected={selected}
               onSelect={onSelect}
