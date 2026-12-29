@@ -79,7 +79,7 @@ export interface CanonicalPersonSeed {
   programmeId: string | null;
   isLiving: boolean;
   monitoringPriority: "intensive" | "normal" | "historical-only";
-  publicationStatus: "published" | "draft" | "staging";
+  publicationStatus: "published" | "draft" | "staging" | "merged";
   wikidataId: string | null;
   viafId: string | null;
   avatarUrl: string | null;

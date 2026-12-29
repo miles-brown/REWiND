@@ -10,15 +10,15 @@ const DEFAULT_ACTIONS: SearchResultItem[] = [
   {
     id: "action-people",
     type: "person",
-    title: "Monitored Figures",
-    subtitle: "Explore documented historical actors and chronologies",
+    title: "People",
+    subtitle: "Explore documented historical figures and chronologies",
     badge: "Registry",
     url: "/people",
   },
   {
     id: "action-sources",
     type: "source",
-    title: "Archival Primary Sources",
+    title: "Sources",
     subtitle: "Verified repository records, transcripts, and press releases",
     badge: "Registry",
     url: "/sources",
@@ -26,7 +26,7 @@ const DEFAULT_ACTIONS: SearchResultItem[] = [
   {
     id: "action-relationships",
     type: "person",
-    title: "Diplomatic Relationships",
+    title: "Relationships",
     subtitle: "Spacetime co-presence and bilateral meeting network",
     badge: "Analysis",
     url: "/relationships",
@@ -34,7 +34,7 @@ const DEFAULT_ACTIONS: SearchResultItem[] = [
   {
     id: "action-compare",
     type: "event",
-    title: "Timeline Comparison",
+    title: "Compare Timelines",
     subtitle: "Side-by-side chronological analysis of multiple figures",
     badge: "Analysis",
     url: "/compare",
@@ -42,7 +42,7 @@ const DEFAULT_ACTIONS: SearchResultItem[] = [
   {
     id: "action-quotes",
     type: "quote",
-    title: "Archival Quote Register",
+    title: "Quotes",
     subtitle: "Attributable speeches, statements, and verified transcripts",
     badge: "Registry",
     url: "/quotes",
@@ -50,15 +50,15 @@ const DEFAULT_ACTIONS: SearchResultItem[] = [
   {
     id: "action-places",
     type: "place",
-    title: "Geographic Atlas",
-    subtitle: "Documented venues, capitals, and event coordinates",
+    title: "Places",
+    subtitle: "Documented venues, cities, and event coordinates",
     badge: "Registry",
     url: "/places",
   },
   {
     id: "action-methodology",
     type: "source",
-    title: "Forensic Evidence Methodology",
+    title: "Methodology",
     subtitle: "Standards for source classification and confidence grading",
     badge: "Guide",
     url: "/methodology",
@@ -184,16 +184,18 @@ export function CommandPalette({
     };
   }, [query, activeCategory]);
 
-  const activeIndex = selectedIndex >= results.length ? 0 : selectedIndex;
+  const activeIndex = results.length === 0 ? -1 : selectedIndex < 0 || selectedIndex >= results.length ? 0 : selectedIndex;
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "ArrowDown") {
       e.preventDefault();
+      if (results.length === 0) return;
       setSelectedIndex((i) => (i + 1 < results.length ? i + 1 : 0));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
+      if (results.length === 0) return;
       setSelectedIndex((i) => (i - 1 >= 0 ? i - 1 : results.length - 1));
-    } else if (e.key === "Enter" && results[activeIndex]) {
+    } else if (e.key === "Enter" && activeIndex >= 0 && results[activeIndex]) {
       e.preventDefault();
       onClose();
       router.push(results[activeIndex].url);
@@ -222,6 +224,7 @@ export function CommandPalette({
 
     setSelectedIndex(0);
     setSearchResults([]);
+    setIsLoading(true);
     setQuery(updatedQuery);
     requestAnimationFrame(() => {
       if (inputRef.current) {
@@ -259,6 +262,10 @@ export function CommandPalette({
           <input
             ref={inputRef}
             autoFocus
+            role="combobox"
+            aria-expanded={results.length > 0}
+            aria-controls="command-palette-results"
+            aria-activedescendant={activeIndex >= 0 && results[activeIndex] ? `cmd-item-${results[activeIndex].id}` : undefined}
             value={query}
             onChange={(e) => {
               const val = e.target.value;
@@ -333,16 +340,22 @@ export function CommandPalette({
                   setSelectedIndex(0);
                   setSearchResults([]);
                   setSearchError(null);
+                  let nextQuery = query;
                   if (tab.id !== "all") {
                     const hasQualifier = /\b(?:type|kind|category):[a-zA-Z_-]+\b/i.test(query);
                     if (hasQualifier) {
-                      setQuery(query.replace(/\b(?:type|kind|category):[a-zA-Z_-]+\b/i, `type:${tab.id}`).trim());
+                      nextQuery = query.replace(/\b(?:type|kind|category):[a-zA-Z_-]+\b/i, `type:${tab.id}`).trim();
+                      setQuery(nextQuery);
                     }
                   } else {
                     const stripped = query.replace(/\b(?:type|kind|category):[a-zA-Z_-]+\b/i, "").replace(/\s+/g, " ").trim();
                     if (stripped !== query.trim()) {
-                      setQuery(stripped);
+                      nextQuery = stripped;
+                      setQuery(nextQuery);
                     }
+                  }
+                  if (nextQuery.trim()) {
+                    setIsLoading(true);
                   }
                   inputRef.current?.focus();
                 }}
@@ -380,7 +393,7 @@ export function CommandPalette({
             : ""}
         </div>
 
-        <div className="command-palette-results" id="command-palette-results" aria-live="polite">
+        <div className="command-palette-results" id="command-palette-results" role="listbox" aria-label="Search results">
           {searchError ? (
             <div className="empty-copy search-error-copy" role="alert">
               <p style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "6px", color: "var(--color-crimson, #ef4444)" }}>

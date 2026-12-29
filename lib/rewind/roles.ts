@@ -1,7 +1,7 @@
 import { getDb, getRelationalStore } from "@/lib/db/client";
 import { createClient } from "@/lib/supabase/server";
 import * as schema from "@/db/schema";
-import { eq, or } from "drizzle-orm";
+import { and, eq, or } from "drizzle-orm";
 
 export interface PersonRoleRecord {
   id: number;
@@ -18,13 +18,22 @@ export async function getPersonRoles(
   personSlugOrId: string,
   supabaseClient?: unknown
 ): Promise<PersonRoleRecord[]> {
+  const safeRef = (personSlugOrId || "").trim();
+  if (!safeRef || !/^[a-zA-Z0-9_-]+$/.test(safeRef)) {
+    return [];
+  }
   const db = getDb();
   if (db) {
     try {
       const matchedPeople = await db
         .select({ id: schema.people.id, slug: schema.people.slug })
         .from(schema.people)
-        .where(or(eq(schema.people.slug, personSlugOrId), eq(schema.people.id, personSlugOrId)))
+        .where(
+          and(
+            eq(schema.people.publicationStatus, "published"),
+            or(eq(schema.people.slug, safeRef), eq(schema.people.id, safeRef))
+          )
+        )
         .limit(1);
 
       const person = matchedPeople[0];
@@ -73,7 +82,8 @@ export async function getPersonRoles(
       const { data: p } = await supabase
         .from("people")
         .select("id, slug")
-        .or(`slug.eq.${personSlugOrId},id.eq.${personSlugOrId}`)
+        .eq("publication_status", "published")
+        .or(`slug.eq.${safeRef},id.eq.${safeRef}`)
         .maybeSingle();
 
       if (p) {

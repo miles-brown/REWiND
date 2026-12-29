@@ -763,7 +763,7 @@ test("verifies parseIsoDate timestamp rollover safeguard and relational query ro
   // 6. lib/rewind/events.ts database-side person participation filter and error propagation
   const eventsContent = fs.readFileSync(path.join(root, "lib/rewind/events.ts"), "utf-8");
   assert.ok(
-    eventsContent.includes("event_people!inner(person_id)") &&
+    eventsContent.includes("event_people!inner(person_id, notes)") &&
     eventsContent.includes('.eq("event_people.person_id", personData.id)') &&
     eventsContent.includes("error: personError.message") &&
     eventsContent.includes("error: placeError.message"),

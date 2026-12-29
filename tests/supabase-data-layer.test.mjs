@@ -332,6 +332,7 @@ test("behaviorally verifies relationship lookup and error handling via getRelati
                   slug: currentSlug,
                   display_name: currentSlug === "benjamin-netanyahu" ? "Benjamin Netanyahu" : "Joe Biden",
                   canonical_name: currentSlug === "benjamin-netanyahu" ? "Benjamin Netanyahu" : "Joe Biden",
+                  publication_status: "published",
                 },
                 error: null,
               };

@@ -98,6 +98,7 @@ export interface Participant {
   latitude?: number | null;
   longitude?: number | null;
   coordinatePrecision?: string;
+  fromMismatchedMerge?: boolean;
 }
 
 export const STANDARD_CAPACITIES = [
@@ -370,6 +371,7 @@ export interface EventRecord {
   venueName?: string | null;
   subvenue?: string | null;
   address?: string | null;
+  addressId?: string | null;
   platform?: string | null;
   latitude?: number | null;
   longitude?: number | null;
@@ -444,6 +446,11 @@ export interface EventRecord {
   mainCity?: string;
   mainCountry?: string;
   participantNarrative?: string;
+  pointType?: "event" | "catalog-venue";
+  eventCount?: number;
+  supplementalLocationUnavailable?: boolean;
+  locationIsFallback?: boolean;
+  addressInheritedFromVenue?: boolean;
 }
 
 export type TravelInferenceType =
@@ -756,6 +763,7 @@ export interface PersonCareer {
   predecessor?: string;
   successor?: string;
   notes?: string;
+  isCurrent?: boolean;
   sourceId?: string;
 }
 
@@ -807,7 +815,7 @@ export interface PersonRecord {
   inclusionBasis?: string[];
   inclusionRationale?: string;
   culturalImpactSummary?: string;
-  achievements?: { milestone: string; year?: number; evidence?: string }[];
+  achievements?: { id?: string; awardIds?: string[]; milestone: string; year?: number; evidence?: string }[];
   avatarUrl?: string;
   eventCount?: number;
   education?: PersonEducation[];
@@ -830,6 +838,7 @@ export interface VenueAreaNode {
 export interface VenueNode {
   id: string;
   slug: string;
+  citySlug?: string;
   name: string;
   venueType: string;
   city: string;
@@ -845,6 +854,10 @@ export interface VenueNode {
   longitude?: number | null;
   venueAreas?: VenueAreaNode[];
   eventCount: number;
+  eventIds?: string[];
+  mergedPlaceIds?: string[];
+  mergedVenueIds?: string[];
+  mergedPlaceSlugs?: string[];
 }
 
 /**
@@ -860,6 +873,7 @@ export function isMobileVenue(venue: Partial<VenueNode> | null | undefined): boo
 export interface AddressNode {
   id: string;
   slug: string;
+  citySlug?: string;
   formattedAddress: string;
   streetNumber?: string | null;
   streetName?: string | null;
@@ -871,6 +885,8 @@ export interface AddressNode {
   latitude?: number | null;
   longitude?: number | null;
   venuesLocatedHere: string[];
+  addressIds?: string[];
+  eventIds?: string[];
   eventCount: number;
 }
 
@@ -884,6 +900,7 @@ export interface CityNode {
   longitude?: number | null;
   venueCount: number;
   addressCount: number;
+  eventIds?: string[];
   eventCount: number;
 }
 
@@ -896,6 +913,7 @@ export interface CountryNode {
   cityCount: number;
   venueCount: number;
   addressCount: number;
+  eventIds?: string[];
   eventCount: number;
 }
 
@@ -905,6 +923,8 @@ export interface GeographicHierarchySummary {
   totalVenues: number;
   totalAddresses: number;
   totalEvents: number;
+  isIncomplete?: boolean;
+  error?: string | null;
 }
 
 export interface GeographicHierarchyTree {
@@ -919,6 +939,7 @@ export interface GeographicHierarchyTree {
   allVenues: VenueNode[];
   allAddresses: AddressNode[];
   summary: GeographicHierarchySummary;
+  error?: string | null;
 }
 
 export interface PlaceRecord {
@@ -930,8 +951,15 @@ export interface PlaceRecord {
   latitude?: number | null;
   longitude?: number | null;
   placeType: string;
+  sourceTable?: "places" | "venues";
   addressId?: string | null;
+  addressIds?: string[];
+  addressLatitude?: number | null;
+  addressLongitude?: number | null;
   streetAddress?: string | null;
+  isMobileVessel?: boolean;
+  vesselType?: VenueNode["vesselType"];
+  homeBasePlaceId?: string | null;
   geographicLevel?: GeographicLevel;
   venueAreas?: VenueAreaNode[];
   eventCount?: number;
@@ -992,8 +1020,19 @@ export interface EventFilters {
   year?: string;
   personSlug?: string;
   placeSlug?: string;
+  country?: string;
+  city?: string;
+  placeId?: string;
+  venueId?: string;
+  addressIds?: string[];
+  legacyAddressQuery?: {
+    streetAddress: string;
+    city?: string;
+    country?: string;
+  };
   verification?: string;
   category?: string;
+  sortOrder?: "asc" | "desc";
 }
 
 export interface SearchResultItem {

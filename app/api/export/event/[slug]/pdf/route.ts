@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createHash } from "node:crypto";
-import { getEventBySlug, evaluateQueryResult, formatEventLocation } from "@/lib/rewind";
+import { getEventBySlug, evaluateQueryResult } from "@/lib/rewind";
+import { resolveEventDisplayLocation } from "@/lib/rewind/utils";
 
 export async function GET(
   request: Request,
@@ -39,7 +40,12 @@ export async function GET(
     .digest("hex");
 
   const exportedAt = new Date().toISOString();
-  const location = formatEventLocation(event);
+  const displayLocation = resolveEventDisplayLocation(event);
+  const location = event.locationIsFallback
+    ? `${displayLocation.fullLocationLabel} (Fallback location — explicit address unavailable)`
+    : event.supplementalLocationUnavailable
+      ? `${displayLocation.fullLocationLabel} (Supplemental venue/address details unavailable)`
+      : displayLocation.fullLocationLabel;
 
   const url = new URL(request.url);
   const autoPrint = url.searchParams.get("print") === "true" || url.searchParams.get("auto") === "true";
@@ -179,6 +185,7 @@ export async function GET(
       <div class="meta-cell">
         <small>Location</small>
         <b>${escapeHtml(location)}</b>
+        ${displayLocation.linkedVenueLabel ? `<div style="font-size:11px;color:#475569;margin-top:2px;">Linked venue: ${escapeHtml(displayLocation.linkedVenueLabel)}</div>` : ""}
       </div>
       <div class="meta-cell">
         <small>Confidence Tier</small>
@@ -191,7 +198,7 @@ export async function GET(
     </div>
   </div>
 
-  <div class="section-title">Verified Participants (${event.participants?.length || 0})</div>
+  <div class="section-title">Verified Participants (${(event.participants || []).filter((p) => !p.fromMismatchedMerge).length})</div>
   <table>
     <thead>
       <tr>
@@ -202,12 +209,12 @@ export async function GET(
       </tr>
     </thead>
     <tbody>
-      ${(event.participants || []).map((p) => `
+      ${(event.participants || []).filter((p) => !p.fromMismatchedMerge).map((p) => `
         <tr>
           <td><b>${escapeHtml(p.name)}</b></td>
           <td>${escapeHtml(p.capacityTitle || p.role || "Participant")}</td>
           <td>${escapeHtml(p.attendanceMode || "physical")}</td>
-          <td><span class="badge">${escapeHtml(p.presenceConfidence || "confirmed")}</span></td>
+          <td><span class="badge">${escapeHtml(p.presenceConfidence || "limited")}</span></td>
         </tr>
       `).join("")}
     </tbody>

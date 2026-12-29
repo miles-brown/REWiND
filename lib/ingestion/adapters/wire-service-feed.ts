@@ -1,4 +1,4 @@
-import type { RawEvidenceItem, ExtractedCandidateEvent } from "../types";
+import type { RawEvidenceItem, ExtractedCandidateEvent, SourceFetchResult } from "../types";
 import { processCandidateEvent } from "../pipeline";
 
 export interface WireDispatch {
@@ -13,6 +13,7 @@ export interface WireDispatch {
   country: string;
   articleText: string;
   url?: string;
+  fetchResult?: SourceFetchResult;
 }
 
 export function ingestWireDispatch(dispatch: WireDispatch) {
@@ -22,9 +23,10 @@ export function ingestWireDispatch(dispatch: WireDispatch) {
     publisher: dispatch.wireService,
     sourceType: "wire-report",
     sourceTier: "tier-c",
-    url: dispatch.url,
+    url: dispatch.url || dispatch.fetchResult?.requestedUrl || dispatch.fetchResult?.url,
     rawText: dispatch.articleText,
     fetchedAt: new Date().toISOString(),
+    ...(dispatch.fetchResult ? { fetchResult: dispatch.fetchResult } : {}),
   };
 
   const candidate: ExtractedCandidateEvent = {

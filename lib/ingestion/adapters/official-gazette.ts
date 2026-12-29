@@ -1,4 +1,4 @@
-import type { RawEvidenceItem, ExtractedCandidateEvent } from "../types";
+import type { RawEvidenceItem, ExtractedCandidateEvent, SourceFetchResult } from "../types";
 import { processCandidateEvent } from "../pipeline";
 
 export interface OfficialGazetteRecord {
@@ -16,6 +16,7 @@ export interface OfficialGazetteRecord {
   text: string; // Verbatim legal decree or state announcement
   explicitQuote?: string; // Optional verbatim spoken quotation explicitly attributed to signatory
   url?: string;
+  fetchResult?: SourceFetchResult;
 }
 
 function resolveGazetteLocation(
@@ -47,9 +48,10 @@ export function ingestOfficialGazette(rec: OfficialGazetteRecord) {
     publisher: rec.gazetteName,
     sourceType: "official-transcript",
     sourceTier: "tier-a",
-    url: rec.url || undefined,
+    url: rec.url || rec.fetchResult?.requestedUrl || rec.fetchResult?.url || undefined,
     rawText: rec.text,
     fetchedAt: new Date().toISOString(),
+    ...(rec.fetchResult ? { fetchResult: rec.fetchResult } : {}),
   };
 
   const loc = resolveGazetteLocation(rec.country, rec.city, rec.venue, rec.latitude, rec.longitude);

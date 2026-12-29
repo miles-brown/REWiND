@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ArrowLeftRight, CalendarRange, Database, Layers, Map, Menu, Search, Shield, Users, X } from "lucide-react";
+import { ArrowLeftRight, CalendarRange, Database, Landmark, Layers, Map, Menu, Search, Shield, Users, X } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { CommandPalette } from "./CommandPalette";
 
@@ -17,6 +17,7 @@ const baseNav: NavItem[] = [
   { label: "Explore", href: "/", icon: CalendarRange },
   { label: "Events", href: "/events", icon: Database },
   { label: "People", href: "/people", icon: Users },
+  { label: "Roles", href: "/roles", icon: Landmark },
   { label: "Topics", href: "/topics", icon: Layers },
   { label: "Compare", href: "/compare", icon: ArrowLeftRight },
   { label: "Places", href: "/places", icon: Map },
@@ -76,7 +77,7 @@ export function Shell({children}:{children:React.ReactNode}) {
     <a className="skip-link" href="#main-content">Skip to main content</a>
     <header className="site-header">
       <Link href="/" className="brand" aria-label="REWIND home"><span>R</span><b>REWIND</b><small>EVIDENCE ATLAS</small></Link>
-      <nav className="desktop-nav" aria-label="Primary navigation">{nav.map(({label,href,icon:Icon})=><Link key={href} href={href} className={pathname===href?"active":""}><Icon size={15}/>{label}</Link>)}</nav>
+      <nav className="desktop-nav" aria-label="Primary navigation">{nav.map(({label,href,icon:Icon})=><Link key={href} href={href} className={pathname===href?"active":""} aria-current={pathname===href?"page":undefined}><Icon size={15}/>{label}</Link>)}</nav>
       <div className="header-actions"><button className="icon-action search-action" onClick={()=>setSearch(true)} aria-label="Search REWIND"><Search size={17}/><span>Search</span><kbd>⌘ K</kbd></button><button className="icon-action mobile-menu" onClick={()=>setMenu(!menu)} aria-expanded={menu} aria-label="Toggle navigation">{menu?<X/>:<Menu/>}</button></div>
       {menu&&<nav className="mobile-nav" aria-label="Mobile navigation">{nav.map(({label,href,icon:Icon})=><Link key={href} onClick={()=>setMenu(false)} href={href}><Icon size={17}/>{label}</Link>)}</nav>}
     </header>

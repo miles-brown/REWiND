@@ -49,6 +49,227 @@ test("emits the catalog's animation and scrolling utilities", async () => {
   assert.match(css, /prefers-reduced-motion:\s*reduce/);
 });
 
+function stripCssComments(css) {
+  let out = "";
+  let quote = null;
+  for (let i = 0; i < css.length; i++) {
+    const ch = css[i];
+    const next = css[i + 1];
+    if (quote) {
+      out += ch;
+      if (ch === "\\" && next !== undefined) {
+        out += next;
+        i++;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      out += ch;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      const end = css.indexOf("*/", i + 2);
+      const commentSlice = end === -1 ? css.slice(i) : css.slice(i, end + 2);
+      for (const c of commentSlice) {
+        out += c === "\n" ? "\n" : " ";
+      }
+      i = end === -1 ? css.length : end + 1;
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+function extractCssRuleBlocks(css) {
+  const cleanCss = stripCssComments(css);
+  const rules = [];
+  const stack = [];
+  let quote = null;
+  let parenDepth = 0;
+  let current = "";
+
+  for (let i = 0; i < cleanCss.length; i++) {
+    const ch = cleanCss[i];
+    const next = cleanCss[i + 1];
+    if (quote) {
+      current += ch;
+      if (ch === "\\" && next !== undefined) {
+        current += next;
+        i++;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === "(") {
+      parenDepth++;
+      current += ch;
+      continue;
+    }
+    if (ch === ")" && parenDepth > 0) {
+      parenDepth--;
+      current += ch;
+      continue;
+    }
+    if (parenDepth === 0 && ch === "{") {
+      stack.push({ prelude: current.trim().replace(/\s+/g, " "), declarations: [] });
+      current = "";
+      continue;
+    }
+    if (parenDepth === 0 && ch === ";") {
+      if (stack.length > 0 && current.trim()) {
+        stack[stack.length - 1].declarations.push(current.trim());
+      }
+      current = "";
+      continue;
+    }
+    if (parenDepth === 0 && ch === "}") {
+      if (stack.length > 0) {
+        const frame = stack.pop();
+        if (current.trim()) {
+          frame.declarations.push(current.trim());
+        }
+        const parsedDeclarations = [];
+        for (const rawDecl of frame.declarations) {
+          const colonIdx = rawDecl.indexOf(":");
+          if (colonIdx === -1) continue;
+          const prop = rawDecl.slice(0, colonIdx).trim().toLowerCase();
+          if (!/^-?[a-z_][a-z0-9_-]*$/i.test(prop)) continue;
+          const value = rawDecl.slice(colonIdx + 1).trim().replace(/\s+/g, " ");
+          parsedDeclarations.push([prop, value]);
+        }
+        if (parsedDeclarations.length > 0) {
+          rules.push({ prelude: frame.prelude, declarations: parsedDeclarations });
+        }
+      }
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  return rules;
+}
+
+function assertPrefixedPropertyPairing(css, propName, minPairs) {
+  const unprefixed = propName.toLowerCase();
+  const prefixed = `-webkit-${unprefixed}`;
+  const rules = extractCssRuleBlocks(css);
+  let totalPairs = 0;
+
+  for (const rule of rules) {
+    const prefixedValues = [];
+    const unprefixedValues = [];
+    for (const [prop, val] of rule.declarations) {
+      if (prop === prefixed) prefixedValues.push(val);
+      else if (prop === unprefixed) unprefixedValues.push(val);
+    }
+    if (prefixedValues.length === 0 && unprefixedValues.length === 0) continue;
+    assert.deepEqual(
+      [...prefixedValues].sort(),
+      [...unprefixedValues].sort(),
+      `CSS rule "${rule.prelude}" must pair every ${prefixed} and ${unprefixed} declaration with identical values`,
+    );
+    totalPairs += unprefixedValues.length;
+  }
+
+  assert.ok(
+    totalPairs >= minPairs,
+    `Expected at least ${minPairs} paired ${prefixed}/${unprefixed} declarations, found ${totalPairs}`,
+  );
+  return totalPairs;
+}
+
+test("assertPrefixedPropertyPairing ignores comments and rejects cross-rule or mismatched values", () => {
+  assert.throws(
+    () =>
+      assertPrefixedPropertyPairing(
+        "/* -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); */ .a { backdrop-filter: blur(8px); }",
+        "backdrop-filter",
+        1,
+      ),
+    /must pair every -webkit-backdrop-filter and backdrop-filter/,
+  );
+  assert.throws(
+    () =>
+      assertPrefixedPropertyPairing(
+        ".a { -webkit-mask-image: linear-gradient(#000, transparent); } .b { mask-image: linear-gradient(#000, transparent); }",
+        "mask-image",
+        1,
+      ),
+    /must pair every -webkit-mask-image and mask-image/,
+  );
+  assert.throws(
+    () =>
+      assertPrefixedPropertyPairing(
+        ".a { -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(12px); }",
+        "backdrop-filter",
+        1,
+      ),
+    /must pair every -webkit-backdrop-filter and backdrop-filter/,
+  );
+});
+
+test("maintains cross-browser CSS prefixes and @supports scrollbar guards in globals.css", async () => {
+  const globalsCss = await readFile(path.join(root, "app/globals.css"), "utf8");
+  const cleanGlobalsCss = stripCssComments(globalsCss);
+
+  assertPrefixedPropertyPairing(globalsCss, "backdrop-filter", 23);
+  assertPrefixedPropertyPairing(globalsCss, "mask-image", 2);
+  assertPrefixedPropertyPairing(globalsCss, "user-select", 3);
+  assertPrefixedPropertyPairing(globalsCss, "appearance", 2);
+
+  assert.doesNotMatch(cleanGlobalsCss, /min-height\s*:\s*auto\b/, "globals.css must use min-height: 0 instead of min-height: auto");
+
+  // Verify every scrollbar-width / scrollbar-color declaration lives inside a scrollbar-specific @supports block
+  const lines = cleanGlobalsCss.split("\n");
+  let depth = 0;
+  let supportsStartDepth = null;
+  let inQuote = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (supportsStartDepth === null && /@supports\s*\([^)]*(?:scrollbar-width|scrollbar-color)/.test(line)) {
+      supportsStartDepth = depth;
+    }
+    if (/(scrollbar-width|scrollbar-color)\s*:/.test(line) && !/@supports\s*\([^)]*(?:scrollbar-width|scrollbar-color)/.test(line)) {
+      assert.notEqual(
+        supportsStartDepth,
+        null,
+        `globals.css line ${i + 1} uses scrollbar-width/scrollbar-color outside a scrollbar @supports guard`,
+      );
+    }
+    for (let j = 0; j < line.length; j++) {
+      const ch = line[j];
+      if (inQuote) {
+        if (ch === "\\" && j + 1 < line.length) j++;
+        else if (ch === inQuote) inQuote = null;
+        continue;
+      }
+      if (ch === '"' || ch === "'") inQuote = ch;
+      else if (ch === "{") depth++;
+      else if (ch === "}") {
+        depth--;
+        if (supportsStartDepth !== null && depth <= supportsStartDepth) {
+          supportsStartDepth = null;
+        }
+      }
+    }
+  }
+});
+
+test("EventExplorer search button accessible name includes visible Go label", async () => {
+  const explorerSource = await readFile(path.join(root, "components/rewind/EventExplorer.tsx"), "utf8");
+  assert.match(explorerSource, /aria-label="Go: run event search"/);
+});
+
 test("forwards progress semantics to the primitive", async () => {
   const { Progress } = await vite.ssrLoadModule("/components/ui/progress.tsx");
   const html = renderToStaticMarkup(React.createElement(Progress, { value: 37 }));
@@ -227,10 +448,19 @@ test("verifies WCAG 2.1 AA color contrast compliance across dark palette pairs",
   }
 
   function extractProp(selector, prop) {
-    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const regex = new RegExp(`(?:^|[},;\\s])${escaped}\\s*\\{[^}]*?${prop}:\\s*([^;]+);`, "m");
-    const match = globalsCss.match(regex);
-    return match ? match[1].trim() : null;
+    const cleanCss = stripCssComments(globalsCss);
+    const rules = extractCssRuleBlocks(cleanCss);
+    let lastValue = null;
+    for (const rule of rules) {
+      const selectors = rule.prelude.split(",").map((s) => s.trim());
+      if (!selectors.includes(selector)) continue;
+      for (const [declProp, declValue] of rule.declarations) {
+        if (declProp === prop.toLowerCase()) {
+          lastValue = declValue;
+        }
+      }
+    }
+    return lastValue;
   }
 
   const personPageBg = extractProp(".person-page", "background");
@@ -262,6 +492,15 @@ test("verifies WCAG 2.1 AA color contrast compliance across dark palette pairs",
     { fg: yearTileIconColor, bg: yearTileBg, name: "Year tile link icon on white card background", minContrast: 4.5 },
     { fg: filterBtnColor, bg: filterBtnBg, name: "Inactive category filter button text on button background", minContrast: 4.5 },
     { fg: activeFilterBtnColor, bg: activeFilterBtnBg, name: "Active category filter button text on active button background", minContrast: 4.5 },
+    { fg: "var(--text-muted)", bg: "var(--bg-primary)", name: "Forensic Obsidian: text-muted on bg-primary", minContrast: 4.5 },
+    { fg: "var(--text-muted)", bg: "var(--bg-secondary)", name: "Forensic Obsidian: text-muted on bg-secondary", minContrast: 4.5 },
+    { fg: "var(--text-secondary)", bg: "var(--bg-primary)", name: "Forensic Obsidian: text-secondary on bg-primary", minContrast: 4.5 },
+    { fg: "var(--text-primary)", bg: "var(--bg-primary)", name: "Forensic Obsidian: text-primary on bg-primary", minContrast: 4.5 },
+    { fg: "var(--accent-primary)", bg: "var(--bg-primary)", name: "Forensic Obsidian: accent-primary on bg-primary", minContrast: 4.5 },
+    { fg: "#ffffff", bg: "#0369a1", name: "VenueTargetButton selected state (text-white on bg-sky-700)", minContrast: 4.5 },
+    { fg: extractProp(".eyebrow", "color"), bg: "var(--bg-primary)", name: "Obsidian .eyebrow on bg-primary", minContrast: 4.5 },
+    { fg: extractProp(".section-header h3", "color"), bg: "var(--bg-primary)", name: "Obsidian .section-header h3 on bg-primary", minContrast: 4.5 },
+    { fg: extractProp(".source-title-link:hover", "color"), bg: "#ffffff", name: "Sources table .source-title-link:hover on white", minContrast: 4.5 },
   ];
 
   for (const pair of contrastPairs) {
@@ -279,7 +518,6 @@ test("verifies WCAG 2.1 AA color contrast compliance across dark palette pairs",
 test("verifies person page code review fixes for focus-visible, tab count sync, and empty criteria state", async () => {
   const globalsCss = await readFile(path.join(root, "app/globals.css"), "utf8");
   const inclusionBadgeSource = await readFile(path.join(root, "components/rewind/InclusionBadge.tsx"), "utf8");
-  const workspaceTabsSource = await readFile(path.join(root, "components/rewind/PersonWorkspaceTabs.tsx"), "utf8");
   const personPageSource = await readFile(path.join(root, "app/person/[slug]/page.tsx"), "utf8");
 
   // 1. Focus-visible CSS styles
@@ -293,13 +531,80 @@ test("verifies person page code review fixes for focus-visible, tab count sync, 
   assert.match(inclusionBadgeSource, /Formal inclusion rationale under REWiND historical indexing standards has not yet been documented for this profile/);
   assert.doesNotMatch(inclusionBadgeSource, /Central nexus to documented historical and diplomatic events/);
 
-  // 3. PersonWorkspaceTabs rolesCount and milestonesCount reuse and role="status"
-  assert.match(workspaceTabsSource, /const rolesCount = roles\.length \|\| person\.career\?\.length \|\| 0;/);
-  assert.match(workspaceTabsSource, /const milestonesCount = \(milestones\.length \|\| 0\) \+ \(person\.awards\?\.length \|\| 0\);/);
-  assert.match(workspaceTabsSource, /<div className="sr-only" role="status" aria-live="polite" aria-atomic="true">/);
+  // 3. PersonWorkspaceTabs rendered rolesCount de-duplication, badge count, and live region
+  const { PersonWorkspaceTabs } = await vite.ssrLoadModule("/components/rewind/PersonWorkspaceTabs.tsx");
+  const samplePersonForTabs = {
+    id: "test-person",
+    slug: "test-person",
+    name: "Test Leader",
+    career: [
+      { id: "c1", positionTitle: "Ambassador to the UN" }, // Distinct career title -> counted
+      { id: "c2", positionTitle: "  MINISTER OF FOREIGN AFFAIRS  " }, // Matching title with casing/whitespace -> not counted
+      { id: "c3", positionTitle: "   " }, // Empty title -> not counted
+    ],
+    awards: [{ id: "aw-1", title: "Honorary Medal" }],
+  };
+  const sampleRoles = [
+    {
+      id: "r1",
+      personId: "test-person",
+      title: "Minister of Foreign Affairs",
+      category: "cabinet",
+      country: "United States",
+      startDate: "1990-01-01",
+      confidence: "confirmed",
+    },
+  ];
+  const sampleMilestones = [
+    {
+      id: "m1",
+      personId: "test-person",
+      title: "Sworn In",
+      date: "1990-01-01",
+    },
+  ];
+
+  const tabsHtml = renderToStaticMarkup(
+    React.createElement(PersonWorkspaceTabs, {
+      person: samplePersonForTabs,
+      records: [],
+      roles: sampleRoles,
+      milestones: sampleMilestones,
+      years: [],
+    })
+  );
+
+  assert.match(
+    tabsHtml,
+    /id="tab-roles"[^>]*>(?:(?!<\/button>)[\s\S])*?<span class="tab-count-badge">2<\/span>/,
+    "Displayed role count must be 2 (1 official role + 1 distinct career title)"
+  );
+  assert.match(
+    tabsHtml,
+    /id="tab-milestones"[^>]*>(?:(?!<\/button>)[\s\S])*?<span class="tab-count-badge">2<\/span>/,
+    "Displayed milestones count must be 2 (1 milestone + 1 award)"
+  );
+  assert.match(
+    tabsHtml,
+    /<div class="sr-only" role="status" aria-live="polite" aria-atomic="true">/,
+    "Workspace tabs must provide a polite status live region"
+  );
 
   // 4. PersonPage co-attendee loop skips participant if personId matches person.id before slug derivation
   assert.match(personPageSource, /if \(p\.personId === person\.id \|\| p\.personId === person\.slug\) return;/);
+
+  // 5. PersonPage Record Summary replaces gimmicky Evidentiary Accuracy Index and radar beacon
+  assert.match(
+    personPageSource,
+    /<aside className="person-telemetry-card" aria-label="Record summary">[\s\S]*?<span className="telemetry-header-title">Record Summary<\/span>[\s\S]*?Timeline Events[\s\S]*?Locations[\s\S]*?Official Roles[\s\S]*?Milestones/,
+    "PersonPage must render a clean Record Summary card matching the telemetry-card JSX contract"
+  );
+  assert.ok(
+    !personPageSource.includes("EVIDENTIARY ACCURACY INDEX") &&
+    !personPageSource.includes("telemetry-accuracy-gauge") &&
+    !personPageSource.includes("radar-status-beacon"),
+    "PersonPage must not render gimmicky accuracy gauges or radar beacons"
+  );
 });
 
 test("verifies person dossier enhancements for biographical live regions, semantic topic participant links, and focus outlines", async () => {

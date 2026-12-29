@@ -18,6 +18,10 @@ A person qualifies as a **REWiND Subject** (with a dedicated chronological timel
 - **Criteria**: Currently or formerly served as recognized national head of state, prime minister, or premier of a sovereign state or designated autonomous territory.
 - **Auto-Qualification**: **YES** (upon verification of official tenure records).
 
+### 🏛️ Programme: Constitutional Deputies & Parliamentary Presiding Officers (`prog-parliamentary-and-constitutional-leaders`)
+- **Criteria**: Currently or formerly held a recognized constitutional deputy executive mandate (such as Vice President and constitutional President of the Senate), parliamentary presiding office (Speaker of the House/Parliament, Senate President pro tempore), or senior legislative foreign-relations committee chair.
+- **Auto-Qualification**: **YES** (upon verification of official parliamentary or constitutional records).
+
 ### 🕊️ Programme: Senior Diplomats & Negotiators
 - **Criteria**: Principal signatory, special envoy, or chief negotiator in documented bilateral or multilateral peace accords, international treaties, or UN missions.
 - **Auto-Qualification**: **YES** (with primary government/UN documentation).
