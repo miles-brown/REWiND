@@ -1,4 +1,4 @@
-import type { RawEvidenceItem, ExtractedCandidateEvent } from "../types";
+import type { RawEvidenceItem, ExtractedCandidateEvent, SourceFetchResult } from "../types";
 import { processCandidateEvent } from "../pipeline";
 
 export interface HansardDebateRecord {
@@ -12,6 +12,7 @@ export interface HansardDebateRecord {
   column?: string; // "vol 310 cc145-152"
   text: string; // Verbatim speech or parliamentary exchange
   url?: string;
+  fetchResult?: SourceFetchResult;
 }
 
 /**
@@ -27,9 +28,10 @@ export function ingestHansardDebate(rec: HansardDebateRecord) {
     publisher: "UK Parliamentary Hansard",
     sourceType: "official-transcript",
     sourceTier: "tier-a",
-    url: rec.url || "https://hansard.parliament.uk",
+    url: rec.url || rec.fetchResult?.requestedUrl || rec.fetchResult?.url || "https://hansard.parliament.uk",
     rawText: rec.text,
     fetchedAt: new Date().toISOString(),
+    ...(rec.fetchResult ? { fetchResult: rec.fetchResult } : {}),
   };
 
   const venueTitle = `Palace of Westminster — ${rec.chamber}`;

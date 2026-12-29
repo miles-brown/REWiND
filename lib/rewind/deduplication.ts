@@ -36,6 +36,7 @@ export interface CandidateEventInput {
   sourceIds?: string[];
   participants?: Array<{
     personId: string;
+    slug?: string;
     name: string;
     role?: string;
     association?: string;
@@ -57,6 +58,149 @@ export interface VerificationAssessment {
   signals: VerificationSignal[];
   recommendation: string;
   stubAnalysis?: StubAnalysisResult;
+}
+
+const UNKNOWN_PLACE_VALUES = new Set(["", "unknown", "unspecified", "tbd", "n a", "na"]);
+
+const COUNTRY_ALIASES: Record<string, string> = {
+  uk: "united kingdom",
+  gb: "united kingdom",
+  "great britain": "united kingdom",
+  "united kingdom": "united kingdom",
+  "united kingdom of great britain and northern ireland": "united kingdom",
+  us: "united states",
+  usa: "united states",
+  "u s": "united states",
+  "u s a": "united states",
+  "united states": "united states",
+  "united states of america": "united states",
+};
+
+const CLASSIFICATION_PRIORITY: Record<DeduplicationClassification, number> = {
+  "exact-duplicate": 3,
+  "potential-stub-enrichment": 2,
+  "distinct-same-day": 1,
+  "new-independent-record": 0,
+};
+
+function normalizeText(value?: string | null): string {
+  return (value || "")
+    .toLowerCase()
+    .replace(/[^\w\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function normalizeCountry(value?: string | null): string {
+  const norm = normalizeText(value);
+  return COUNTRY_ALIASES[norm] ?? norm;
+}
+
+function hasValidCoordinates(lat?: number | null, lng?: number | null): boolean {
+  return (
+    typeof lat === "number" &&
+    Number.isFinite(lat) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    typeof lng === "number" &&
+    Number.isFinite(lng) &&
+    lng >= -180 &&
+    lng <= 180
+  );
+}
+
+function hasCompatibleCountries(existingCountry?: string | null, candidateCountry?: string | null): boolean {
+  const normExisting = normalizeCountry(existingCountry);
+  const normCandidate = normalizeCountry(candidateCountry);
+  if (UNKNOWN_PLACE_VALUES.has(normExisting) || UNKNOWN_PLACE_VALUES.has(normCandidate)) {
+    return true;
+  }
+  return normExisting === normCandidate;
+}
+
+function hasConflictingVenues(existingVenue?: string | null, candidateVenue?: string | null): boolean {
+  const normExisting = normalizeText(existingVenue);
+  const normCandidate = normalizeText(candidateVenue);
+  if (UNKNOWN_PLACE_VALUES.has(normExisting) || UNKNOWN_PLACE_VALUES.has(normCandidate)) {
+    return false;
+  }
+  if (normExisting === normCandidate) return false;
+  if (normExisting.includes(normCandidate) || normCandidate.includes(normExisting)) return false;
+  return true;
+}
+
+const EXPLICIT_TZ_RE = /(?:Z|[+-]\d{2}:?\d{2})$/i;
+
+function hasConflictingStartTimes(existingStartDate: string, candidateStartDate: string): boolean {
+  const existingHasTime = existingStartDate.includes("T");
+  const candidateHasTime = candidateStartDate.includes("T");
+  if (!existingHasTime || !candidateHasTime) {
+    return false;
+  }
+
+  const existingHasTz = EXPLICIT_TZ_RE.test(existingStartDate.trim());
+  const candidateHasTz = EXPLICIT_TZ_RE.test(candidateStartDate.trim());
+  if (existingHasTz && candidateHasTz) {
+    const existingMs = Date.parse(existingStartDate);
+    const candidateMs = Date.parse(candidateStartDate);
+    if (Number.isFinite(existingMs) && Number.isFinite(candidateMs)) {
+      return existingMs !== candidateMs;
+    }
+  }
+
+  const existingClock = existingStartDate.slice(11, 16);
+  const candidateClock = candidateStartDate.slice(11, 16);
+  return Boolean(existingClock && candidateClock && existingClock !== candidateClock);
+}
+
+function candidateHasParticipantIdentifiers(candidate: CandidateEventInput): boolean {
+  if (candidate.personSlug?.trim()) return true;
+  return (candidate.participants || []).some((p) => Boolean(p.personId?.trim() || p.slug?.trim()));
+}
+
+function hasParticipantOverlap(candidate: CandidateEventInput, existing: EventRecord): boolean {
+  const existingIds = new Set<string>();
+  const existingSlugs = new Set<string>();
+  for (const p of existing.participants || []) {
+    const id = p.personId?.trim();
+    const slug = p.slug?.trim();
+    if (id) existingIds.add(id);
+    if (slug) existingSlugs.add(slug);
+  }
+
+  const candSlug = candidate.personSlug?.trim();
+  if (candSlug && (existingSlugs.has(candSlug) || existingIds.has(candSlug))) {
+    return true;
+  }
+
+  for (const p of candidate.participants || []) {
+    const candPId = p.personId?.trim();
+    const candPSlug = p.slug?.trim();
+    if (candPId && (existingIds.has(candPId) || existingSlugs.has(candPId))) {
+      return true;
+    }
+    if (candPSlug && (existingSlugs.has(candPSlug) || existingIds.has(candPSlug))) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function isBetterAssessment(candidate: VerificationAssessment, current: VerificationAssessment): boolean {
+  const candPriority = CLASSIFICATION_PRIORITY[candidate.classification];
+  const currPriority = CLASSIFICATION_PRIORITY[current.classification];
+  if (candPriority !== currPriority) {
+    return candPriority > currPriority;
+  }
+
+  if (Math.abs(candidate.confidenceScore - current.confidenceScore) > 1e-9) {
+    return candidate.confidenceScore > current.confidenceScore;
+  }
+
+  const candKey = candidate.matchedEventId || candidate.matchedEventSlug || candidate.matchedEventTitle || "";
+  const currKey = current.matchedEventId || current.matchedEventSlug || current.matchedEventTitle || "";
+  return candKey.localeCompare(currKey) < 0;
 }
 
 /**
@@ -84,17 +228,20 @@ export function evaluateEventStubCompleteness(event: EventRecord): StubAnalysisR
   const missingFields: string[] = [];
   let score = 0;
 
-  // 1. Summary quality
-  if (event.summary && event.summary.trim().length >= 80) {
+  // 1. Summary quality (20-79 chars inclusive earns middle tier)
+  const summaryLen = event.summary ? event.summary.trim().length : 0;
+  if (summaryLen >= 80) {
     score += 0.25;
-  } else if (event.summary && event.summary.trim().length > 20) {
+  } else if (summaryLen >= 20) {
     score += 0.15;
   } else {
     missingFields.push("detailed-summary");
   }
 
-  // 2. Venue / place precision
-  if (event.venueName && event.venueName.trim().length > 0 && event.venueName.toLowerCase() !== "unknown") {
+  // 2. Venue / place precision (requires both named venue AND valid physical coordinates)
+  const venueNorm = normalizeText(event.venueName);
+  const hasNamedVenue = !UNKNOWN_PLACE_VALUES.has(venueNorm);
+  if (hasNamedVenue && hasValidCoordinates(event.latitude, event.longitude)) {
     score += 0.25;
   } else {
     missingFields.push("specific-venue");
@@ -107,10 +254,21 @@ export function evaluateEventStubCompleteness(event: EventRecord): StubAnalysisR
     missingFields.push("primary-sources");
   }
 
-  // 4. Participants roster completeness
-  if (event.participants && event.participants.length >= 2) {
-    score += 0.25;
-  } else if (event.participants && event.participants.length === 1) {
+  // 4. Participants roster completeness (full 0.25 requires >= 2 participants with distinct documented capacities)
+  const participants = event.participants || [];
+  if (participants.length >= 2) {
+    const distinctCapacities = new Set(
+      participants
+        .map((p) => normalizeText(p.capacityTitle || p.association))
+        .filter((cap) => cap.length > 0 && cap !== "unknown")
+    );
+    if (distinctCapacities.size >= 2) {
+      score += 0.25;
+    } else {
+      score += 0.15;
+      missingFields.push("participant-capacities");
+    }
+  } else if (participants.length === 1) {
     score += 0.15;
   } else {
     missingFields.push("participant-roster");
@@ -132,11 +290,14 @@ export function evaluateCandidateDuplicateOrStub(
   existingEvents: EventRecord[]
 ): VerificationAssessment {
   const candidateDay = candidate.startDate.slice(0, 10);
-  const candCityNorm = candidate.city.toLowerCase().replace(/[^\w\s]/g, "").trim();
+  const candCityNorm = normalizeText(candidate.city);
+  const filterByParticipant = candidateHasParticipantIdentifiers(candidate);
 
-  // Find all existing records on the exact same calendar date
+  // Scope date-collision check to the candidate's participant(s) when identifiers are supplied
   const sameDayEvents = existingEvents.filter(
-    (e) => e.startDate.slice(0, 10) === candidateDay
+    (e) =>
+      e.startDate.slice(0, 10) === candidateDay &&
+      (!filterByParticipant || hasParticipantOverlap(candidate, e))
   );
 
   if (sameDayEvents.length === 0) {
@@ -149,7 +310,9 @@ export function evaluateCandidateDuplicateOrStub(
           label: "Zero Date Collisions",
           score: 1.0,
           passed: true,
-          rationale: `No existing records found on ${candidateDay}. Safe for independent insertion.`,
+          rationale: filterByParticipant
+            ? `No existing records found for the candidate participant(s) on ${candidateDay}. Safe for independent insertion.`
+            : `No existing records found on ${candidateDay}. Safe for independent insertion.`,
         },
       ],
       recommendation: "Proceed with clean record creation. No duplicate or stub collision detected.",
@@ -157,27 +320,31 @@ export function evaluateCandidateDuplicateOrStub(
   }
 
   let topAssessment: VerificationAssessment | null = null;
-  let highestMatchScore = -1;
 
   for (const existing of sameDayEvents) {
     const signals: VerificationSignal[] = [];
 
-    // 1. Geographic match
-    const existingCityNorm = (existing.city || "").toLowerCase().replace(/[^\w\s]/g, "").trim();
+    // 1. Geographic Alignment (City + Country + Venue conflict check)
+    const existCityNorm = normalizeText(existing.city);
+    const countriesCompatible = hasCompatibleCountries(existing.country, candidate.country);
     const cityMatches =
-      Boolean(existingCityNorm && candCityNorm) &&
-      (existingCityNorm === candCityNorm ||
-        existingCityNorm.includes(candCityNorm) ||
-        candCityNorm.includes(existingCityNorm));
+      Boolean(candCityNorm && existCityNorm && candCityNorm === existCityNorm) &&
+      countriesCompatible;
+    const hasDifferentVenues = hasConflictingVenues(existing.venueName, candidate.venueName);
+    const geoScore = cityMatches && !hasDifferentVenues ? 0.25 : 0.05;
 
     signals.push({
       category: "geographic",
       label: "City / Theatre Alignment",
-      score: cityMatches ? 0.25 : 0.05,
-      passed: cityMatches,
-      rationale: cityMatches
-        ? `Both events share the same theatre (${existing.city}).`
-        : `Events occur in different municipalities (${existing.city} vs ${candidate.city}).`,
+      score: geoScore,
+      passed: cityMatches && !hasDifferentVenues,
+      rationale: !countriesCompatible
+        ? `Events occur in different countries (${existing.country} vs ${candidate.country}).`
+        : !cityMatches
+        ? `Events occur in different municipalities (${existing.city} vs ${candidate.city}).`
+        : hasDifferentVenues
+        ? `Events occur at distinct venues within ${existing.city} (${existing.venueName} vs ${candidate.venueName}).`
+        : `Both events share the same theatre (${existing.city}, ${existing.country}).`,
     });
 
     // 2. Lexical & Subject Overlap
@@ -185,68 +352,87 @@ export function evaluateCandidateDuplicateOrStub(
     const titleSim = calculateTokenSimilarity(candidate.title, existingTitle);
     const summarySim = calculateTokenSimilarity(candidate.summary || "", existing.summary || "");
     const textSim = Math.max(titleSim, summarySim);
+    const lexicalScore = textSim * 0.35;
 
     signals.push({
       category: "lexical",
       label: "Title & Subject Semantic Overlap",
-      score: textSim * 0.35,
+      score: lexicalScore,
       passed: textSim >= 0.40,
       rationale: `Token similarity is ${(textSim * 100).toFixed(1)}% between titles and narrative summaries.`,
     });
 
-    // 3. Stub Analysis of Existing Record
+    // 3. Stub Analysis (informational only — kept separate from identity match ranking)
     const stubResult = evaluateEventStubCompleteness(existing);
     signals.push({
       category: "stub-quality",
       label: "Existing Record Stub Quality",
-      score: 1.0 - stubResult.completenessScore,
+      score: stubResult.completenessScore,
       passed: stubResult.isStub,
       rationale: stubResult.isStub
-        ? `Existing record '${existing.eventName}' is a sparse stub (${(stubResult.completenessScore * 100).toFixed(0)}% complete; missing ${stubResult.missingFields.join(", ")}).`
+        ? `Existing record '${existingTitle}' is a sparse stub (${(stubResult.completenessScore * 100).toFixed(0)}% complete; missing ${stubResult.missingFields.join(", ")}).`
         : `Existing record is fully articulated (${(stubResult.completenessScore * 100).toFixed(0)}% complete).`,
     });
 
-    // 4. Participant Overlap & Capacity
-    const existingPIds = new Set((existing.participants || []).map((p) => p.personId || p.slug).filter(Boolean));
-    const candidatePIds = (candidate.participants || []).map((p) => p.personId).filter(Boolean);
-
-    let participantOverlap = false;
-    if (candidate.personSlug && existingPIds.has(candidate.personSlug)) {
-      participantOverlap = true;
-    } else if (candidatePIds.some((pId) => existingPIds.has(pId))) {
-      participantOverlap = true;
-    }
+    // 4. Participant Overlap & Capacity (retains both personId and slug)
+    const participantOverlap = hasParticipantOverlap(candidate, existing);
+    const participantScore = participantOverlap ? 0.25 : 0.05;
 
     signals.push({
       category: "participant",
       label: "Participant Roster Overlap",
-      score: participantOverlap ? 0.25 : 0.05,
+      score: participantScore,
       passed: participantOverlap,
       rationale: participantOverlap
         ? "Target figure is documented on both records."
         : "Participant rosters appear distinct on this date.",
     });
 
-    // 5. Temporal Session / Time of Day Disambiguation
-    const existingTime = existing.startDate.includes("T") ? existing.startDate.slice(11, 16) : null;
-    const candidateTime = candidate.startDate.includes("T") ? candidate.startDate.slice(11, 16) : null;
-    const hasDifferentTimes = Boolean(existingTime && candidateTime && existingTime !== candidateTime);
+    // 5. Temporal Session Disambiguation (timezone-aware instant comparison for full timestamps)
+    const hasDifferentTimes = hasConflictingStartTimes(existing.startDate, candidate.startDate);
+    const sessionScore = !hasDifferentTimes && !hasDifferentVenues ? 0.15 : 0;
 
-    // Compute Composite Assessment
-    const totalScore = signals.reduce((acc, s) => acc + s.score, 0);
+    signals.push({
+      category: "temporal",
+      label: "Session Time Alignment",
+      score: sessionScore,
+      passed: !hasDifferentTimes,
+      rationale: hasDifferentTimes
+        ? `Start times indicate distinct sessions (${existing.startDate} vs ${candidate.startDate}).`
+        : "No conflicting session start times detected.",
+    });
+
+    // Rank strictly by positive identity evidence; never inflate unrelated stubs
+    const identityMatchScore = geoScore + lexicalScore + participantScore + sessionScore;
 
     let classification: DeduplicationClassification;
     let recommendation: string;
 
-    if (cityMatches && participantOverlap && textSim >= 0.65 && !hasDifferentTimes) {
+    if (
+      cityMatches &&
+      participantOverlap &&
+      textSim >= 0.65 &&
+      !hasDifferentTimes &&
+      !hasDifferentVenues
+    ) {
       classification = "exact-duplicate";
-      recommendation = `Record appears to duplicate existing event '${existing.eventName}'. Do not create a new event; corroborate claims and append sources to the existing record.`;
-    } else if (cityMatches && participantOverlap && stubResult.isStub && textSim >= 0.20) {
+      recommendation = `Record appears to duplicate existing event '${existingTitle}'. Do not create a new event; corroborate claims and append sources to the existing record.`;
+    } else if (
+      cityMatches &&
+      participantOverlap &&
+      stubResult.isStub &&
+      textSim >= 0.20 &&
+      !hasDifferentTimes &&
+      !hasDifferentVenues
+    ) {
       classification = "potential-stub-enrichment";
-      recommendation = `Existing event '${existing.eventName}' is an incomplete stub. Recommend enriching this stub with the candidate's verified sources and details rather than creating a duplicate.`;
-    } else if (participantOverlap && (hasDifferentTimes || textSim < 0.25 || !cityMatches)) {
+      recommendation = `Existing event '${existingTitle}' is an incomplete stub. Recommend enriching this stub with the candidate's verified sources and details rather than creating a duplicate.`;
+    } else if (
+      participantOverlap &&
+      (hasDifferentTimes || hasDifferentVenues || textSim < 0.25 || !cityMatches)
+    ) {
       classification = "distinct-same-day";
-      recommendation = `Target figure has an existing event on ${candidateDay}, but evidence indicates a distinct appearance (different session, agenda, or location). Proceed with creation using collision-safe suffix.`;
+      recommendation = `Target figure has an existing event on ${candidateDay}, but evidence indicates a distinct appearance (different session, agenda, venue, or location). Proceed with creation using collision-safe suffix.`;
     } else {
       classification = "distinct-same-day";
       recommendation = `Disjoint agendas detected on ${candidateDay}. Proceed as independent milestone.`;
@@ -254,17 +440,16 @@ export function evaluateCandidateDuplicateOrStub(
 
     const assessment: VerificationAssessment = {
       classification,
-      confidenceScore: Math.min(1.0, totalScore),
+      confidenceScore: Math.min(1.0, identityMatchScore),
       matchedEventId: existing.id,
       matchedEventSlug: existing.slug,
-      matchedEventTitle: existing.eventName || (existing as { title?: string }).title,
+      matchedEventTitle: existingTitle,
       signals,
       recommendation,
       stubAnalysis: stubResult,
     };
 
-    if (totalScore > highestMatchScore) {
-      highestMatchScore = totalScore;
+    if (!topAssessment || isBetterAssessment(assessment, topAssessment)) {
       topAssessment = assessment;
     }
   }

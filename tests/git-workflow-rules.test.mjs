@@ -254,5 +254,6 @@ test("validates CI workflow configuration triggers on PR edited events and sets 
   assert.ok(aiReviewYml.includes("fetch-depth: 0"), "ai-code-review.yml must set fetch-depth: 0");
 
   const geminiYml = fs.readFileSync(path.join(root, ".github/workflows/gemini-pr-review.yml"), "utf-8");
-  assert.ok(geminiYml.includes("edited"), "gemini-pr-review.yml must trigger on pull_request edited");
+  assert.ok(geminiYml.includes("workflow_dispatch"), "gemini-pr-review.yml must be manual workflow_dispatch only");
+  assert.ok(!/^\s*pull_request\s*:/m.test(geminiYml), "gemini-pr-review.yml must not auto-trigger on pull_request events");
 });

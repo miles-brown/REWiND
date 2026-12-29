@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ArrowRight, CalendarClock, CheckCircle2, CircleDashed, ExternalLink, FileText, MapPin, UsersRound } from "lucide-react";
-import { getEventBySlug, getAdjacentEvents, getSourcesByIds, formatTimelineDate, isStandardIsoDate, evaluateQueryResult, formatEventVenue, sortParticipantsByPrecedence, isRemoteParticipant, formatRemoteAppearanceLabel } from "@/lib/rewind";
+import { getEventBySlug, getAdjacentEvents, getSourcesByIds, formatTimelineDate, isStandardIsoDate, evaluateQueryResult, sortParticipantsByPrecedence, isRemoteParticipant, formatRemoteAppearanceLabel } from "@/lib/rewind";
+import { formatEventVenue, resolveEventDisplayLocation } from "@/lib/rewind/utils";
 import { MapGraphic } from "@/components/rewind/MapGraphic";
 import { EventActions } from "@/components/rewind/EventActions";
 import { TemporalBadge } from "@/components/rewind/TemporalBadge";
@@ -18,7 +19,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
     notFound();
   }
 
-  const { data: event, error, isUnavailable, isNotFound } = evaluateQueryResult(
+  const { data: event, isUnavailable, isNotFound } = evaluateQueryResult(
     await getEventBySlug(slug)
   );
   if (isUnavailable) {
@@ -40,8 +41,8 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
           }}
         >
           <h2>Event record temporarily unavailable</h2>
-          <p style={{ color: "var(--muted, #64748b)", marginTop: "0.5rem" }}>
-            {error}
+          <p style={{ color: "var(--text-muted, #94a3b8)", marginTop: "0.5rem" }}>
+            We are unable to load this event record right now. Please try again later.
           </p>
           <div style={{ marginTop: "1.5rem" }}>
             <Link href="/events" style={{ display: "inline-flex", alignItems: "center", gap: "0.5rem", color: "var(--accent, #60a5fa)", textDecoration: "underline" }}>
@@ -70,7 +71,8 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
     ? (validSources.find((s) => s.id === sourceIds[0]) ?? validSources[0])
     : undefined;
 
-  const participants = event.participants || [];
+  const participants = (event.participants || []).filter((p) => !p.fromMismatchedMerge);
+  const displayLocation = resolveEventDisplayLocation(event);
 
   return (
     <div className="page-shell event-page">
@@ -131,8 +133,13 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
           </div>
           <div>
             <dt><MapPin size={16} /> Location</dt>
-            <dd>{formatEventVenue(event)}</dd>
-            <small>{event.country}</small>
+            <dd>{displayLocation.primaryVenueLabel}</dd>
+            <small>
+              {event.country}
+              {event.locationIsFallback ? " (fallback location — explicit address unavailable)" : ""}
+              {!event.locationIsFallback && event.supplementalLocationUnavailable ? " (supplemental venue/address details unavailable)" : ""}
+              {displayLocation.linkedVenueLabel ? ` · Linked venue: ${displayLocation.linkedVenueLabel}` : ""}
+            </small>
           </div>
           <div>
             <dt><UsersRound size={16} /> Participants</dt>
@@ -158,13 +165,34 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
           <section>
             <span className="eyebrow">LOCATION</span>
             <h2>Documented position</h2>
-            <ErrorBoundary sectionName="Map Graphic">
-              <MapGraphic events={[event]} selected={event.id} />
-            </ErrorBoundary>
-            <p className="precision-note">
-              Coordinates represent the {event.locationPrecision || "venue"} supported by the evidence.
-              They are not a claim of exact movement within the surrounding period.
-            </p>
+            {event.latitude == null || event.longitude == null ? (
+              <p className="precision-note" role="status">
+                {event.locationIsFallback
+                  ? `Fallback location displayed (${displayLocation.primaryVenueLabel}). Coordinates are withheld because the explicit address record could not be loaded.`
+                  : `Documented position: ${displayLocation.primaryVenueLabel}. Map coordinates are not yet recorded for this event.`}
+              </p>
+            ) : (
+              <>
+                <ErrorBoundary sectionName="Map Graphic">
+                  <MapGraphic
+                    events={[
+                      displayLocation.primaryVenueLabel !== formatEventVenue(event)
+                        ? { ...event, venueName: displayLocation.primaryVenueLabel, subvenue: undefined }
+                        : event,
+                    ]}
+                    selected={event.id}
+                  />
+                </ErrorBoundary>
+                <p className="precision-note">
+                  {event.locationIsFallback
+                    ? `Coordinates represent the fallback ${event.locationPrecision || "venue"} (${displayLocation.primaryVenueLabel}) because the explicit address record could not be loaded.`
+                    : event.supplementalLocationUnavailable
+                      ? `Supplemental venue or address metadata could not be loaded; coordinates represent the available ${event.locationPrecision || "location"} (${displayLocation.primaryVenueLabel}).`
+                      : `Coordinates represent the ${event.locationPrecision || "venue"} supported by the evidence.`}
+                  {" "}They are not a claim of exact movement within the surrounding period.
+                </p>
+              </>
+            )}
           </section>
 
           <section>
@@ -266,7 +294,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
                   <dd>{source.accessedDate || "Archived"}</dd>
                 </div>
               </dl>
-              {source.url && (
+              {source.url && /^https?:\/\//i.test(source.url) && (
                 <a href={source.url} target="_blank" rel="noreferrer">
                   Open original record <ExternalLink />
                 </a>

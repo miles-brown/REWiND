@@ -91,19 +91,26 @@ export const organisations = pgTable("organisations", {
   name: text("name").notNull(),
   category: text("category").notNull(), // government, international-body, legislative, media
   country: text("country"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
-export const personRoles = pgTable("person_roles", {
-  id: serial("id").primaryKey(),
-  personId: text("person_id")
-    .references(() => people.id, { onDelete: "cascade" })
-    .notNull(),
-  title: text("title").notNull(),
-  organisationId: text("organisation_id").references(() => organisations.id),
-  startDate: text("start_date"),
-  endDate: text("end_date"),
-  isCurrent: boolean("is_current").default(false).notNull(),
-});
+export const personRoles = pgTable(
+  "person_roles",
+  {
+    id: serial("id").primaryKey(),
+    personId: text("person_id")
+      .references(() => people.id, { onDelete: "cascade" })
+      .notNull(),
+    title: text("title").notNull(),
+    organisationId: text("organisation_id").references(() => organisations.id),
+    startDate: text("start_date"),
+    endDate: text("end_date"),
+    isCurrent: boolean("is_current").default(false).notNull(),
+  },
+  (t) => [
+    uniqueIndex("idx_person_roles_identity").on(t.personId, t.title, sql`COALESCE(${t.startDate}, '')`),
+  ]
+);
 
 // ==========================================
 // 2. Gazetteer & Places
@@ -318,6 +325,12 @@ export const sources = pgTable("sources", {
   author: text("author"),
   publicationDate: text("publication_date"),
   trustScore: doublePrecision("trust_score").default(1.0).notNull(),
+  sourceLevel: text("source_level"),
+  independenceStatus: text("independence_status"),
+  derivedFromSourceId: text("derived_from_source_id"),
+  sourceQuality: text("source_quality"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
 export const sourceFetches = pgTable("source_fetches", {
@@ -326,10 +339,12 @@ export const sourceFetches = pgTable("source_fetches", {
     .references(() => sources.id, { onDelete: "cascade" })
     .notNull(),
   url: text("url").notNull(),
+  requestedUrl: text("requested_url"),
   sha256: text("sha256").notNull(),
   httpStatus: integer("http_status"),
   rawContent: text("raw_content"),
   contentType: text("content_type"),
+  fetchProvenance: text("fetch_provenance").default("legacy-unverified").notNull(),
   fetchedAt: timestamp("fetched_at").defaultNow().notNull(),
 });
 
@@ -342,6 +357,8 @@ export const eventSources = pgTable("event_sources", {
     .references(() => sources.id, { onDelete: "cascade" })
     .notNull(),
   isPrimary: boolean("is_primary").default(true).notNull(),
+  verificationEligible: boolean("verification_eligible").default(false).notNull(),
+  verificationRejectionReason: text("verification_rejection_reason"),
 });
 
 export const claims = pgTable("claims", {
@@ -359,9 +376,13 @@ export const claims = pgTable("claims", {
   confidence: text("confidence").default("limited").notNull(), // limited, confirmed, reported, disputed, contradicted
   claimStatus: text("claim_status").default("PROVISIONAL").notNull(),
   epistemicClass: text("epistemic_class").default("unknown").notNull(),
+  legalStatus: text("legal_status"),
+  isAttributedOnly: boolean("is_attributed_only").default(false),
+  attributionSpeakerId: text("attribution_speaker_id").references(() => people.id),
   supportingExcerpt: text("supporting_excerpt"),
   contradictsClaimId: text("contradicts_claim_id"),
   contestationNotes: text("contestation_notes"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
 export const claimEvidence = pgTable("claim_evidence", {
@@ -392,6 +413,7 @@ export const quotes = pgTable("quotes", {
   language: text("language").default("en").notNull(),
   sourceId: text("source_id").references(() => sources.id),
   timestampInMedia: text("timestamp_in_media"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
 export const mediaAssets = pgTable("media_assets", {
@@ -405,6 +427,7 @@ export const mediaAssets = pgTable("media_assets", {
   caption: text("caption"),
   sourceId: text("source_id").references(() => sources.id),
   durationSeconds: integer("duration_seconds"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
 // ==========================================
@@ -467,6 +490,10 @@ export const personMilestones = pgTable(
     description: text("description"),
     metricOrStat: text("metric_or_stat"),
     sourceId: text("source_id").references(() => sources.id),
+    recordStatus: text("record_status").default("active").notNull(),
+    supersededById: integer("superseded_by_id").references((): AnyPgColumn => personMilestones.id),
+    supersededAt: timestamp("superseded_at", { withTimezone: true }),
+    correctionReason: text("correction_reason"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (t) => [
@@ -493,6 +520,8 @@ export const eventTopics = pgTable("event_topics", {
   topicId: text("topic_id")
     .references(() => topics.id, { onDelete: "cascade" })
     .notNull(),
+  relationshipType: text("relationship_type").default("primary-topic").notNull(),
+  relevance: doublePrecision("relevance").default(1.0).notNull(),
 });
 
 // ==========================================
@@ -512,9 +541,9 @@ export const personEducation = pgTable("person_education", {
   subject: text("subject"),
   degree: text("degree"),
   honours: text("honours"),
-  completedStatus: text("completed_status").default("completed"),
+  completedStatus: text("completed_status").default("completed").notNull(),
   sourceId: text("source_id").references(() => sources.id),
-  createdAt: timestamp("created_at").defaultNow().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
 export const personCareer = pgTable("person_career", {
@@ -522,7 +551,7 @@ export const personCareer = pgTable("person_career", {
   personId: text("person_id")
     .references(() => people.id, { onDelete: "cascade" })
     .notNull(),
-  organisationName: text("organisation_name"),
+  organisationName: text("organisation_name").notNull(),
   positionTitle: text("position_title").notNull(),
   occupationCategory: text("occupation_category"),
   startDate: text("start_date"),
@@ -534,7 +563,7 @@ export const personCareer = pgTable("person_career", {
   notes: text("notes"),
   isCurrent: boolean("is_current").default(false),
   sourceId: text("source_id").references(() => sources.id),
-  createdAt: timestamp("created_at").defaultNow().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
 export const personAwards = pgTable("person_awards", {
@@ -543,13 +572,13 @@ export const personAwards = pgTable("person_awards", {
     .references(() => people.id, { onDelete: "cascade" })
     .notNull(),
   awardName: text("award_name").notNull(),
-  awardingBody: text("awarding_body"),
+  awardingBody: text("awarding_body").notNull(),
   category: text("category"),
   awardYear: integer("award_year"),
-  result: text("result").default("winner"),
+  result: text("result").default("winner").notNull(),
   citationReason: text("citation_reason"),
   sourceId: text("source_id").references(() => sources.id),
-  createdAt: timestamp("created_at").defaultNow().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
 export const personWorks = pgTable("person_works", {
@@ -563,7 +592,7 @@ export const personWorks = pgTable("person_works", {
   publisherOrVenue: text("publisher_or_venue"),
   significanceNote: text("significance_note"),
   sourceId: text("source_id").references(() => sources.id),
-  createdAt: timestamp("created_at").defaultNow().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
 export const personStays = pgTable("person_stays", {

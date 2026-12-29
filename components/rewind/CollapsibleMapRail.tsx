@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Compass,
   MapPin,
@@ -60,8 +60,13 @@ export function CollapsibleMapRail({
 }: CollapsibleMapRailProps) {
   const isVenueMode = mode === "venues";
   const [uncontrolledCollapsed, setUncontrolledCollapsed] = useState(defaultCollapsed);
+  const [isMapFullscreen, setIsMapFullscreen] = useState(false);
   const isControlled = collapsed !== undefined;
   const isCollapsed = isControlled ? collapsed : uncontrolledCollapsed;
+  const railRef = useRef<HTMLElement | null>(null);
+  const expandBtnRef = useRef<HTMLButtonElement | null>(null);
+  const collapseBtnRef = useRef<HTMLButtonElement | null>(null);
+  const pendingFocusRef = useRef<"expand" | "collapse" | null>(null);
 
   const toggleCollapse = useCallback(() => {
     const next = !isCollapsed;
@@ -70,6 +75,26 @@ export function CollapsibleMapRail({
     }
     onCollapseChange?.(next);
   }, [isCollapsed, isControlled, onCollapseChange]);
+
+  const handleToggleClick = useCallback(
+    (source: "expand" | "collapse") => {
+      pendingFocusRef.current = source === "collapse" ? "expand" : "collapse";
+      toggleCollapse();
+    },
+    [toggleCollapse]
+  );
+
+  useEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending) return;
+    if (isCollapsed && pending === "expand") {
+      expandBtnRef.current?.focus();
+      pendingFocusRef.current = null;
+    } else if (!isCollapsed && pending === "collapse") {
+      collapseBtnRef.current?.focus();
+      pendingFocusRef.current = null;
+    }
+  }, [isCollapsed]);
 
   // Global keyboard shortcut: 'm' or 'M' toggles map rail
   useEffect(() => {
@@ -86,13 +111,16 @@ export function CollapsibleMapRail({
       if (e.key === "m" || e.key === "M") {
         if (!e.ctrlKey && !e.metaKey && !e.altKey) {
           e.preventDefault();
+          if (railRef.current?.contains(document.activeElement)) {
+            pendingFocusRef.current = isCollapsed ? "collapse" : "expand";
+          }
           toggleCollapse();
         }
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [enableHotkey, toggleCollapse]);
+  }, [enableHotkey, isCollapsed, toggleCollapse]);
 
   const activePoint = isVenueMode ? currentVenue : currentEvent;
   const activeCity = activePoint?.city || "Worldwide";
@@ -102,20 +130,22 @@ export function CollapsibleMapRail({
 
   return (
     <aside
+      ref={railRef}
       id="geospatial-workstation-rail"
       className={`workstation-map-rail transition-all duration-300 ease-in-out ${
         isCollapsed ? "is-collapsed" : "is-expanded"
-      } ${className}`}
+      } ${isMapFullscreen ? "has-expanded-map" : ""} ${className}`}
       aria-label="Geospatial Map & Telemetry Rail"
       data-expanded={!isCollapsed}
     >
-      {isCollapsed ? (
+      {isCollapsed && (
         /* MINIMIZED RAIL (64px) */
         <div className="rail-minimized-strip" role="region" aria-label="Minimized Map Rail">
           <button
+            ref={expandBtnRef}
             type="button"
             className="rail-toggle-btn expand-btn"
-            onClick={toggleCollapse}
+            onClick={() => handleToggleClick("expand")}
             aria-label="Expand map rail (Hotkey: M)"
             title="Expand map rail (Hotkey: M)"
           >
@@ -124,7 +154,6 @@ export function CollapsibleMapRail({
           </button>
 
           <div className="rail-minimized-indicators" aria-hidden="true">
-            <span className="radar-pulse-dot" />
             <Compass size={16} className="compass-icon text-sky-400" />
             <div className="vertical-label">
               <span>{activeCity}</span>
@@ -137,85 +166,92 @@ export function CollapsibleMapRail({
           <button
             type="button"
             className="rail-quick-expand-pill"
-            onClick={toggleCollapse}
+            onClick={() => handleToggleClick("expand")}
             aria-label="Open Map Stage"
           >
             <Maximize2 size={12} />
             <span>MAP</span>
           </button>
         </div>
-      ) : (
-        /* EXPANDED WORKSTATION RAIL (40% desktop) */
-        <div className="rail-expanded-container">
-          <div className="rail-header-bar">
-            <div className="rail-telemetry-header">
-              <div className="telemetry-city-row">
-                <MapPin size={14} className="text-sky-400" />
-                <span className="telemetry-city font-semibold">{activeCity}</span>
-                {activeCountry && (
-                  <span className="telemetry-country text-slate-400">· {activeCountry}</span>
-                )}
+      )}
+
+      {/* EXPANDED WORKSTATION RAIL (40% desktop) — kept mounted to preserve WebGL context & camera state */}
+      <div
+        className="rail-expanded-container"
+        hidden={isCollapsed}
+        aria-hidden={isCollapsed}
+      >
+        <div className="rail-header-bar">
+          <div className="rail-telemetry-header">
+            <div className="telemetry-city-row">
+              <MapPin size={14} className="text-sky-400" />
+              <span className="telemetry-city font-semibold">{activeCity}</span>
+              {activeCountry && (
+                <span className="telemetry-country text-slate-400">· {activeCountry}</span>
+              )}
+            </div>
+            {activeLat && activeLng && (
+              <div className="telemetry-coords-row font-mono text-xs text-slate-400">
+                <span>LAT {activeLat}°</span>
+                <span>LNG {activeLng}°</span>
+                {!isVenueMode && progress > 0 && <span className="text-sky-400">· {progress}%</span>}
               </div>
-              {activeLat && activeLng && (
-                <div className="telemetry-coords-row font-mono text-xs text-slate-400">
-                  <span>LAT {activeLat}°</span>
-                  <span>LNG {activeLng}°</span>
-                  {!isVenueMode && progress > 0 && <span className="text-sky-400">· {progress}%</span>}
-                </div>
-              )}
-            </div>
-
-            <div className="rail-header-actions">
-              {!isVenueMode && activeStay && (
-                <span
-                  className="rail-stay-badge"
-                  title={`Base of Operations: ${activeStay.stayName || activeStay.venueName}`}
-                >
-                  <span aria-hidden="true">🏨 </span>
-                  <span className="truncate max-w-[120px]">
-                    {activeStay.stayName || activeStay.venueName}
-                  </span>
-                </span>
-              )}
-
-              <button
-                type="button"
-                className="rail-toggle-btn collapse-btn"
-                onClick={toggleCollapse}
-                aria-label="Minimize map to 64px rail (Hotkey: M)"
-                title="Minimize map to 64px rail (Hotkey: M)"
-              >
-                <PanelLeftClose size={16} />
-                <span className="btn-text text-xs">Minimize</span>
-              </button>
-            </div>
+            )}
           </div>
 
-          {!isVenueMode && activeJourney?.isJourney && (
-            <div className="rail-active-journey-banner" title={activeJourney.description}>
-              <Navigation size={13} className="text-amber-400 shrink-0" />
-              <span className="truncate">
-                {activeJourney.label}: {activeJourney.originCity} → {activeJourney.destinationCity}
+          <div className="rail-header-actions">
+            {!isVenueMode && activeStay && (
+              <span
+                className="rail-stay-badge"
+                title={`Base of Operations: ${activeStay.stayName || activeStay.venueName}`}
+              >
+                <span aria-hidden="true">🏨 </span>
+                <span className="truncate max-w-[120px]">
+                  {activeStay.stayName || activeStay.venueName}
+                </span>
               </span>
-              <span className="font-mono text-xs ml-auto shrink-0 text-amber-300">
-                {activeJourney.formattedDistance}
-              </span>
-            </div>
-          )}
+            )}
 
-          <div className="rail-map-stage-wrapper">
-            <MapGraphic
-              mode={mode}
-              events={isVenueMode ? [] : events}
-              allEvents={isVenueMode ? undefined : allEvents}
-              venues={isVenueMode ? venues : undefined}
-              currentIndex={currentIndex}
-              selected={selected}
-              onSelect={onSelect}
-            />
+            <button
+              ref={collapseBtnRef}
+              type="button"
+              className="rail-toggle-btn collapse-btn"
+              onClick={() => handleToggleClick("collapse")}
+              aria-label="Minimize map to 64px rail (Hotkey: M)"
+              title="Minimize map to 64px rail (Hotkey: M)"
+            >
+              <PanelLeftClose size={16} />
+              <span className="btn-text text-xs">Minimize</span>
+            </button>
           </div>
         </div>
-      )}
+
+        {!isVenueMode && activeJourney?.isJourney && (
+          <div className="rail-active-journey-banner" title={activeJourney.description}>
+            <Navigation size={13} className="text-amber-400 shrink-0" />
+            <span className="truncate">
+              {activeJourney.label}: {activeJourney.originCity} → {activeJourney.destinationCity}
+            </span>
+            <span className="font-mono text-xs ml-auto shrink-0 text-amber-300">
+              {activeJourney.formattedDistance}
+            </span>
+          </div>
+        )}
+
+        <div className="rail-map-stage-wrapper">
+          <MapGraphic
+            mode={mode}
+            events={isVenueMode ? [] : events}
+            allEvents={isVenueMode ? undefined : allEvents}
+            venues={isVenueMode ? venues : undefined}
+            currentIndex={currentIndex}
+            selected={selected}
+            onSelect={onSelect}
+            visible={!isCollapsed}
+            onExpandedChange={setIsMapFullscreen}
+          />
+        </div>
+      </div>
     </aside>
   );
 }

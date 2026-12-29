@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   AlertCircle,
   Building,
@@ -12,8 +12,48 @@ import {
   Video,
   X,
 } from "lucide-react";
-import type { AttendanceMode, Confidence, Participant, ParticipantProminence, RemoteConnectionType } from "@/lib/rewind/types";
+import type {
+  AttendanceMode,
+  Confidence,
+  Participant,
+  ParticipantProminence,
+  RemoteConnectionType,
+} from "@/lib/rewind/types";
 import { STANDARD_CAPACITIES } from "@/lib/rewind/types";
+
+const VALID_ATTENDANCE_MODES = new Set<AttendanceMode>([
+  "physical",
+  "remote-live",
+  "remote-recorded",
+  "telephone",
+  "written",
+  "proxy",
+]);
+
+const VALID_PROMINENCES = new Set<ParticipantProminence>([
+  "central",
+  "featured",
+  "panelist",
+  "participant",
+  "observer",
+]);
+
+const VALID_CONFIDENCES = new Set<Confidence>([
+  "confirmed",
+  "strong",
+  "moderate",
+  "limited",
+  "disputed",
+]);
+
+const VALID_REMOTE_CONNECTION_TYPES = new Set<RemoteConnectionType>([
+  "satellite-feed",
+  "broadcast-link",
+  "video-link",
+  "zoom",
+  "skype",
+  "telephone",
+]);
 
 export interface AddParticipantModalProps {
   eventId?: string;
@@ -34,6 +74,28 @@ export function AddParticipantModal({
   onClose,
   onAddParticipant,
 }: AddParticipantModalProps) {
+  const idPrefix = useId();
+  const titleId = `${idPrefix}-add-participant-title`;
+  const personNameId = `${idPrefix}-person-name`;
+  const personSlugId = `${idPrefix}-person-slug`;
+  const roleId = `${idPrefix}-role`;
+  const associationId = `${idPrefix}-association`;
+  const attendanceModeId = `${idPrefix}-attendance-mode`;
+  const prominenceId = `${idPrefix}-prominence`;
+  const confidenceId = `${idPrefix}-confidence`;
+  const remoteCityId = `${idPrefix}-remote-city`;
+  const remoteCountryId = `${idPrefix}-remote-country`;
+  const remoteVenueId = `${idPrefix}-remote-venue`;
+  const remoteLatitudeId = `${idPrefix}-remote-latitude`;
+  const remoteLongitudeId = `${idPrefix}-remote-longitude`;
+  const remoteConnectionTypeId = `${idPrefix}-remote-connection-type`;
+  const remoteOverlayTextId = `${idPrefix}-remote-overlay-text`;
+  const centralFigureId = `${idPrefix}-central-figure`;
+
+  const modalRef = useRef<HTMLDivElement | null>(null);
+  const initialInputRef = useRef<HTMLInputElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
   const [personName, setPersonName] = useState("");
   const [personId, setPersonId] = useState("");
   const [role, setRole] = useState(""); // Official title/office
@@ -47,10 +109,79 @@ export function AddParticipantModal({
   const [remoteCity, setRemoteCity] = useState("");
   const [remoteCountry, setRemoteCountry] = useState("");
   const [remoteVenue, setRemoteVenue] = useState("");
+  const [remoteLatitude, setRemoteLatitude] = useState("");
+  const [remoteLongitude, setRemoteLongitude] = useState("");
   const [remoteConnectionType, setRemoteConnectionType] = useState<RemoteConnectionType>("satellite-feed");
   const [remoteOverlayText, setRemoteOverlayText] = useState("");
 
   const [validationError, setValidationError] = useState<string | null>(null);
+
+  // Modal focus lifecycle: initial focus, Tab containment, Escape dismissal, and focus restoration
+  useEffect(() => {
+    if (!isOpen) return;
+
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+    const raf = requestAnimationFrame(() => {
+      (initialInputRef.current || modalRef.current)?.focus();
+    });
+
+    const getFocusableElements = (): HTMLElement[] => {
+      const container = modalRef.current;
+      if (!container) return [];
+      const selector = [
+        'a[href]:not([tabindex="-1"])',
+        'button:not([disabled]):not([tabindex="-1"])',
+        'input:not([disabled]):not([tabindex="-1"])',
+        'select:not([disabled]):not([tabindex="-1"])',
+        'textarea:not([disabled]):not([tabindex="-1"])',
+        '[tabindex]:not([tabindex="-1"])',
+      ].join(",");
+      return Array.from(container.querySelectorAll<HTMLElement>(selector)).filter(
+        (el) => el.offsetParent !== null || el === document.activeElement
+      );
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+        return;
+      }
+
+      if (e.key === "Tab") {
+        const focusables = getFocusableElements();
+        if (focusables.length === 0) {
+          e.preventDefault();
+          modalRef.current?.focus();
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement as HTMLElement | null;
+
+        if (e.shiftKey) {
+          if (!active || active === first || !modalRef.current?.contains(active)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (!active || active === last || !modalRef.current?.contains(active)) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      cancelAnimationFrame(raf);
+      document.removeEventListener("keydown", handleKeyDown);
+      previousFocusRef.current?.focus();
+      previousFocusRef.current = null;
+    };
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -97,6 +228,49 @@ export function AddParticipantModal({
       return;
     }
 
+    let remoteLocation: Participant["remoteLocation"] = undefined;
+    if (isRemote) {
+      const trimmedRemoteCity = remoteCity.trim();
+      const trimmedRemoteCountry = remoteCountry.trim();
+      const trimmedRemoteVenue = remoteVenue.trim();
+      const trimmedRemoteLat = remoteLatitude.trim();
+      const trimmedRemoteLng = remoteLongitude.trim();
+      const trimmedRemoteOverlay = remoteOverlayText.trim();
+
+      if (!trimmedRemoteCity || !trimmedRemoteCountry) {
+        setValidationError(
+          "Remote appearances require both an Origin City and Origin Country."
+        );
+        return;
+      }
+
+      const parsedLat = trimmedRemoteLat !== "" ? Number(trimmedRemoteLat) : Number.NaN;
+      const parsedLng = trimmedRemoteLng !== "" ? Number(trimmedRemoteLng) : Number.NaN;
+      if (
+        !Number.isFinite(parsedLat) ||
+        parsedLat < -90 ||
+        parsedLat > 90 ||
+        !Number.isFinite(parsedLng) ||
+        parsedLng < -180 ||
+        parsedLng > 180
+      ) {
+        setValidationError(
+          "Remote appearances require valid Origin Latitude (-90 to 90) and Origin Longitude (-180 to 180)."
+        );
+        return;
+      }
+
+      remoteLocation = {
+        city: trimmedRemoteCity,
+        country: trimmedRemoteCountry,
+        venueName: trimmedRemoteVenue || undefined,
+        latitude: parsedLat,
+        longitude: parsedLng,
+        connectionType: remoteConnectionType,
+        overlayText: trimmedRemoteOverlay || undefined,
+      };
+    }
+
     const newParticipant: Participant = {
       personId: slug,
       slug,
@@ -107,15 +281,7 @@ export function AddParticipantModal({
       presenceConfidence,
       prominence,
       isCentralFigure,
-      remoteLocation: isRemote
-        ? {
-            city: remoteCity.trim() || undefined,
-            country: remoteCountry.trim() || undefined,
-            venueName: remoteVenue.trim() || undefined,
-            connectionType: remoteConnectionType,
-            overlayText: remoteOverlayText.trim() || undefined,
-          }
-        : undefined,
+      remoteLocation,
     };
 
     onAddParticipant(newParticipant);
@@ -127,22 +293,27 @@ export function AddParticipantModal({
       className="participant-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
-      aria-labelledby="add-participant-title"
+      aria-labelledby={titleId}
       data-event-id={eventId}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="participant-modal-content w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-[#0b151e] border border-[#1e293b] rounded-xl shadow-2xl p-6 text-slate-100">
+      <div
+        ref={modalRef}
+        tabIndex={-1}
+        className="participant-modal-content w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-[#0b151e] border border-[#1e293b] rounded-xl shadow-2xl p-6 text-slate-100 focus:outline-none"
+      >
         <div className="flex items-center justify-between pb-4 border-b border-slate-800">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-lg bg-sky-500/10 border border-sky-500/30 flex items-center justify-center text-sky-400">
               <Users size={18} />
             </div>
             <div>
-              <h2 id="add-participant-title" className="text-lg font-bold text-slate-100">
+              <h2 id={titleId} className="text-lg font-bold text-slate-100">
                 Add Participant to Event
               </h2>
-              <p className="text-xs text-slate-400 truncate max-w-md">
-                Document attendee capacity and evidentiary details for &ldquo;{eventName}&rdquo;
-              </p>
+              <p className="text-xs text-slate-400 truncate max-w-md">{eventName}</p>
             </div>
           </div>
           <button
@@ -171,10 +342,12 @@ export function AddParticipantModal({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                <label htmlFor={personNameId} className="block text-xs font-semibold text-slate-300 mb-1">
                   Full Personal Name *
                 </label>
                 <input
+                  ref={initialInputRef}
+                  id={personNameId}
                   type="text"
                   required
                   placeholder="e.g. William J. Clinton"
@@ -185,10 +358,11 @@ export function AddParticipantModal({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                <label htmlFor={personSlugId} className="block text-xs font-semibold text-slate-300 mb-1">
                   Person Slug / ID (Optional)
                 </label>
                 <input
+                  id={personSlugId}
                   type="text"
                   placeholder="e.g. bill-clinton"
                   value={personId}
@@ -212,10 +386,11 @@ export function AddParticipantModal({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                <label htmlFor={roleId} className="block text-xs font-semibold text-slate-300 mb-1">
                   Official Public Office / Title (At Time of Event)
                 </label>
                 <input
+                  id={roleId}
                   type="text"
                   placeholder="e.g. President of the United States"
                   value={role}
@@ -225,10 +400,11 @@ export function AddParticipantModal({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                <label htmlFor={associationId} className="block text-xs font-semibold text-slate-300 mb-1">
                   Event Capacity / Association *
                 </label>
                 <select
+                  id={associationId}
                   value={association}
                   onChange={(e) => setAssociation(e.target.value)}
                   className="w-full px-3 py-2 bg-[#070d12] border border-[#1e293b] rounded-lg text-sm text-slate-100 focus:outline-none focus:border-sky-500"
@@ -260,12 +436,18 @@ export function AddParticipantModal({
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                <label htmlFor={attendanceModeId} className="block text-xs font-semibold text-slate-300 mb-1">
                   Attendance Mode
                 </label>
                 <select
+                  id={attendanceModeId}
                   value={attendanceMode}
-                  onChange={(e) => setAttendanceMode(e.target.value as AttendanceMode)}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    if (VALID_ATTENDANCE_MODES.has(value as AttendanceMode)) {
+                      setAttendanceMode(value as AttendanceMode);
+                    }
+                  }}
                   className="w-full px-3 py-2 bg-[#070d12] border border-[#1e293b] rounded-lg text-sm text-slate-100 focus:outline-none focus:border-sky-500"
                 >
                   <option value="physical">Physical Presence (In-Person)</option>
@@ -278,33 +460,45 @@ export function AddParticipantModal({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                <label htmlFor={prominenceId} className="block text-xs font-semibold text-slate-300 mb-1">
                   Prominence
                 </label>
                 <select
+                  id={prominenceId}
                   value={prominence}
-                  onChange={(e) => setProminence(e.target.value as ParticipantProminence)}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    if (VALID_PROMINENCES.has(value as ParticipantProminence)) {
+                      setProminence(value as ParticipantProminence);
+                    }
+                  }}
                   className="w-full px-3 py-2 bg-[#070d12] border border-[#1e293b] rounded-lg text-sm text-slate-100 focus:outline-none focus:border-sky-500"
                 >
-                  <option value="principal">Principal Figure</option>
-                  <option value="host">Event Host</option>
-                  <option value="keynote">Keynote Speaker</option>
-                  <option value="participant">Participant</option>
-                  <option value="observer">Observer / Dignitary</option>
-                  <option value="remote-contributor">Remote Contributor</option>
+                  <option value="central">Central Figure (Primary Subject / Host)</option>
+                  <option value="featured">Featured Guest / Keynote Speaker</option>
+                  <option value="panelist">Panelist / Secondary Contributor</option>
+                  <option value="participant">Standard Participant</option>
+                  <option value="observer">Observer / Attendant / Witness</option>
                 </select>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                <label htmlFor={confidenceId} className="block text-xs font-semibold text-slate-300 mb-1">
                   Evidentiary Confidence
                 </label>
                 <select
+                  id={confidenceId}
                   value={presenceConfidence}
-                  onChange={(e) => setPresenceConfidence(e.target.value as Confidence)}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    if (VALID_CONFIDENCES.has(value as Confidence)) {
+                      setPresenceConfidence(value as Confidence);
+                    }
+                  }}
                   className="w-full px-3 py-2 bg-[#070d12] border border-[#1e293b] rounded-lg text-sm text-slate-100 focus:outline-none focus:border-sky-500"
                 >
                   <option value="limited">Limited (Uncorroborated / Default)</option>
+                  <option value="moderate">Moderate (Corroborated secondary record)</option>
                   <option value="strong">Strong (Multiple press reports)</option>
                   <option value="confirmed">Confirmed (Official record / footage)</option>
                   <option value="disputed">Disputed (Contradictory evidence)</option>
@@ -321,9 +515,13 @@ export function AddParticipantModal({
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <div>
-                    <label className="block text-[11px] text-slate-300 mb-1">Origin City</label>
+                    <label htmlFor={remoteCityId} className="block text-[11px] text-slate-300 mb-1">
+                      Origin City *
+                    </label>
                     <input
+                      id={remoteCityId}
                       type="text"
+                      required={isRemote}
                       placeholder="e.g. Washington, D.C."
                       value={remoteCity}
                       onChange={(e) => setRemoteCity(e.target.value)}
@@ -332,9 +530,13 @@ export function AddParticipantModal({
                   </div>
 
                   <div>
-                    <label className="block text-[11px] text-slate-300 mb-1">Origin Country</label>
+                    <label htmlFor={remoteCountryId} className="block text-[11px] text-slate-300 mb-1">
+                      Origin Country *
+                    </label>
                     <input
+                      id={remoteCountryId}
                       type="text"
+                      required={isRemote}
                       placeholder="e.g. United States"
                       value={remoteCountry}
                       onChange={(e) => setRemoteCountry(e.target.value)}
@@ -343,8 +545,11 @@ export function AddParticipantModal({
                   </div>
 
                   <div>
-                    <label className="block text-[11px] text-slate-300 mb-1">Remote Studio / Venue</label>
+                    <label htmlFor={remoteVenueId} className="block text-[11px] text-slate-300 mb-1">
+                      Remote Studio / Venue
+                    </label>
                     <input
+                      id={remoteVenueId}
                       type="text"
                       placeholder="e.g. White House Briefing Room"
                       value={remoteVenue}
@@ -356,23 +561,73 @@ export function AddParticipantModal({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
                   <div>
-                    <label className="block text-[11px] text-slate-300 mb-1">Connection Medium</label>
+                    <label htmlFor={remoteLatitudeId} className="block text-[11px] text-slate-300 mb-1">
+                      Origin Latitude * (-90 to 90)
+                    </label>
+                    <input
+                      id={remoteLatitudeId}
+                      type="number"
+                      step="any"
+                      min={-90}
+                      max={90}
+                      required={isRemote}
+                      placeholder="e.g. 38.8977"
+                      value={remoteLatitude}
+                      onChange={(e) => setRemoteLatitude(e.target.value)}
+                      className="w-full px-2.5 py-1.5 bg-[#070d12] border border-slate-700 rounded text-xs font-mono text-slate-100"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor={remoteLongitudeId} className="block text-[11px] text-slate-300 mb-1">
+                      Origin Longitude * (-180 to 180)
+                    </label>
+                    <input
+                      id={remoteLongitudeId}
+                      type="number"
+                      step="any"
+                      min={-180}
+                      max={180}
+                      required={isRemote}
+                      placeholder="e.g. -77.0365"
+                      value={remoteLongitude}
+                      onChange={(e) => setRemoteLongitude(e.target.value)}
+                      className="w-full px-2.5 py-1.5 bg-[#070d12] border border-slate-700 rounded text-xs font-mono text-slate-100"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                  <div>
+                    <label htmlFor={remoteConnectionTypeId} className="block text-[11px] text-slate-300 mb-1">
+                      Connection Medium
+                    </label>
                     <select
+                      id={remoteConnectionTypeId}
                       value={remoteConnectionType}
-                      onChange={(e) => setRemoteConnectionType(e.target.value as RemoteConnectionType)}
+                      onChange={(e) => {
+                        const value = e.target.value;
+                        if (VALID_REMOTE_CONNECTION_TYPES.has(value as RemoteConnectionType)) {
+                          setRemoteConnectionType(value as RemoteConnectionType);
+                        }
+                      }}
                       className="w-full px-2.5 py-1.5 bg-[#070d12] border border-slate-700 rounded text-xs text-slate-100"
                     >
                       <option value="satellite-feed">Live Satellite Feed</option>
-                      <option value="fiber-optic">Fiber Optic Pool Feed</option>
-                      <option value="microwave-relay">Microwave Relay</option>
-                      <option value="isdn-audio">ISDN Audio Line</option>
-                      <option value="digital-stream">Secure Digital Stream</option>
+                      <option value="broadcast-link">Broadcast Pool Link</option>
+                      <option value="video-link">Live Video Link</option>
+                      <option value="zoom">Zoom / Conferencing Stream</option>
+                      <option value="skype">Skype Video / Audio Call</option>
+                      <option value="telephone">Telephone Line</option>
                     </select>
                   </div>
 
                   <div>
-                    <label className="block text-[11px] text-slate-300 mb-1">On-Screen Overlay Text</label>
+                    <label htmlFor={remoteOverlayTextId} className="block text-[11px] text-slate-300 mb-1">
+                      On-Screen Overlay Text
+                    </label>
                     <input
+                      id={remoteOverlayTextId}
                       type="text"
                       placeholder='e.g. "Live via Satellite from Washington"'
                       value={remoteOverlayText}
@@ -387,12 +642,12 @@ export function AddParticipantModal({
             <div className="flex items-center gap-2 pt-2">
               <input
                 type="checkbox"
-                id="central-figure-chk"
+                id={centralFigureId}
                 checked={isCentralFigure}
                 onChange={(e) => setIsCentralFigure(e.target.checked)}
                 className="rounded border-slate-700 text-sky-500 focus:ring-sky-500 h-4 w-4 bg-[#070d12]"
               />
-              <label htmlFor="central-figure-chk" className="text-xs text-slate-300 font-medium">
+              <label htmlFor={centralFigureId} className="text-xs text-slate-300 font-medium">
                 Designate as Primary Subject / Central Figure of Event
               </label>
             </div>

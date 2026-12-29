@@ -7,6 +7,10 @@ import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+// Isolate from any live database: these suites exercise the in-memory store
+delete process.env.DATABASE_URL;
+delete process.env.POSTGRES_URL;
+
 const root = fileURLToPath(new URL("..", import.meta.url));
 const vite = await createServer({
   appType: "custom",
@@ -238,11 +242,11 @@ test("verifies PR #13 follow-up review fixes: event_sources constraint, biograph
   // Fix 4 & 5: Pipeline provisional confidence & alias-aware subject resolution
   const pipelineContent = fs.readFileSync(path.join(root, "lib/ingestion/pipeline.ts"), "utf-8");
   assert.ok(
-    pipelineContent.includes('livePolicy.lane === "provisional"') &&
-      (pipelineContent.includes('source.sourceTier === "tier-c"') || pipelineContent.includes('finalLiveSourceTier === "tier-c"')),
-    "Pipeline must check provisional lane or tier-c source for limited confidence"
+    pipelineContent.includes("liveNewEventVerified") &&
+      pipelineContent.includes("const participantConfidence = liveNewEventVerified ? \"confirmed\" : \"limited\";"),
+    "Pipeline must gate verified vs limited confidence on liveNewEventVerified fetch corroboration"
   );
-  assert.ok(pipelineContent.includes('? "limited"'), "Provisional/tier-c participants must receive limited confidence");
+  assert.ok(pipelineContent.includes(': "limited"'), "Provisional/uncorroborated participants must receive limited confidence");
   assert.ok(pipelineContent.includes("resolveParticipantOrMentionSync"), "Pipeline must support alias-aware sync subject resolution");
   assert.ok(pipelineContent.includes("resolveParticipantOrMentionLive"), "Pipeline must support alias-aware live subject resolution");
 
@@ -380,9 +384,97 @@ test("verifies PR #13 round-4 CodeRabbit and Codex review fixes: stats filtering
   const relPage = fs.readFileSync(path.join(root, "app/relationship/[a]/[b]/page.tsx"), "utf-8");
   assert.ok(relPage.includes('<span className="person-monogram large" aria-hidden="true">'), "Monogram spans must be aria-hidden");
 
-  // 9. Pipeline provisional confidence score, claim confidence, and merge claimsAdded tracking
+  // 9. Pipeline provisional confidence score, claim confidence, and merge claimsAdded tracking (behavioral tests)
+  const cryptoForScores = await import("node:crypto");
+  const { processCandidateEvent: processCandidateForScores } = await vite.ssrLoadModule("/lib/ingestion/pipeline.ts");
+  const { getRelationalStore: getStoreForScores } = await vite.ssrLoadModule("/lib/db/client.ts");
+  const storeForScores = getStoreForScores();
+
+  const makeBaseSource = (id, url, fetchResult) => ({
+    sourceId: id,
+    sourceTitle: `Official Transcript ${id}`,
+    publisher: "United Nations Digital Library",
+    sourceType: "official-transcript",
+    sourceTier: "tier-a",
+    url,
+    rawText: fetchResult?.rawContent || "Official transcript for temporal scoring test.",
+    fetchedAt: "2026-12-19T00:00:00.000Z",
+    ...(fetchResult ? { fetchResult } : {}),
+  });
+  const makeCandidate = (title, startDate, venue = "Palais des Nations") => ({
+    title,
+    eventType: "bilateral-meeting",
+    summary: `${title} summary`,
+    startDate,
+    city: "Geneva",
+    country: "Switzerland",
+    venue,
+    temporalPrecision: "exact-day",
+    participants: [{ name: "Benjamin Netanyahu", role: "principal" }],
+    claims: [
+      {
+        claimType: "presence",
+        statement: `Benjamin Netanyahu attended ${title}`,
+        subjectMention: "Benjamin Netanyahu",
+      },
+    ],
+  });
+
+  // (a) Auto-publish candidate WITHOUT fetch proof -> provisional & 0.5
+  const noProofRes = await processCandidateForScores(
+    makeCandidate("Geneva Unfetched Bilateral Consultations 2024", "2024-06-11"),
+    makeBaseSource("src-tes-noproof", "https://digitallibrary.un.org/record/900001")
+  );
+  assert.equal(noProofRes.lane, "auto-publish");
+  const noProofEvt = storeForScores.events.find((e) => e.id === noProofRes.publishedEventId);
+  assert.ok(noProofEvt);
+  assert.equal(noProofEvt.verificationStatus, "provisional");
+  assert.equal(noProofEvt.confidenceScore, 0.5);
+
+  // (b) Auto-publish candidate WITH corroborating verified-http-fetch -> verified & 0.98
+  const goodBody =
+    "2024-06-12 Geneva Corroborated Bilateral Consultations 2024 at Palais des Nations, Geneva. Benjamin Netanyahu attended.";
+  const goodSha = cryptoForScores.createHash("sha256").update(goodBody, "utf8").digest("hex");
+  const verifiedRes = await processCandidateForScores(
+    makeCandidate("Geneva Corroborated Bilateral Consultations 2024", "2024-06-12"),
+    makeBaseSource("src-tes-verified", "https://digitallibrary.un.org/record/900002", {
+      url: "https://digitallibrary.un.org/record/900002",
+      requestedUrl: "https://digitallibrary.un.org/record/900002",
+      httpStatus: 200,
+      contentType: "text/plain",
+      sha256: goodSha,
+      rawContent: goodBody,
+      fetchedAt: "2026-12-19T00:00:00.000Z",
+      fetchProvenance: "verified-http-fetch",
+    })
+  );
+  assert.equal(verifiedRes.lane, "auto-publish");
+  const verifiedEvt = storeForScores.events.find((e) => e.id === verifiedRes.publishedEventId);
+  assert.ok(verifiedEvt);
+  assert.equal(verifiedEvt.verificationStatus, "verified");
+  assert.equal(verifiedEvt.confidenceScore, 0.98);
+
+  // (c) Candidate WITH contradicting dated fetch -> routed to human-review (not published)
+  const conflictBody =
+    "2023-06-13 Archive entry for a completely different year. Geneva Conflicting Date Consultations.";
+  const conflictSha = cryptoForScores.createHash("sha256").update(conflictBody, "utf8").digest("hex");
+  const conflictRes = await processCandidateForScores(
+    makeCandidate("Geneva Conflicting Date Consultations", "2024-06-13"),
+    makeBaseSource("src-tes-conflict", "https://digitallibrary.un.org/record/900003", {
+      url: "https://digitallibrary.un.org/record/900003",
+      requestedUrl: "https://digitallibrary.un.org/record/900003",
+      httpStatus: 200,
+      contentType: "text/plain",
+      sha256: conflictSha,
+      rawContent: conflictBody,
+      fetchedAt: "2026-12-19T00:00:00.000Z",
+      fetchProvenance: "verified-http-fetch",
+    })
+  );
+  assert.equal(conflictRes.lane, "human-review");
+  assert.equal(conflictRes.publishedEventId, undefined);
+
   const pipelineContent = fs.readFileSync(path.join(root, "lib/ingestion/pipeline.ts"), "utf-8");
-  assert.ok(pipelineContent.includes('confidenceScore: policy.lane === "auto-publish" ? 0.98 : 0.5'), "Pipeline must use 0.5 score for provisional events");
   assert.ok(!pipelineContent.includes('"reported"'), "Pipeline must not use non-standard 'reported' confidence");
   assert.ok(pipelineContent.includes("claimsAdded: livePersistedClaimsAdded"), "Live pipeline merge audit must use persisted claims insert count");
   assert.ok(pipelineContent.includes("claimsAdded: claimsToInsert.length"), "In-memory pipeline merge audit must use deduplicated claims insert count");
@@ -684,7 +776,7 @@ test("verifies PR #13 round-6 review fixes: polymorphic claims, merge participan
   );
   assert.ok(
     pipelineTs.includes('subjectEntityType: subjectId ? "person" : "event"') &&
-    pipelineTs.includes('claimStatus: livePolicy.lane === "auto-publish" ? "ESTABLISHED" : "PROVISIONAL"'),
+    pipelineTs.includes('claimStatus: liveNewEventVerified ? "ESTABLISHED" : "PROVISIONAL"'),
     "pipeline.ts must populate polymorphic subject and epistemic status on claim inserts"
   );
 
@@ -1190,8 +1282,9 @@ test("verifies round-18 Codex review fixes: claims FK matching by ID only, polym
 
   // 3. Fallback event mapping defaults unverified events to 'limited' confidence unless explicit
   assert.ok(
-    eventsTs.includes('e.verificationStatus === "verified" ? "confirmed" : "limited"'),
-    "mapFallbackEvent must default non-verified fallback events to limited confidence"
+    eventsTs.includes('isConfidence(explicitConfidence)') &&
+      eventsTs.includes(': "limited";'),
+    "mapFallbackEvent must default unannotated fallback events to limited confidence"
   );
 
   // Dynamic test of getFallbackEventsResult confidence mapping
@@ -1588,16 +1681,21 @@ test("verifies round-23 Codex review fixes: supporting excerpts preservation, sc
     "lib/evidence-service.ts must preserve candidate supportingExcerpt instead of synthetic boilerplate"
   );
 
-  // 2. Schema-v2 column alignment with PostgreSQL migration
-  assert.ok(schemaV2Ts.includes('fieldOfStudy: text("field_of_study")'), "personEducation must include field_of_study");
-  assert.ok(schemaV2Ts.includes('startYear: text("start_year")'), "personEducation must include start_year");
-  assert.ok(schemaV2Ts.includes('endYear: text("end_year")'), "personEducation must include end_year");
-  assert.ok(schemaV2Ts.includes('roleTitle: text("role_title").notNull()'), "personCareer must include role_title");
-  assert.ok(schemaV2Ts.includes('isCurrent: boolean("is_current")'), "personCareer must include is_current");
-  assert.ok(schemaV2Ts.includes('yearReceived: text("year_received")'), "personAwards must include year_received");
-  assert.ok(schemaV2Ts.includes('citation: text("citation")'), "personAwards must include citation");
-  assert.ok(schemaV2Ts.includes('title: text("title").notNull()'), "personWorks must include title");
-  assert.ok(schemaV2Ts.includes('publicationYear: text("publication_year")'), "personWorks must include publication_year");
+  // 2. Schema-v2 biographical table alignment with canonical live PostgreSQL schema
+  assert.ok(schemaV2Ts.includes('institution: text("institution").notNull()'), "personEducation must include institution");
+  assert.ok(schemaV2Ts.includes('qualification: text("qualification")'), "personEducation must include qualification");
+  assert.ok(schemaV2Ts.includes('degree: text("degree")'), "personEducation must include degree");
+  assert.ok(schemaV2Ts.includes('organisationName: text("organisation_name").notNull()'), "personCareer must include organisation_name");
+  assert.ok(schemaV2Ts.includes('positionTitle: text("position_title").notNull()'), "personCareer must include position_title");
+  assert.ok(schemaV2Ts.includes('isCurrent: boolean("is_current").default(false)'), "personCareer must include is_current");
+  assert.ok(schemaV2Ts.includes('awardName: text("award_name").notNull()'), "personAwards must include award_name");
+  assert.ok(schemaV2Ts.includes('awardingBody: text("awarding_body").notNull()'), "personAwards must include awarding_body");
+  assert.ok(schemaV2Ts.includes('awardYear: integer("award_year")'), "personAwards must include award_year");
+  assert.ok(schemaV2Ts.includes('citationReason: text("citation_reason")'), "personAwards must include citation_reason");
+  assert.ok(schemaV2Ts.includes('workTitle: text("work_title").notNull()'), "personWorks must include work_title");
+  assert.ok(schemaV2Ts.includes('workType: text("work_type").notNull()'), "personWorks must include work_type");
+  assert.ok(schemaV2Ts.includes('releaseDate: text("release_date")'), "personWorks must include release_date");
+  assert.ok(schemaV2Ts.includes('publisherOrVenue: text("publisher_or_venue")'), "personWorks must include publisher_or_venue");
 
   // 3. Location precision derivation
   assert.equal(typeof eventsModule.deriveLocationPrecision, "function");

@@ -1,14 +1,14 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import { Users } from "lucide-react";
-import { getPeopleWithStatus } from "@/lib/rewind";
+import { getAllEventsWithStatus, getPeopleWithStatus } from "@/lib/rewind";
 import { eventsCorpus } from "@/data/seeds/events-corpus";
 import { PeopleDirectory } from "@/components/rewind/PeopleDirectory";
 
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Documented People Directory — REWIND Evidence Atlas",
+  title: "People — REWIND Evidence Atlas",
   description: "Historical figures, diplomats, sovereigns, and key actors documented across the REWIND forensic evidence corpus.",
 };
 
@@ -50,14 +50,29 @@ function PeopleDirectoryLoading() {
 }
 
 export default async function PeoplePage() {
-  const { data: people, error } = await getPeopleWithStatus();
+  const [{ data: people, error }, eventsResult] = await Promise.all([
+    getPeopleWithStatus(),
+    getAllEventsWithStatus(),
+  ]);
 
-  // Precompute event participation count per person
+  // Precompute event participation count per person from live published non-retracted events
   const eventCounts: Record<string, number> = {};
-  for (const e of eventsCorpus) {
+  const countSource =
+    !eventsResult.error && eventsResult.data.length > 0
+      ? eventsResult.data
+      : process.env.NODE_ENV === "production"
+        ? []
+        : eventsCorpus.filter((e) => (e.verificationStatus as string) !== "retracted");
+
+  for (const e of countSource) {
     for (const part of e.participants || []) {
+      if ((part as { fromMismatchedMerge?: boolean }).fromMismatchedMerge) continue;
       if (part.personId) {
         eventCounts[part.personId] = (eventCounts[part.personId] || 0) + 1;
+      }
+      if ((part as { slug?: string }).slug && (part as { slug?: string }).slug !== part.personId) {
+        const s = (part as { slug: string }).slug;
+        eventCounts[s] = (eventCounts[s] || 0) + 1;
       }
     }
   }
@@ -65,11 +80,10 @@ export default async function PeoplePage() {
   return (
     <div className="page-shell">
       <header className="page-hero" style={{ marginBottom: "2rem" }}>
-        <span className="eyebrow">HISTORICAL FIGURES DIRECTORY</span>
-        <h1>Lives in the Record</h1>
+        <span className="eyebrow">PEOPLE DIRECTORY</span>
+        <h1>People</h1>
         <p>
-          Monitored historical actors, heads of state, diplomats, and royalty linked through primary dated evidence,
-          co-attendance rosters, and jurisdictional mandates.
+          Historical figures, diplomats, heads of state, and key actors documented across primary dated evidence.
         </p>
       </header>
 

@@ -40,8 +40,8 @@ graph TD
 
 | Outcome | Trigger Conditions | Engine Recommendation |
 | :--- | :--- | :--- |
-| **`EXACT_DUPLICATE`** | Same date, matching municipality/theatre, overlapping participants, title/summary similarity $\ge 0.65$, and no conflicting timestamps. | **Do not insert duplicate**. Offer to append new corroborating citations, quotes, and claims to the existing record. |
-| **`POTENTIAL_STUB_ENRICHMENT`** | Same date and matching participant, existing record has stub completeness score $< 0.50$ (e.g. missing detailed summary, unlinked venue), and text similarity $\ge 0.20$. | **Enrich existing stub**. Populate missing primary sources, exact coordinates, and participant capacities into the existing record. |
+| **`EXACT_DUPLICATE`** | Same date, matching municipality and compatible country, non-conflicting venue, overlapping participants (matching `personId` or `slug`), title/summary similarity $\ge 0.65$, and no conflicting timestamps (timezone-aware for full ISO instants). | **Do not insert duplicate**. Offer to append new corroborating citations, quotes, and claims to the existing record. |
+| **`POTENTIAL_STUB_ENRICHMENT`** | Same date, matching municipality/country, non-conflicting venue and start time, matching participant, existing record has stub completeness score $< 0.50$ (e.g. missing detailed summary, unlinked venue/coordinates), and text similarity $\ge 0.20$. | **Enrich existing stub**. Populate missing primary sources, exact coordinates, and participant capacities into the existing record. |
 | **`DISTINCT_SAME_DAY_EVENT`** | Target person present on same date, but evidence demonstrates distinct times (e.g. 10:00 vs 20:00), distinct venues within city (e.g. Oval Office vs. Andrews AFB), or distinct agendas (speech vs. bilateral talks). | **Create distinct milestone**. Generate a deterministic collision-safe suffix (`evt-...-2`, `evt-...-3`) and link both to the person's dossier. |
 | **`NEW_INDEPENDENT_RECORD`** | Zero records for this person on this calendar date. | **Clean insertion**. |
 
@@ -92,6 +92,6 @@ Selected strictly from [`STANDARD_CAPACITIES`](../../lib/rewind/types.ts):
 
 ### C. Attendance Mode & Remote Geolocation
 - `physical`: Present in person at the venue.
-- `remote-video` / `remote-audio` / `telephone` / `remote-recorded` / `written-statement`: Remote appearance.
-- **Mandatory Remote Localization**: All remote participants must record their **Origin City**, **Origin Country**, **Specific Remote Studio/Venue**, and **Connection Medium** (`satellite-feed`, `fiber-optic`, `isdn-audio`).
+- `remote-live` / `remote-recorded` / `telephone` / `written` / `proxy`: Remote or non-in-person participation modes (aligned with `AttendanceMode` in [`lib/rewind/types.ts`](../../lib/rewind/types.ts)).
+- **Mandatory Remote Localization**: All remote appearances (`remote-live`, `remote-recorded`, `telephone`) must record their **Origin City**, **Origin Country**, **Origin Coordinates** (`latitude` in `[-90, 90]`, `longitude` in `[-180, 180]`), and **Connection Medium** from `RemoteConnectionType` (`satellite-feed`, `broadcast-link`, `video-link`, `zoom`, `skype`, `telephone`), plus optional **Remote Studio/Venue** and on-screen overlay text.
 

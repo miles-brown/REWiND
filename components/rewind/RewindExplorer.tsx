@@ -54,6 +54,21 @@ export function RewindExplorer({
   const [direction, setDirection] = useState<"forward" | "backward">("forward");
   const [citeOpen, setCiteOpen] = useState(false);
   const [consoleCollapsed, setConsoleCollapsed] = useState(false);
+  const expandConsoleBtnRef = useRef<HTMLButtonElement | null>(null);
+  const minimizeConsoleBtnRef = useRef<HTMLButtonElement | null>(null);
+  const pendingConsoleFocusRef = useRef<"expand" | "minimize" | null>(null);
+
+  useEffect(() => {
+    const pending = pendingConsoleFocusRef.current;
+    if (!pending) return;
+    if (consoleCollapsed && pending === "expand") {
+      expandConsoleBtnRef.current?.focus();
+      pendingConsoleFocusRef.current = null;
+    } else if (!consoleCollapsed && pending === "minimize") {
+      minimizeConsoleBtnRef.current?.focus();
+      pendingConsoleFocusRef.current = null;
+    }
+  }, [consoleCollapsed]);
 
   // Global hotkey: 't' toggles bottom console
   useEffect(() => {
@@ -68,6 +83,11 @@ export function RewindExplorer({
       }
       if ((e.key === "t" || e.key === "T") && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
+        if (document.activeElement === expandConsoleBtnRef.current) {
+          pendingConsoleFocusRef.current = "minimize";
+        } else if (document.activeElement === minimizeConsoleBtnRef.current) {
+          pendingConsoleFocusRef.current = "expand";
+        }
         setConsoleCollapsed((prev) => !prev);
       }
     };
@@ -354,7 +374,7 @@ export function RewindExplorer({
             </div>
 
             <div className="micro-counter">
-              <span className="font-semibold text-slate-100">{safeIndex + 1}</span>
+              <span className="font-semibold text-slate-100">{hasEvents ? safeIndex + 1 : 0}</span>
               <span className="text-slate-400"> / {filtered.length}</span>
             </div>
 
@@ -394,9 +414,13 @@ export function RewindExplorer({
             </div>
 
             <button
+              ref={expandConsoleBtnRef}
               type="button"
               className="console-expand-toggle-btn"
-              onClick={() => setConsoleCollapsed(false)}
+              onClick={() => {
+                pendingConsoleFocusRef.current = "minimize";
+                setConsoleCollapsed(false);
+              }}
               aria-label="Expand full scrubber (Hotkey: T)"
               title="Expand full scrubber (Hotkey: T)"
             >
@@ -522,9 +546,13 @@ export function RewindExplorer({
             })()}
 
             <button
+              ref={minimizeConsoleBtnRef}
               type="button"
               className="console-minimize-toggle-btn"
-              onClick={() => setConsoleCollapsed(true)}
+              onClick={() => {
+                pendingConsoleFocusRef.current = "expand";
+                setConsoleCollapsed(true);
+              }}
               aria-label="Minimize scrubber to micro-bar (Hotkey: T)"
               title="Minimize scrubber to micro-bar (Hotkey: T)"
             >

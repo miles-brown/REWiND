@@ -8,6 +8,7 @@ export interface MilestoneSeed {
   description: string;
   metricOrStat: string;
   sourceId?: string;
+  awardIds?: string[];
 }
 
 export const milestonesSeed: MilestoneSeed[] = [
@@ -20,7 +21,8 @@ export const milestonesSeed: MilestoneSeed[] = [
     date: "1972-05-09",
     year: 1972,
     description: "Led Sayeret Matkal assault team storming hijacked aircraft at Lod Airport, sustaining a gunshot wound during the successful rescue of 100 passengers.",
-    metricOrStat: "100 Hostages Rescued"
+    metricOrStat: "100 Hostages Rescued",
+    awardIds: ["awd-netanyahu-1"]
   },
   {
     id: "mlst-netanyahu-1984-un-address",
@@ -139,14 +141,24 @@ export const milestonesSeed: MilestoneSeed[] = [
     metricOrStat: "1994 Nobel Peace Prize"
   },
   {
+    id: "mlst-peres-medal-of-freedom-2012",
+    personId: "shimon-peres",
+    title: "Awarded US Presidential Medal of Freedom",
+    category: "honor",
+    date: "2012-06-13",
+    year: 2012,
+    description: "Presented with the Presidential Medal of Freedom by President Barack Obama at the White House in recognition of six decades of statesmanship.",
+    metricOrStat: "Presidential Medal of Freedom"
+  },
+  {
     id: "mlst-peres-us-gold-medal",
     personId: "shimon-peres",
-    title: "Awarded US Congressional Gold Medal and Presidential Medal of Freedom",
+    title: "Awarded US Congressional Gold Medal",
     category: "honor",
     date: "2014-06-26",
     year: 2014,
-    description: "One of only nine people in history to receive both the Nobel Peace Prize and the highest two civilian honors of the United States.",
-    metricOrStat: "Triple Historic Honors"
+    description: "Conferred the Congressional Gold Medal by the United States Congress, becoming one of the few global leaders to receive both the Nobel Peace Prize and the highest civilian honors of the United States.",
+    metricOrStat: "Congressional Gold Medal"
   },
 
   // 5. Avigdor Lieberman (ID Prefix: mlst-lieberman-)

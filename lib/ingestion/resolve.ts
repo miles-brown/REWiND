@@ -226,19 +226,34 @@ export interface EntityResolution {
   canonicalName: string | null;
   confidence: number;
   isApprovedSubject: boolean;
+  matchType?: "exact" | "alias" | "surname" | "none";
+}
+
+export interface ResolveEntityOptions {
+  allowSurnameFallback?: boolean;
+}
+
+export function isStrictIdentityResolution(res?: EntityResolution | null): boolean {
+  if (!res?.personId) return false;
+  if (res.matchType) {
+    return res.matchType === "exact" || res.matchType === "alias";
+  }
+  return res.confidence >= 0.95;
 }
 
 export async function resolveEntityAsync(
   rawName: string,
-  dbInstance?: NonNullable<ReturnType<typeof getDb>> | TransactionClient | null
+  dbInstance?: NonNullable<ReturnType<typeof getDb>> | TransactionClient | null,
+  options?: ResolveEntityOptions
 ): Promise<EntityResolution> {
   const db = dbInstance === undefined ? getDb() : dbInstance;
   const normalized = normalizeName(rawName);
   if (!normalized) {
-    return { personId: null, canonicalName: null, confidence: 0.0, isApprovedSubject: false };
+    return { personId: null, canonicalName: null, confidence: 0.0, isApprovedSubject: false, matchType: "none" };
   }
 
   if (db) {
+    let hadLiveAmbiguity = false;
     try {
       const escapedRaw = escapeIlikePattern(rawName);
       const escapedNorm = escapeIlikePattern(normalized);
@@ -271,28 +286,39 @@ export async function resolveEntityAsync(
           canonicalName: p.canonicalName,
           confidence: 1.0,
           isApprovedSubject: p.publicationStatus === "published",
+          matchType: "exact",
         };
       }
 
       if (peopleMatches.length > 1) {
-        const exactMatch = peopleMatches.find(
+        const exactMatches = peopleMatches.filter(
           (p) =>
             p.id.toLowerCase() === normalized ||
             p.slug.toLowerCase() === normalized ||
             p.canonicalName.toLowerCase() === rawName.toLowerCase() ||
             normalizeName(p.canonicalName) === normalized
         );
-        if (exactMatch) {
+        if (exactMatches.length === 1) {
+          const exactMatch = exactMatches[0];
           return {
             personId: exactMatch.id,
             canonicalName: exactMatch.canonicalName,
             confidence: 1.0,
             isApprovedSubject: exactMatch.publicationStatus === "published",
+            matchType: "exact",
           };
         }
+        hadLiveAmbiguity = true;
+        return {
+          personId: null,
+          canonicalName: null,
+          confidence: 0.0,
+          isApprovedSubject: false,
+          matchType: "none",
+        };
       }
 
-      // 2. Alias match in live DB
+      // 2. Alias match in live DB (must resolve unambiguously to a single person)
       const aliasMatches = await db
         .select({
           personId: schema.personAliases.personId,
@@ -322,93 +348,151 @@ export async function resolveEntityAsync(
           canonicalName: a.canonicalName,
           confidence: 0.95,
           isApprovedSubject: a.publicationStatus === "published",
+          matchType: "alias",
         };
       }
+      if (distinctAliasPersons.length > 1) {
+        hadLiveAmbiguity = true;
+      }
 
-      // 3. Surname match in live DB (single-token surname)
-      const parts = normalized.split(" ").filter(Boolean);
-      if (parts.length === 1 && parts[0].length > 3) {
-        const surname = parts[0];
-        const surnamePattern = `% ${escapeIlikePattern(surname)}`;
-        const surnameMatches = await db
-          .select({
-            id: schema.people.id,
-            canonicalName: schema.people.canonicalName,
-            publicationStatus: schema.people.publicationStatus,
-          })
-          .from(schema.people)
-          .where(ilike(schema.people.canonicalName, surnamePattern));
+      // 3. Surname match in live DB (single-token surname, editorial suggestion only unless unambiguous)
+      if (!hadLiveAmbiguity && options?.allowSurnameFallback !== false) {
+        const parts = normalized.split(" ").filter(Boolean);
+        if (parts.length === 1 && parts[0].length > 3) {
+          const surname = parts[0];
+          const surnamePattern = `% ${escapeIlikePattern(surname)}`;
+          const surnameMatches = await db
+            .select({
+              id: schema.people.id,
+              canonicalName: schema.people.canonicalName,
+              publicationStatus: schema.people.publicationStatus,
+            })
+            .from(schema.people)
+            .where(ilike(schema.people.canonicalName, surnamePattern));
 
-        if (surnameMatches.length === 1) {
-          const p = surnameMatches[0];
-          return {
-            personId: p.id,
-            canonicalName: p.canonicalName,
-            confidence: 0.80,
-            isApprovedSubject: p.publicationStatus === "published",
-          };
+          if (surnameMatches.length === 1) {
+            const p = surnameMatches[0];
+            return {
+              personId: p.id,
+              canonicalName: p.canonicalName,
+              confidence: 0.80,
+              isApprovedSubject: p.publicationStatus === "published",
+              matchType: "surname",
+            };
+          }
+          if (surnameMatches.length > 1) {
+            hadLiveAmbiguity = true;
+          }
         }
       }
+
+      // Never replace a live DB ambiguity with a seed-store match
+      if (hadLiveAmbiguity) {
+        return {
+          personId: null,
+          canonicalName: null,
+          confidence: 0.0,
+          isApprovedSubject: false,
+          matchType: "none",
+        };
+      }
     } catch {
-      // Fallback to store on DB query error
+      // Never let a query error after live ambiguity was established fall back to a seed match
+      if (hadLiveAmbiguity) {
+        return {
+          personId: null,
+          canonicalName: null,
+          confidence: 0.0,
+          isApprovedSubject: false,
+          matchType: "none",
+        };
+      }
+      // Fallback to store on DB query error before ambiguity was established
     }
   }
 
-  return resolveEntity(rawName);
+  return resolveEntity(rawName, options);
 }
 
-export function resolveEntity(rawName: string): EntityResolution {
+export function resolveEntity(rawName: string, options?: ResolveEntityOptions): EntityResolution {
   const store = getRelationalStore();
   const normalized = normalizeName(rawName);
   if (!normalized) {
-    return { personId: null, canonicalName: null, confidence: 0.0, isApprovedSubject: false };
+    return { personId: null, canonicalName: null, confidence: 0.0, isApprovedSubject: false, matchType: "none" };
   }
 
-  // 1. Exact ID or Exact Canonical Name Match
-  for (const p of store.people) {
+  // 1. Exact ID, slug, canonicalName, or displayName match (must be unambiguous)
+  const exactMatches = store.people.filter((p) => {
     const normCanonical = normalizeName(p.canonicalName);
-    if (
+    const normDisplay = normalizeName(p.displayName);
+    return (
       p.id.toLowerCase() === normalized ||
+      p.slug.toLowerCase() === normalized ||
       p.canonicalName.toLowerCase() === rawName.toLowerCase() ||
-      normCanonical === normalized
-    ) {
-      return {
-        personId: p.id,
-        canonicalName: p.canonicalName,
-        confidence: 1.0,
-        isApprovedSubject: p.publicationStatus === "published",
-      };
-    }
+      normCanonical === normalized ||
+      normDisplay === normalized
+    );
+  });
+  if (exactMatches.length === 1) {
+    const p = exactMatches[0];
+    return {
+      personId: p.id,
+      canonicalName: p.canonicalName,
+      confidence: 1.0,
+      isApprovedSubject: p.publicationStatus === "published",
+      matchType: "exact",
+    };
   }
 
-  // 2. Alias match
+  if (exactMatches.length > 1) {
+    return {
+      personId: null,
+      canonicalName: null,
+      confidence: 0.0,
+      isApprovedSubject: false,
+      matchType: "none",
+    };
+  }
+
+  // 2. Alias match (must resolve unambiguously to a single person)
+  const matchedAliasPeople = new Map<string, (typeof store.people)[number]>();
   for (const alias of store.personAliases || []) {
     if (normalizeName(alias.alias) === normalized) {
       const p = store.people.find((person) => person.id === alias.personId);
       if (p) {
-        return {
-          personId: p.id,
-          canonicalName: p.canonicalName,
-          confidence: 0.95,
-          isApprovedSubject: p.publicationStatus === "published",
-        };
+        matchedAliasPeople.set(p.id, p);
       }
     }
   }
+  if (matchedAliasPeople.size === 1) {
+    const p = Array.from(matchedAliasPeople.values())[0];
+    return {
+      personId: p.id,
+      canonicalName: p.canonicalName,
+      confidence: 0.95,
+      isApprovedSubject: p.publicationStatus === "published",
+      matchType: "alias",
+    };
+  }
 
-  // 3. Surname match (only if single-token surname or first names do not conflict)
-  const parts = normalized.split(" ").filter(Boolean);
-  if (parts.length === 1 && parts[0].length > 3) {
-    const surname = parts[0];
-    for (const p of store.people) {
-      const canonicalParts = normalizeName(p.canonicalName).split(" ").filter(Boolean);
-      const canonicalLastName = canonicalParts[canonicalParts.length - 1];
-      if (surname === canonicalLastName) {
+  // 3. Surname match (single-token surname, only when unambiguous and allowed for suggestions)
+  if (options?.allowSurnameFallback !== false) {
+    const parts = normalized.split(" ").filter(Boolean);
+    if (parts.length === 1 && parts[0].length > 3) {
+      const surname = parts[0];
+      const surnameMatches = store.people.filter((p) => {
+        const canonicalParts = normalizeName(p.canonicalName).split(" ").filter(Boolean);
+        const canonicalLastName = canonicalParts[canonicalParts.length - 1];
+        return surname === canonicalLastName;
+      });
+      if (surnameMatches.length === 1) {
+        const p = surnameMatches[0];
         return {
           personId: p.id,
           canonicalName: p.canonicalName,
           confidence: 0.80, // Lower confidence for surname-only match, requiring confirmation
           isApprovedSubject: p.publicationStatus === "published",
+          matchType: "surname",
         };
       }
     }
@@ -419,6 +503,7 @@ export function resolveEntity(rawName: string): EntityResolution {
     canonicalName: null,
     confidence: 0.0,
     isApprovedSubject: false,
+    matchType: "none",
   };
 }
 
@@ -430,6 +515,16 @@ export interface PlaceResolution {
   latitude?: number | null;
   longitude?: number | null;
   confidence: number;
+  matchedExisting?: boolean;
+  placeMatchType?: "exact" | "alias" | "substring" | "city-only" | "fallback";
+}
+
+export function isAuthoritativeVenuePlaceMatch(res?: PlaceResolution | null): boolean {
+  return Boolean(
+    res &&
+      res.matchedExisting &&
+      (res.placeMatchType === "exact" || res.placeMatchType === "alias")
+  );
 }
 
 function sanitizeCoordinates(lat?: number, lng?: number): { latitude?: number; longitude?: number } {
@@ -593,6 +688,8 @@ export function resolvePlace(
   if (distinctVenueCityIds.length === 1) {
     const pl = venueCityMatches.find((p) => p.id === distinctVenueCityIds[0])!;
     const resolvedCoords = resolveMatchedCoordinates(pl.latitude, pl.longitude, coords);
+    const plVenueNorm = (pl.venue || "").toLowerCase().replace(/[^\w\s]/g, "").trim();
+    const isExactVenueMatch = Boolean(normVenue && plVenueNorm === normVenue);
     return {
       placeId: pl.id,
       venue: pl.venue,
@@ -601,6 +698,8 @@ export function resolvePlace(
       latitude: resolvedCoords.latitude,
       longitude: resolvedCoords.longitude,
       confidence: 0.98,
+      matchedExisting: true,
+      placeMatchType: isExactVenueMatch ? "exact" : "substring",
     };
   }
 
@@ -617,6 +716,8 @@ export function resolvePlace(
         latitude: resolvedCoords.latitude,
         longitude: resolvedCoords.longitude,
         confidence: 0.92,
+        matchedExisting: true,
+        placeMatchType: "city-only",
       };
     } else if (cityOnlyMatches.length > 1) {
       const generalMatches = cityOnlyMatches.filter(
@@ -644,6 +745,8 @@ export function resolvePlace(
             latitude: resolvedCoords.latitude,
             longitude: resolvedCoords.longitude,
             confidence: 0.92,
+            matchedExisting: true,
+            placeMatchType: "city-only",
           };
         }
       }
@@ -661,6 +764,8 @@ export function resolvePlace(
     latitude: coords.latitude,
     longitude: coords.longitude,
     confidence: 0.85,
+    matchedExisting: false,
+    placeMatchType: "fallback",
   };
 }
 
@@ -674,7 +779,7 @@ export async function resolvePlaceAsync(
   country?: string,
   latitude?: number,
   longitude?: number,
-  dbInstance?: ReturnType<typeof getDb>
+  dbInstance?: NonNullable<ReturnType<typeof getDb>> | TransactionClient | null
 ): Promise<PlaceResolution> {
   const db = dbInstance !== undefined ? dbInstance : getDb();
   const safeCity = city || "";
@@ -743,6 +848,22 @@ export async function resolvePlaceAsync(
             latitude: resolvedCoords.latitude,
             longitude: resolvedCoords.longitude,
             confidence: 0.98,
+            matchedExisting: true,
+            placeMatchType: "exact",
+          };
+        }
+        if (distinctPlaceIds.length > 1) {
+          const slugPart = (safeVenue || safeCity || "unknown").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "unknown";
+          return {
+            placeId: `pl-ambiguous-${slugPart}`,
+            venue: safeVenue || "Ambiguous Location",
+            city: safeCity || "Unknown",
+            country: safeCountry || "Unknown",
+            latitude: coords.latitude,
+            longitude: coords.longitude,
+            confidence: 0.0,
+            matchedExisting: false,
+            placeMatchType: "fallback",
           };
         }
       }
@@ -788,6 +909,22 @@ export async function resolvePlaceAsync(
             latitude: resolvedCoords.latitude,
             longitude: resolvedCoords.longitude,
             confidence: 0.95,
+            matchedExisting: true,
+            placeMatchType: "alias",
+          };
+        }
+        if (distinctAliasPlaceIds.length > 1) {
+          const slugPart = (safeVenue || safeCity || "unknown").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "unknown";
+          return {
+            placeId: `pl-ambiguous-${slugPart}`,
+            venue: safeVenue || "Ambiguous Location",
+            city: safeCity || "Unknown",
+            country: safeCountry || "Unknown",
+            latitude: coords.latitude,
+            longitude: coords.longitude,
+            confidence: 0.0,
+            matchedExisting: false,
+            placeMatchType: "fallback",
           };
         }
       }
@@ -816,6 +953,8 @@ export async function resolvePlaceAsync(
             latitude: resolvedCoords.latitude,
             longitude: resolvedCoords.longitude,
             confidence: 0.92,
+            matchedExisting: true,
+            placeMatchType: "city-only",
           };
         } else if (cityMatches.length > 1) {
           // If multiple places exist in the city, check for a general city marker
@@ -844,6 +983,8 @@ export async function resolvePlaceAsync(
                 latitude: resolvedCoords.latitude,
                 longitude: resolvedCoords.longitude,
                 confidence: 0.92,
+                matchedExisting: true,
+                placeMatchType: "city-only",
               };
             }
           }

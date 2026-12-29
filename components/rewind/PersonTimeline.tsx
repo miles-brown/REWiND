@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   Calendar,
@@ -76,6 +76,21 @@ export function PersonTimeline({
   const [showHelp, setShowHelp] = useState(false);
   const [consoleCollapsed, setConsoleCollapsed] = useState(false);
   const [mapCollapsed, setMapCollapsed] = useState(false);
+  const expandConsoleBtnRef = useRef<HTMLButtonElement | null>(null);
+  const minimizeConsoleBtnRef = useRef<HTMLButtonElement | null>(null);
+  const pendingConsoleFocusRef = useRef<"expand" | "minimize" | null>(null);
+
+  useEffect(() => {
+    const pending = pendingConsoleFocusRef.current;
+    if (!pending) return;
+    if (consoleCollapsed && pending === "expand") {
+      expandConsoleBtnRef.current?.focus();
+      pendingConsoleFocusRef.current = null;
+    } else if (!consoleCollapsed && pending === "minimize") {
+      minimizeConsoleBtnRef.current?.focus();
+      pendingConsoleFocusRef.current = null;
+    }
+  }, [consoleCollapsed]);
 
   // Global hotkey: 't' toggles bottom console ('m' is handled solely by CollapsibleMapRail)
   useEffect(() => {
@@ -90,6 +105,11 @@ export function PersonTimeline({
       }
       if ((e.key === "t" || e.key === "T") && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
+        if (document.activeElement === expandConsoleBtnRef.current) {
+          pendingConsoleFocusRef.current = "minimize";
+        } else if (document.activeElement === minimizeConsoleBtnRef.current) {
+          pendingConsoleFocusRef.current = "expand";
+        }
         setConsoleCollapsed((prev) => !prev);
       }
     };
@@ -162,11 +182,16 @@ export function PersonTimeline({
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!ordered.length) return;
-      // Don't trigger if user is typing in an input
+      // Don't trigger if user is typing in an input or interacting with a button/link
+      const targetEl = e.target as HTMLElement | null;
       if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement ||
-        e.target instanceof HTMLSelectElement
+        targetEl instanceof HTMLInputElement ||
+        targetEl instanceof HTMLTextAreaElement ||
+        targetEl instanceof HTMLSelectElement ||
+        targetEl?.isContentEditable ||
+        targetEl instanceof HTMLButtonElement ||
+        targetEl instanceof HTMLAnchorElement ||
+        Boolean(targetEl?.closest?.("button, a, [role='button'], [role='link']"))
       ) {
         return;
       }
@@ -665,9 +690,13 @@ export function PersonTimeline({
             </div>
 
             <button
+              ref={expandConsoleBtnRef}
               type="button"
               className="console-expand-toggle-btn"
-              onClick={() => setConsoleCollapsed(false)}
+              onClick={() => {
+                pendingConsoleFocusRef.current = "minimize";
+                setConsoleCollapsed(false);
+              }}
               aria-label="Expand full scrubber (Hotkey: T)"
               title="Expand full scrubber (Hotkey: T)"
             >
@@ -826,9 +855,13 @@ export function PersonTimeline({
               </label>
 
               <button
+                ref={minimizeConsoleBtnRef}
                 type="button"
                 className="console-minimize-toggle-btn"
-                onClick={() => setConsoleCollapsed(true)}
+                onClick={() => {
+                  pendingConsoleFocusRef.current = "expand";
+                  setConsoleCollapsed(true);
+                }}
                 aria-label="Minimize scrubber to micro-bar (Hotkey: T)"
                 title="Minimize scrubber to micro-bar (Hotkey: T)"
               >
