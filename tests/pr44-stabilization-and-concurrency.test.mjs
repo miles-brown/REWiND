@@ -1693,7 +1693,12 @@ test("verifyEvent and sync-corpus serialize revisions and prevent stale event_so
   const sourceId = "src-pr44-rev-check";
   const body = "2024-07-04 Geneva Peace Verification Forum formal transcript in Geneva by Benjamin Netanyahu.";
 
-  const createMockDb = ({ returningRows, verificationRejectionReason = null }) => {
+  const createMockDb = ({
+    returningRows,
+    verificationRejectionReason = null,
+    eventOverrides = {},
+    fetchBody = body,
+  }) => {
     const calls = {
       advisoryLock: false,
       forUpdate: false,
@@ -1718,12 +1723,20 @@ test("verifyEvent and sync-corpus serialize revisions and prevent stale event_so
                 slug: `${eventId}-slug`,
                 title: "Geneva Peace Verification Forum",
                 startDate: "2024-07-04",
+                endDate: null,
+                temporalPrecision: null,
+                localStartTime: null,
+                localEndTime: null,
+                utcStartTime: null,
+                utcEndTime: null,
+                utcOffsetSeconds: null,
                 placeId: "plc-geneva",
                 venueId: null,
                 subvenue: null,
                 verificationStatus: "provisional",
                 confidenceScore: 0.5,
                 updatedAtText: "2024-07-04 12:00:00.123456",
+                ...eventOverrides,
               }];
             }
             if (table === schema.places) {
@@ -1748,10 +1761,10 @@ test("verifyEvent and sync-corpus serialize revisions and prevent stale event_so
                 sourceId,
                 url: "https://digitallibrary.un.org/record/rev-check",
                 requestedUrl: "https://digitallibrary.un.org/record/rev-check",
-                sha256: sha256Hex(body),
+                sha256: sha256Hex(fetchBody),
                 httpStatus: 200,
                 fetchProvenance: "verified-http-fetch",
-                rawContent: body,
+                rawContent: fetchBody,
               }];
             }
             return [];
@@ -1847,6 +1860,111 @@ test("verifyEvent and sync-corpus serialize revisions and prevent stale event_so
   assert.equal(hardRejectedRes.success, false);
   assert.equal(hardRejectedDb.calls.eventSourcesUpdates, 0);
   assert.equal(hardRejectedDb.calls.auditInserts.length, 0);
+
+  // Case E: occurrence-changed with changed clocks rejects contradictory/clockless fetches and accepts supporting fetches
+  const changedClockOverrides = {
+    localStartTime: "16:00",
+    localEndTime: "17:00",
+    utcStartTime: "2024-07-04T14:00:00Z",
+    utcEndTime: "2024-07-04T15:00:00Z",
+    utcOffsetSeconds: 7200,
+  };
+  for (const badClockBody of [
+    "2024-07-04 10:00–11:00 (08:00–09:00 UTC) Geneva Peace Verification Forum formal transcript in Geneva by Benjamin Netanyahu.",
+    "2024-07-04 16:00–18:00 Geneva Peace Verification Forum formal transcript in Geneva by Benjamin Netanyahu.",
+    "2024-07-04 Geneva Peace Verification Forum formal transcript in Geneva by Benjamin Netanyahu.",
+  ]) {
+    const db = createMockDb({
+      returningRows: [{ id: eventId }],
+      verificationRejectionReason: "occurrence-changed",
+      eventOverrides: changedClockOverrides,
+      fetchBody: badClockBody,
+    });
+    const res = await verifyEvent(eventId, "Editor Rev", db);
+    assert.equal(res.success, false, `Expected rejection for clock body: ${badClockBody}`);
+    assert.equal(db.calls.eventSourcesUpdates, 0);
+  }
+  for (const goodClockBody of [
+    "2024-07-04 16:00–17:00 (14:00–15:00 UTC) Geneva Peace Verification Forum formal transcript in Geneva by Benjamin Netanyahu.",
+    "2024-07-04 4:00 p.m. Geneva Peace Verification Forum formal transcript in Geneva by Benjamin Netanyahu.",
+  ]) {
+    const db = createMockDb({
+      returningRows: [{ id: eventId }],
+      verificationRejectionReason: "occurrence-changed",
+      eventOverrides: changedClockOverrides,
+      fetchBody: goodClockBody,
+    });
+    const res = await verifyEvent(eventId, "Editor Rev", db);
+    assert.equal(res.success, true, `Expected recovery for clock body: ${goodClockBody}`);
+    assert.equal(res.verificationStatus, "verified");
+    assert.deepEqual(db.calls.eventSourcesSets[0], {
+      verificationEligible: true,
+      verificationRejectionReason: null,
+    });
+  }
+
+  // Case F: occurrence-changed with changed multi-day endDate
+  const multiDayOverrides = { startDate: "2024-07-04", endDate: "2024-07-06" };
+  for (const badRangeBody of [
+    "2024-07-04 to 2024-07-05 Geneva Peace Verification Forum formal transcript in Geneva by Benjamin Netanyahu.",
+    "2024-07-04 Geneva Peace Verification Forum formal transcript in Geneva by Benjamin Netanyahu.",
+  ]) {
+    const db = createMockDb({
+      returningRows: [{ id: eventId }],
+      verificationRejectionReason: "occurrence-changed",
+      eventOverrides: multiDayOverrides,
+      fetchBody: badRangeBody,
+    });
+    const res = await verifyEvent(eventId, "Editor Rev", db);
+    assert.equal(res.success, false, `Expected rejection for range body: ${badRangeBody}`);
+    assert.equal(db.calls.eventSourcesUpdates, 0);
+  }
+  for (const goodRangeBody of [
+    "July 4–6, 2024 Geneva Peace Verification Forum formal transcript in Geneva by Benjamin Netanyahu.",
+    "From 2024-07-04 to 2024-07-06 Geneva Peace Verification Forum formal transcript in Geneva by Benjamin Netanyahu.",
+  ]) {
+    const db = createMockDb({
+      returningRows: [{ id: eventId }],
+      verificationRejectionReason: "occurrence-changed",
+      eventOverrides: multiDayOverrides,
+      fetchBody: goodRangeBody,
+    });
+    const res = await verifyEvent(eventId, "Editor Rev", db);
+    assert.equal(res.success, true, `Expected recovery for range body: ${goodRangeBody}`);
+    assert.deepEqual(db.calls.eventSourcesSets[0], {
+      verificationEligible: true,
+      verificationRejectionReason: null,
+    });
+  }
+
+  // Case G: occurrence-changed narrowed to single-day endDate
+  const singleDayOverrides = { startDate: "2024-07-04", endDate: "2024-07-04" };
+  const multiOnlyDb = createMockDb({
+    returningRows: [{ id: eventId }],
+    verificationRejectionReason: "occurrence-changed",
+    eventOverrides: singleDayOverrides,
+    fetchBody: "2024-07-04 to 2024-07-06 Geneva Peace Verification Forum formal transcript in Geneva by Benjamin Netanyahu.",
+  });
+  assert.equal((await verifyEvent(eventId, "Editor Rev", multiOnlyDb)).success, false);
+  assert.equal(multiOnlyDb.calls.eventSourcesUpdates, 0);
+
+  const singleDayOkDb = createMockDb({
+    returningRows: [{ id: eventId }],
+    verificationRejectionReason: "occurrence-changed",
+    eventOverrides: singleDayOverrides,
+    fetchBody: "2024-07-04 Geneva Peace Verification Forum formal transcript in Geneva by Benjamin Netanyahu.",
+  });
+  assert.equal((await verifyEvent(eventId, "Editor Rev", singleDayOkDb)).success, true);
+
+  // Case H: non-invalidated link with contradictory clock fetch is rejected
+  const normalBadClockDb = createMockDb({
+    returningRows: [{ id: eventId }],
+    verificationRejectionReason: null,
+    eventOverrides: { localStartTime: "16:00" },
+    fetchBody: "2024-07-04 10:00 Geneva Peace Verification Forum formal transcript in Geneva by Benjamin Netanyahu.",
+  });
+  assert.equal((await verifyEvent(eventId, "Editor Rev", normalBadClockDb)).success, false);
+  assert.equal(normalBadClockDb.calls.eventSourcesUpdates, 0);
 });
 
 test("reconcileCorpusEventSyncState and sync-corpus preserve Evidence Review decisions and retry personRoles ID conflicts", async () => {

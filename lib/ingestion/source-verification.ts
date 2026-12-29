@@ -764,15 +764,216 @@ const ROOM_DESIGNATOR_RE = new RegExp(
   `\\b((?:(?:${ROOM_MODIFIERS_PAT})\\s+)?(?:${ROOM_KINDS_PAT}))\\s+([A-Z]|\\d[A-Za-z0-9-]*|[A-Za-z]\\d[A-Za-z0-9-]*|I|II|III|IV|V|VI|VII|VIII|IX|X|XI|XII)\\b`,
   "g"
 );
+const MONTH_NAME_PATTERN =
+  "(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec)";
 const INCIDENTAL_BEFORE_DATE_RE = /\b(?:since|before|after|prior\s+to|following|until|through|between|from|recall(?:ing)?|refer(?:ring)?\s+to|amend(?:ed|ing)?|adopted\s+on|signed\s+on|passed\s+on|enacted\s+on|earlier\s+on|back\s+on)\s+$/;
+const RANGE_INCIDENTAL_BEFORE_DATE_RE = /\b(?:since|before|after|prior\s+to|following|until|through|between|recall(?:ing)?|refer(?:ring)?\s+to|amend(?:ed|ing)?|adopted\s+on|signed\s+on|passed\s+on|enacted\s+on|earlier\s+on|back\s+on)\s+$/;
 const DETERMINER_BEFORE_DATE_RE = /\b(?:the|that|this|its|his|her|their|previous|earlier|prior)\s+$/;
 const INCIDENTAL_AFTER_DATE_RE = /^\s+(?:vote|ballot|motion|resolution|bill|act|treaty|accord|agreement|referendum|election|attack|ceasefire|ruling|judgment|order|report|letter|memorandum|declaration|summit|decision|debate)\b/;
 
+interface ExtractedDateRange {
+  startDay: string;
+  endDay: string;
+  start: number;
+  end: number;
+}
+
+function toValidIsoDate(yearRaw: string, monthRaw: string, dayRaw: string): string | null {
+  const year = Number(yearRaw);
+  const month = /^\d+$/.test(monthRaw)
+    ? Number(monthRaw)
+    : Number(MONTH_NAME_MAP[monthRaw.toLowerCase()] || "");
+  const day = Number(dayRaw);
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return null;
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function extractExplicitDateRangesAndAllDates(normalizedBody: string): {
+  allDates: Set<string>;
+  ranges: ExtractedDateRange[];
+} {
+  const allDates = new Set<string>();
+  const ranges: ExtractedDateRange[] = [];
+  const seenRangeKeys = new Set<string>();
+  const registerRange = (startDay: string | null, endDay: string | null, start: number, end: number) => {
+    if (!startDay || !endDay || endDay < startDay) return;
+    allDates.add(startDay);
+    allDates.add(endDay);
+    const key = `${startDay}|${endDay}|${start}|${end}`;
+    if (!seenRangeKeys.has(key)) {
+      seenRangeKeys.add(key);
+      ranges.push({ startDay, endDay, start, end });
+    }
+  };
+
+  const rangeSep = "(?:\\s*[-–—]\\s*|\\s+(?:to|through|until)\\s+)";
+
+  // 1. ISO date ranges (e.g. 2024-07-04 to 2024-07-06 or 2024-07-04/2024-07-06)
+  for (const m of normalizedBody.matchAll(
+    /\b((?:18|19|20)\d{2})-(\d{2})-(\d{2})(?:\s*[-–—/]\s*|\s+(?:to|through|until)\s+)((?:18|19|20)\d{2})-(\d{2})-(\d{2})\b/g
+  )) {
+    if (m.index !== undefined) {
+      registerRange(
+        toValidIsoDate(m[1], m[2], m[3]),
+        toValidIsoDate(m[4], m[5], m[6]),
+        m.index,
+        m.index + m[0].length
+      );
+    }
+  }
+
+  // 2. Shorthand same-month MDY ranges (e.g. July 4–6, 2024)
+  for (const m of normalizedBody.matchAll(
+    new RegExp(
+      `\\b${MONTH_NAME_PATTERN}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?${rangeSep}(\\d{1,2})(?:st|nd|rd|th)?,?\\s+((?:18|19|20)\\d{2})\\b`,
+      "g"
+    )
+  )) {
+    if (m.index !== undefined) {
+      registerRange(
+        toValidIsoDate(m[4], m[1], m[2]),
+        toValidIsoDate(m[4], m[1], m[3]),
+        m.index,
+        m.index + m[0].length
+      );
+    }
+  }
+
+  // 3. Shorthand same-month DMY ranges (e.g. 4–6 July 2024)
+  for (const m of normalizedBody.matchAll(
+    new RegExp(
+      `\\b(\\d{1,2})(?:st|nd|rd|th)?${rangeSep}(\\d{1,2})(?:st|nd|rd|th)?\\s+${MONTH_NAME_PATTERN}\\.?,?\\s+((?:18|19|20)\\d{2})\\b`,
+      "g"
+    )
+  )) {
+    if (m.index !== undefined) {
+      registerRange(
+        toValidIsoDate(m[4], m[3], m[1]),
+        toValidIsoDate(m[4], m[3], m[2]),
+        m.index,
+        m.index + m[0].length
+      );
+    }
+  }
+
+  // 4. Cross-month MDY ranges (e.g. June 29 – July 2, 2024)
+  for (const m of normalizedBody.matchAll(
+    new RegExp(
+      `\\b${MONTH_NAME_PATTERN}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?${rangeSep}${MONTH_NAME_PATTERN}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+((?:18|19|20)\\d{2})\\b`,
+      "g"
+    )
+  )) {
+    if (m.index !== undefined) {
+      registerRange(
+        toValidIsoDate(m[5], m[1], m[2]),
+        toValidIsoDate(m[5], m[3], m[4]),
+        m.index,
+        m.index + m[0].length
+      );
+    }
+  }
+
+  // 5. Cross-month DMY ranges (e.g. 29 June – 2 July 2024)
+  for (const m of normalizedBody.matchAll(
+    new RegExp(
+      `\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+${MONTH_NAME_PATTERN}\\.?${rangeSep}(\\d{1,2})(?:st|nd|rd|th)?\\s+${MONTH_NAME_PATTERN}\\.?,?\\s+((?:18|19|20)\\d{2})\\b`,
+      "g"
+    )
+  )) {
+    if (m.index !== undefined) {
+      registerRange(
+        toValidIsoDate(m[5], m[2], m[1]),
+        toValidIsoDate(m[5], m[4], m[3]),
+        m.index,
+        m.index + m[0].length
+      );
+    }
+  }
+
+  // 6. Named full-date ranges (e.g. July 4, 2024 to July 6, 2024)
+  const monthNameNonCap = MONTH_NAME_PATTERN.replace(/^\(/, "(?:");
+  const namedDateToken = `(?:${monthNameNonCap}\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+(?:18|19|20)\\d{2}|\\d{1,2}(?:st|nd|rd|th)?\\s+${monthNameNonCap}\\.?,?\\s+(?:18|19|20)\\d{2})`;
+  const parseNamedDateToken = (token: string): string | null => {
+    const mdy = token.match(
+      new RegExp(`^${MONTH_NAME_PATTERN}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+((?:18|19|20)\\d{2})$`)
+    );
+    if (mdy) return toValidIsoDate(mdy[3], mdy[1], mdy[2]);
+    const dmy = token.match(
+      new RegExp(`^(\\d{1,2})(?:st|nd|rd|th)?\\s+${MONTH_NAME_PATTERN}\\.?,?\\s+((?:18|19|20)\\d{2})$`)
+    );
+    if (dmy) return toValidIsoDate(dmy[3], dmy[2], dmy[1]);
+    return null;
+  };
+  for (const m of normalizedBody.matchAll(
+    new RegExp(`\\b(${namedDateToken})${rangeSep}(${namedDateToken})\\b`, "g")
+  )) {
+    if (m.index !== undefined) {
+      registerRange(
+        parseNamedDateToken(m[1]),
+        parseNamedDateToken(m[2]),
+        m.index,
+        m.index + m[0].length
+      );
+    }
+  }
+
+  // Also collect all standalone full dates
+  for (const m of normalizedBody.matchAll(/\b((?:18|19|20)\d{2})-(\d{2})-(\d{2})\b/g)) {
+    const d = toValidIsoDate(m[1], m[2], m[3]);
+    if (d) allDates.add(d);
+  }
+  for (const m of normalizedBody.matchAll(
+    new RegExp(`\\b${MONTH_NAME_PATTERN}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+((?:18|19|20)\\d{2})\\b`, "g")
+  )) {
+    const d = toValidIsoDate(m[3], m[1], m[2]);
+    if (d) allDates.add(d);
+  }
+  for (const m of normalizedBody.matchAll(
+    new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+${MONTH_NAME_PATTERN}\\.?,?\\s+((?:18|19|20)\\d{2})\\b`, "g")
+  )) {
+    const d = toValidIsoDate(m[3], m[2], m[1]);
+    if (d) allDates.add(d);
+  }
+
+  return { allDates, ranges };
+}
+
 function extractExplicitDatesWithAttribution(normalizedBody: string): Set<string> {
   const occurrenceDates = new Set<string>();
+  const { ranges } = extractExplicitDateRangesAndAllDates(normalizedBody);
+  const nonIncidentalRanges: ExtractedDateRange[] = [];
+
+  for (const range of ranges) {
+    const beforeCtx = normalizedBody.slice(Math.max(0, range.start - 28), range.start);
+    const afterCtx = normalizedBody.slice(range.end, Math.min(normalizedBody.length, range.end + 32));
+    const isRangeIncidental =
+      RANGE_INCIDENTAL_BEFORE_DATE_RE.test(beforeCtx) ||
+      (DETERMINER_BEFORE_DATE_RE.test(beforeCtx) && INCIDENTAL_AFTER_DATE_RE.test(afterCtx));
+    if (!isRangeIncidental) {
+      nonIncidentalRanges.push(range);
+      occurrenceDates.add(range.startDay);
+      occurrenceDates.add(range.endDay);
+    }
+  }
+
+  const isInsideNonIncidentalRange = (start: number, end: number) =>
+    nonIncidentalRanges.some((r) => start >= r.start && end <= r.end);
 
   const matches: Array<{ date: string; start: number; end: number; incidental: boolean }> = [];
   const registerMatch = (date: string, start: number, end: number) => {
+    if (isInsideNonIncidentalRange(start, end)) {
+      matches.push({ date, start, end, incidental: false });
+      return;
+    }
     const beforeCtx = normalizedBody.slice(Math.max(0, start - 28), start);
     const afterCtx = normalizedBody.slice(end, Math.min(normalizedBody.length, end + 32));
     const isPhraseIncidental =
@@ -782,23 +983,25 @@ function extractExplicitDatesWithAttribution(normalizedBody: string): Set<string
   };
 
   for (const m of normalizedBody.matchAll(/\b((?:18|19|20)\d{2})-(\d{2})-(\d{2})\b/g)) {
-    if (m.index !== undefined) {
-      registerMatch(`${m[1]}-${m[2]}-${m[3]}`, m.index, m.index + m[0].length);
+    const d = toValidIsoDate(m[1], m[2], m[3]);
+    if (d && m.index !== undefined) {
+      registerMatch(d, m.index, m.index + m[0].length);
     }
   }
-  const monthPat = "(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec)";
-  for (const m of normalizedBody.matchAll(new RegExp(`\\b${monthPat}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+((?:18|19|20)\\d{2})\\b`, "g"))) {
-    const mo = MONTH_NAME_MAP[m[1]];
-    const day = m[2].padStart(2, "0");
-    if (mo && m.index !== undefined) {
-      registerMatch(`${m[3]}-${mo}-${day}`, m.index, m.index + m[0].length);
+  for (const m of normalizedBody.matchAll(
+    new RegExp(`\\b${MONTH_NAME_PATTERN}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+((?:18|19|20)\\d{2})\\b`, "g")
+  )) {
+    const d = toValidIsoDate(m[3], m[1], m[2]);
+    if (d && m.index !== undefined) {
+      registerMatch(d, m.index, m.index + m[0].length);
     }
   }
-  for (const m of normalizedBody.matchAll(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+${monthPat}\\.?,?\\s+((?:18|19|20)\\d{2})\\b`, "g"))) {
-    const mo = MONTH_NAME_MAP[m[2]];
-    const day = m[1].padStart(2, "0");
-    if (mo && m.index !== undefined) {
-      registerMatch(`${m[3]}-${mo}-${day}`, m.index, m.index + m[0].length);
+  for (const m of normalizedBody.matchAll(
+    new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+${MONTH_NAME_PATTERN}\\.?,?\\s+((?:18|19|20)\\d{2})\\b`, "g")
+  )) {
+    const d = toValidIsoDate(m[3], m[2], m[1]);
+    if (d && m.index !== undefined) {
+      registerMatch(d, m.index, m.index + m[0].length);
     }
   }
 
@@ -808,6 +1011,419 @@ function extractExplicitDatesWithAttribution(normalizedBody: string): Set<string
     }
   }
   return occurrenceDates;
+}
+
+interface ClockObservation {
+  startSec: number;
+  endSec: number;
+  hasExplicitRange: boolean;
+  startEpochMs: number | null;
+  endEpochMs: number | null;
+}
+
+function parseTzOffsetSeconds(tzRaw: string): number {
+  const norm = tzRaw.trim().toUpperCase();
+  if (norm === "Z" || norm === "UTC" || norm === "GMT") return 0;
+  const m = norm.match(/^([+-])(\d{2}):?(\d{2})$/);
+  if (!m) return 0;
+  const sign = m[1] === "-" ? -1 : 1;
+  return sign * (Number(m[2]) * 3600 + Number(m[3]) * 60);
+}
+
+function to24HourClock(hourRaw: string, meridiemRaw: string): number {
+  const h = Number(hourRaw);
+  const mer = meridiemRaw.toLowerCase().replace(/[^ap]/g, "");
+  if (mer === "a") return h === 12 ? 0 : h;
+  if (mer === "p") return h === 12 ? 12 : h + 12;
+  return h;
+}
+
+function maskRangeWithSpaces(chars: string[], start: number, end: number): void {
+  for (let i = start; i < end && i < chars.length; i++) {
+    chars[i] = " ";
+  }
+}
+
+function epochToUtcSecOfDay(ms: number): number {
+  return (((ms % 86_400_000) + 86_400_000) % 86_400_000) / 1000;
+}
+
+function extractExplicitClocks(rawBody: string): {
+  utcObs: ClockObservation[];
+  localObs: ClockObservation[];
+} {
+  const utcObs: ClockObservation[] = [];
+  const localObs: ClockObservation[] = [];
+  const chars = rawBody.split("");
+
+  const applyPass = (
+    regex: RegExp,
+    handler: (m: RegExpMatchArray) => void
+  ) => {
+    const snapshot = chars.join("");
+    const spans: Array<[number, number]> = [];
+    for (const m of snapshot.matchAll(regex)) {
+      if (m.index === undefined) continue;
+      handler(m);
+      spans.push([m.index, m.index + m[0].length]);
+    }
+    for (const [s, e] of spans) {
+      maskRangeWithSpaces(chars, s, e);
+    }
+  };
+
+  const toUtcEpochMs = (
+    dateStr: string,
+    h: number,
+    mi: number,
+    sec: number,
+    tzRaw: string,
+    isEnd: boolean,
+    hasSec: boolean
+  ): number | null => {
+    const dm = dateStr.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!dm) return null;
+    const offsetSec = parseTzOffsetSeconds(tzRaw);
+    const ms =
+      Date.UTC(Number(dm[1]), Number(dm[2]) - 1, Number(dm[3]), h, mi, sec) - offsetSec * 1000;
+    return isEnd && !hasSec ? ms + 59_999 : ms;
+  };
+
+  const modDaySec = (sec: number) => ((sec % 86_400) + 86_400) % 86_400;
+  const tzPat = "(Z|UTC|GMT|[+-](?:[01]\\d|2[0-3]):?[0-5]\\d)";
+  const rangeSep = "(?:\\s*[-–—]\\s*|\\s+(?:to|through|until)\\s+)";
+
+  // Pass 1: ISO timezone-qualified timestamp ranges
+  applyPass(
+    new RegExp(
+      `\\b((?:18|19|20)\\d{2}-\\d{2}-\\d{2})[T ]([01]\\d|2[0-3]):([0-5]\\d)(?::([0-5]\\d))?\\s*${tzPat}${rangeSep}((?:18|19|20)\\d{2}-\\d{2}-\\d{2})[T ]([01]\\d|2[0-3]):([0-5]\\d)(?::([0-5]\\d))?\\s*${tzPat}(?![a-z0-9])`,
+      "gi"
+    ),
+    (m) => {
+      const startEpochMs = toUtcEpochMs(
+        m[1],
+        Number(m[2]),
+        Number(m[3]),
+        m[4] ? Number(m[4]) : 0,
+        m[5],
+        false,
+        Boolean(m[4])
+      );
+      const endEpochMs = toUtcEpochMs(
+        m[6],
+        Number(m[7]),
+        Number(m[8]),
+        m[9] ? Number(m[9]) : 0,
+        m[10],
+        true,
+        Boolean(m[9])
+      );
+      if (startEpochMs !== null && endEpochMs !== null) {
+        utcObs.push({
+          startSec: epochToUtcSecOfDay(startEpochMs),
+          endSec: epochToUtcSecOfDay(endEpochMs),
+          hasExplicitRange: true,
+          startEpochMs,
+          endEpochMs,
+        });
+      }
+    }
+  );
+
+  // Pass 2: Single ISO timezone-qualified timestamps
+  applyPass(
+    new RegExp(
+      `\\b((?:18|19|20)\\d{2}-\\d{2}-\\d{2})[T ]([01]\\d|2[0-3]):([0-5]\\d)(?::([0-5]\\d))?\\s*${tzPat}(?![a-z0-9])`,
+      "gi"
+    ),
+    (m) => {
+      const startEpochMs = toUtcEpochMs(
+        m[1],
+        Number(m[2]),
+        Number(m[3]),
+        m[4] ? Number(m[4]) : 0,
+        m[5],
+        false,
+        Boolean(m[4])
+      );
+      if (startEpochMs !== null) {
+        const endEpochMs = m[4] ? startEpochMs : startEpochMs + 59_999;
+        utcObs.push({
+          startSec: epochToUtcSecOfDay(startEpochMs),
+          endSec: epochToUtcSecOfDay(endEpochMs),
+          hasExplicitRange: false,
+          startEpochMs,
+          endEpochMs,
+        });
+      }
+    }
+  );
+
+  // Pass 3: Time-of-day ranges with trailing timezone
+  applyPass(
+    new RegExp(
+      `(?<![\\d:.])([01]?\\d|2[0-3]):([0-5]\\d)(?::([0-5]\\d))?${rangeSep}([01]?\\d|2[0-3]):([0-5]\\d)(?::([0-5]\\d))?\\s*${tzPat}(?![a-z0-9])`,
+      "gi"
+    ),
+    (m) => {
+      const off = parseTzOffsetSeconds(m[7]);
+      const startSec = modDaySec(Number(m[1]) * 3600 + Number(m[2]) * 60 + (m[3] ? Number(m[3]) : 0) - off);
+      const endSecBase = modDaySec(Number(m[4]) * 3600 + Number(m[5]) * 60 + (m[6] ? Number(m[6]) : 0) - off);
+      utcObs.push({
+        startSec,
+        endSec: m[6] ? endSecBase : endSecBase + 59.999,
+        hasExplicitRange: true,
+        startEpochMs: null,
+        endEpochMs: null,
+      });
+    }
+  );
+  applyPass(
+    new RegExp(
+      `(?<![\\d:.])(1[0-2]|0?[1-9])(?::([0-5]\\d))?\\s*(a\\.?m\\.?|p\\.?m\\.?)?${rangeSep}(1[0-2]|0?[1-9])(?::([0-5]\\d))?\\s*(a\\.?m\\.?|p\\.?m\\.?)\\s*(UTC|GMT|Z)(?![a-z0-9])`,
+      "gi"
+    ),
+    (m) => {
+      const endMer = m[6];
+      const startMer = m[3] || endMer;
+      const startSec = modDaySec(to24HourClock(m[1], startMer) * 3600 + (m[2] ? Number(m[2]) : 0) * 60);
+      const endSecBase = modDaySec(to24HourClock(m[4], endMer) * 3600 + (m[5] ? Number(m[5]) : 0) * 60);
+      utcObs.push({
+        startSec,
+        endSec: endSecBase + 59.999,
+        hasExplicitRange: true,
+        startEpochMs: null,
+        endEpochMs: null,
+      });
+    }
+  );
+
+  // Pass 4: Single time-of-day with timezone
+  applyPass(
+    new RegExp(
+      `(?<![\\d:.])([01]?\\d|2[0-3]):([0-5]\\d)(?::([0-5]\\d))?\\s*${tzPat}(?![a-z0-9])`,
+      "gi"
+    ),
+    (m) => {
+      const off = parseTzOffsetSeconds(m[4]);
+      const startSec = modDaySec(Number(m[1]) * 3600 + Number(m[2]) * 60 + (m[3] ? Number(m[3]) : 0) - off);
+      utcObs.push({
+        startSec,
+        endSec: m[3] ? startSec : startSec + 59.999,
+        hasExplicitRange: false,
+        startEpochMs: null,
+        endEpochMs: null,
+      });
+    }
+  );
+  applyPass(
+    new RegExp(
+      `(?<![\\d:.])(1[0-2]|0?[1-9])(?::([0-5]\\d))?\\s*(a\\.?m\\.?|p\\.?m\\.?)\\s*(UTC|GMT|Z)(?![a-z0-9])`,
+      "gi"
+    ),
+    (m) => {
+      const startSec = modDaySec(to24HourClock(m[1], m[3]) * 3600 + (m[2] ? Number(m[2]) : 0) * 60);
+      utcObs.push({
+        startSec,
+        endSec: startSec + 59.999,
+        hasExplicitRange: false,
+        startEpochMs: null,
+        endEpochMs: null,
+      });
+    }
+  );
+
+  // Pass 5: Naive/local wall-clock time ranges
+  applyPass(
+    new RegExp(
+      `(?<![\\d:.])([01]\\d|2[0-3]):([0-5]\\d)(?::([0-5]\\d))?${rangeSep}([01]\\d|2[0-3]):([0-5]\\d)(?::([0-5]\\d))?(?![\\d:.])`,
+      "gi"
+    ),
+    (m) => {
+      const startSec = Number(m[1]) * 3600 + Number(m[2]) * 60 + (m[3] ? Number(m[3]) : 0);
+      const endSecBase = Number(m[4]) * 3600 + Number(m[5]) * 60 + (m[6] ? Number(m[6]) : 0);
+      localObs.push({
+        startSec,
+        endSec: m[6] ? endSecBase : endSecBase + 59.999,
+        hasExplicitRange: true,
+        startEpochMs: null,
+        endEpochMs: null,
+      });
+    }
+  );
+  applyPass(
+    new RegExp(
+      `(?<![\\d:.])(1[0-2]|0?[1-9])(?::([0-5]\\d))?\\s*(a\\.?m\\.?|p\\.?m\\.?)?${rangeSep}(1[0-2]|0?[1-9])(?::([0-5]\\d))?\\s*(a\\.?m\\.?|p\\.?m\\.?)(?![a-z0-9])`,
+      "gi"
+    ),
+    (m) => {
+      const endMer = m[6];
+      const startMer = m[3] || endMer;
+      const startSec = to24HourClock(m[1], startMer) * 3600 + (m[2] ? Number(m[2]) : 0) * 60;
+      const endSecBase = to24HourClock(m[4], endMer) * 3600 + (m[5] ? Number(m[5]) : 0) * 60;
+      localObs.push({
+        startSec,
+        endSec: endSecBase + 59.999,
+        hasExplicitRange: true,
+        startEpochMs: null,
+        endEpochMs: null,
+      });
+    }
+  );
+
+  // Pass 6: Standalone naive/local wall-clock times
+  applyPass(/(?<![\d:.])([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?(?![\d:.])/g, (m) => {
+    const startSec = Number(m[1]) * 3600 + Number(m[2]) * 60 + (m[3] ? Number(m[3]) : 0);
+    localObs.push({
+      startSec,
+      endSec: m[3] ? startSec : startSec + 59.999,
+      hasExplicitRange: false,
+      startEpochMs: null,
+      endEpochMs: null,
+    });
+  });
+  applyPass(
+    /(?<![\d:.])(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*(a\.?m\.?|p\.?m\.?)(?![a-z0-9])/gi,
+    (m) => {
+      const startSec = to24HourClock(m[1], m[3]) * 3600 + (m[2] ? Number(m[2]) : 0) * 60;
+      localObs.push({
+        startSec,
+        endSec: startSec + 59.999,
+        hasExplicitRange: false,
+        startEpochMs: null,
+        endEpochMs: null,
+      });
+    }
+  );
+
+  return { utcObs, localObs };
+}
+
+function evaluateFetchedDocumentTemporalBounds(
+  rawBody: string,
+  normalizedBody: string,
+  bounds: TemporalBoundsInput,
+  options?: { requireExplicitTemporalSupport?: boolean }
+): boolean {
+  const requireExplicit = Boolean(options?.requireExplicitTemporalSupport);
+  const { allDates, ranges } = extractExplicitDateRangesAndAllDates(normalizedBody);
+  const span = parseCalendarSpan(bounds.startDate, bounds.endDate);
+
+  if (span) {
+    const hasDistinctEndDate = span.endDay > span.startDay;
+    const rangesFromStart = ranges.filter((r) => r.startDay === span.startDay);
+    if (hasDistinctEndDate) {
+      if (rangesFromStart.some((r) => r.endDay !== span.endDay) && !allDates.has(span.endDay)) {
+        return false;
+      }
+      if (requireExplicit && !allDates.has(span.endDay)) {
+        return false;
+      }
+    } else if (
+      requireExplicit &&
+      typeof bounds.endDate === "string" &&
+      /^\d{4}-\d{2}-\d{2}/.test(bounds.endDate.trim()) &&
+      bounds.endDate.trim().slice(0, 10) === span.startDay &&
+      rangesFromStart.length > 0 &&
+      rangesFromStart.every((r) => r.endDay > span.startDay)
+    ) {
+      const bodyWithoutMultiDayRanges = rangesFromStart.reduce((acc, r) => {
+        const chars = acc.split("");
+        maskRangeWithSpaces(chars, r.start, r.end);
+        return chars.join("");
+      }, normalizedBody);
+      const datesOutsideRanges = extractExplicitDateRangesAndAllDates(bodyWithoutMultiDayRanges).allDates;
+      if (!datesOutsideRanges.has(span.startDay)) {
+        return false;
+      }
+    }
+  }
+
+  const targetUtc = parseUtcEpochInterval(bounds);
+  let targetLocal = parseLocalWallClockSeconds(bounds);
+  const hasExplicitUtcEnd = Boolean(
+    (typeof bounds.utcEndTime === "string" && hasExplicitTimeOfDay(bounds.utcEndTime) && hasTimezoneDesignator(bounds.utcEndTime)) ||
+      (typeof bounds.endDate === "string" && hasExplicitTimeOfDay(bounds.endDate) && hasTimezoneDesignator(bounds.endDate)) ||
+      (typeof bounds.utcOffsetSeconds === "number" &&
+        Number.isFinite(bounds.utcOffsetSeconds) &&
+        typeof bounds.localEndTime === "string" &&
+        bounds.localEndTime.trim().length > 0)
+  );
+  let hasExplicitLocalEnd = Boolean(
+    (typeof bounds.localEndTime === "string" && bounds.localEndTime.trim().length > 0) ||
+      (typeof bounds.endDate === "string" && hasExplicitTimeOfDay(bounds.endDate) && !hasTimezoneDesignator(bounds.endDate))
+  );
+
+  if (!targetLocal && targetUtc && typeof bounds.utcOffsetSeconds === "number" && Number.isFinite(bounds.utcOffsetSeconds)) {
+    const localStartMs = targetUtc.startMs + bounds.utcOffsetSeconds * 1000;
+    const localEndMs = targetUtc.endMs + bounds.utcOffsetSeconds * 1000;
+    const startDayIdx = Math.floor(localStartMs / 86_400_000);
+    const endDayIdx = Math.floor(localEndMs / 86_400_000);
+    targetLocal = {
+      day: new Date(localStartMs).toISOString().slice(0, 10),
+      startSec: epochToUtcSecOfDay(localStartMs),
+      endSec: startDayIdx === endDayIdx ? epochToUtcSecOfDay(localEndMs) : 86_399,
+    };
+    hasExplicitLocalEnd = hasExplicitUtcEnd && startDayIdx === endDayIdx;
+  }
+
+  if (!targetUtc && !targetLocal) {
+    return true;
+  }
+
+  const { utcObs, localObs } = extractExplicitClocks(rawBody);
+  let utcSupported = false;
+  let localSupported = false;
+
+  if (targetUtc && utcObs.length > 0) {
+    const targetUtcStartSec = epochToUtcSecOfDay(targetUtc.startMs);
+    const targetUtcEndSec =
+      Math.floor(targetUtc.startMs / 86_400_000) === Math.floor(targetUtc.endMs / 86_400_000)
+        ? epochToUtcSecOfDay(targetUtc.endMs)
+        : 86_399;
+    utcSupported = utcObs.some((obs) => {
+      if (obs.startEpochMs !== null && obs.endEpochMs !== null) {
+        if (obs.hasExplicitRange && hasExplicitUtcEnd) {
+          return (
+            Math.abs(obs.startEpochMs - targetUtc.startMs) <= 60_000 &&
+            Math.abs(obs.endEpochMs - targetUtc.endMs) <= 60_000
+          );
+        }
+        return intervalsOverlap(obs.startEpochMs, obs.endEpochMs, targetUtc.startMs, targetUtc.endMs);
+      }
+      if (obs.hasExplicitRange && hasExplicitUtcEnd) {
+        return (
+          Math.abs(obs.startSec - targetUtcStartSec) <= 60 &&
+          Math.abs(obs.endSec - targetUtcEndSec) <= 60
+        );
+      }
+      return intervalsOverlap(obs.startSec, obs.endSec, targetUtcStartSec, targetUtcEndSec);
+    });
+    if (!utcSupported) {
+      return false;
+    }
+  }
+
+  if (targetLocal && localObs.length > 0) {
+    localSupported = localObs.some((obs) => {
+      if (obs.hasExplicitRange && hasExplicitLocalEnd) {
+        return (
+          Math.abs(obs.startSec - targetLocal.startSec) <= 60 &&
+          Math.abs(obs.endSec - targetLocal.endSec) <= 60
+        );
+      }
+      return intervalsOverlap(obs.startSec, obs.endSec, targetLocal.startSec, targetLocal.endSec);
+    });
+    if (!localSupported) {
+      return false;
+    }
+  }
+
+  if (requireExplicit && !utcSupported && !localSupported) {
+    return false;
+  }
+
+  return true;
 }
 
 function hasSubvenueRoomConflict(rawBody: string, normalizedBody: string, subvenue?: string | null): boolean {
@@ -873,12 +1489,20 @@ export function fetchedDocumentCorroboratesCandidate(
   candidate: {
     title?: string | null;
     startDate?: string | null;
+    endDate?: string | null;
+    temporalPrecision?: string | null;
+    localStartTime?: string | null;
+    localEndTime?: string | null;
+    utcStartTime?: string | null;
+    utcEndTime?: string | null;
+    utcOffsetSeconds?: number | null;
     venue?: string | null;
     subvenue?: string | null;
     city?: string | null;
     participants?: Array<{ name?: string | null }>;
   },
-  rawText?: string | null
+  rawText?: string | null,
+  options?: { requireExplicitTemporalSupport?: boolean }
 ): boolean {
   if (!fetchRec || typeof fetchRec.rawContent !== "string") {
     return false;
@@ -919,6 +1543,11 @@ export function fetchedDocumentCorroboratesCandidate(
         hasExactDateMatch = true;
       }
     }
+  }
+
+  // 2a. Reject when fetched document contradicts (or fails to support, when required) endDate / explicit clocks
+  if (!evaluateFetchedDocumentTemporalBounds(fetchRec.rawContent, normalizedBody, candidate, options)) {
+    return false;
   }
 
   // 2b. Reject when fetched document names a conflicting room/hall within the same building

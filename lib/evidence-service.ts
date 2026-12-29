@@ -2263,6 +2263,13 @@ export async function verifyEvent(
             slug: schema.events.slug,
             title: schema.events.title,
             startDate: schema.events.startDate,
+            endDate: schema.events.endDate,
+            temporalPrecision: schema.events.temporalPrecision,
+            localStartTime: schema.events.localStartTime,
+            localEndTime: schema.events.localEndTime,
+            utcStartTime: schema.events.utcStartTime,
+            utcEndTime: schema.events.utcEndTime,
+            utcOffsetSeconds: schema.events.utcOffsetSeconds,
             placeId: schema.events.placeId,
             venueId: schema.events.venueId,
             subvenue: schema.events.subvenue,
@@ -2329,6 +2336,13 @@ export async function verifyEvent(
         const corroborationTarget = {
           title: evt.title,
           startDate: evt.startDate,
+          endDate: evt.endDate ?? null,
+          temporalPrecision: evt.temporalPrecision ?? null,
+          localStartTime: evt.localStartTime ?? null,
+          localEndTime: evt.localEndTime ?? null,
+          utcStartTime: evt.utcStartTime ?? null,
+          utcEndTime: evt.utcEndTime ?? null,
+          utcOffsetSeconds: evt.utcOffsetSeconds ?? null,
           venue: targetVenueName,
           subvenue: evt.subvenue || null,
           city: targetCityName,
@@ -2383,7 +2397,10 @@ export async function verifyEvent(
             .some(
               (f) =>
                 isQualifyingPrimaryVerificationSource(src, [f]) &&
-                fetchedDocumentCorroboratesCandidate(f, corroborationTarget)
+                fetchedDocumentCorroboratesCandidate(f, corroborationTarget, null, {
+                  requireExplicitTemporalSupport:
+                    src.verificationRejectionReason === CORPUS_OCCURRENCE_INVALIDATED_REASON,
+                })
             );
         });
         if (!qualifyingSource) {
@@ -2411,6 +2428,25 @@ export async function verifyEvent(
               eq(schema.events.verificationStatus, "provisional"),
               eq(schema.events.title, evt.title),
               eq(schema.events.startDate, evt.startDate),
+              evt.endDate == null ? isNull(schema.events.endDate) : eq(schema.events.endDate, evt.endDate),
+              evt.temporalPrecision == null
+                ? isNull(schema.events.temporalPrecision)
+                : eq(schema.events.temporalPrecision, evt.temporalPrecision),
+              evt.localStartTime == null
+                ? isNull(schema.events.localStartTime)
+                : eq(schema.events.localStartTime, evt.localStartTime),
+              evt.localEndTime == null
+                ? isNull(schema.events.localEndTime)
+                : eq(schema.events.localEndTime, evt.localEndTime),
+              evt.utcStartTime == null
+                ? isNull(schema.events.utcStartTime)
+                : eq(schema.events.utcStartTime, evt.utcStartTime),
+              evt.utcEndTime == null
+                ? isNull(schema.events.utcEndTime)
+                : eq(schema.events.utcEndTime, evt.utcEndTime),
+              evt.utcOffsetSeconds == null
+                ? isNull(schema.events.utcOffsetSeconds)
+                : eq(schema.events.utcOffsetSeconds, evt.utcOffsetSeconds),
               evt.placeId === null ? isNull(schema.events.placeId) : eq(schema.events.placeId, evt.placeId),
               evt.venueId === null ? isNull(schema.events.venueId) : eq(schema.events.venueId, evt.venueId),
               evt.subvenue === null ? isNull(schema.events.subvenue) : eq(schema.events.subvenue, evt.subvenue),
@@ -2536,6 +2572,13 @@ export async function verifyEvent(
   const memCorroborationTarget = {
     title: memEvt.title,
     startDate: memEvt.startDate,
+    endDate: memEvt.endDate ?? null,
+    temporalPrecision: memEvt.temporalPrecision ?? null,
+    localStartTime: memEvt.localStartTime ?? null,
+    localEndTime: memEvt.localEndTime ?? null,
+    utcStartTime: memEvt.utcStartTime ?? null,
+    utcEndTime: memEvt.utcEndTime ?? null,
+    utcOffsetSeconds: memEvt.utcOffsetSeconds ?? null,
     venue: memPlace?.venue || null,
     subvenue: memEvt.subvenue || null,
     city: memPlace?.city || null,
