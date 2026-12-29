@@ -107,17 +107,17 @@ Rehearsed locally using ephemeral **PostgreSQL 14.20 (Homebrew)** on an isolated
 | [app/admin/evidence/page.tsx](../../../app/admin/evidence/page.tsx) | Audited & Remediated | Provisional tab pill now uses `provisionalPagination.totalCount \|\| provisionalEvents.length`. |
 | [app/api/admin/evidence/route.ts](../../../app/api/admin/evidence/route.ts) | Audited & Remediated | Cookie fallback parity with `middleware.ts`, same-origin CSRF on `dev-bypass` POST, JSON content-type/400 validation, scrubbed 500s, `Cache-Control: no-store`. |
 | [middleware.ts](../../../middleware.ts) | Audited — Verified Clean | Session cookie & auth boundary verified against admin route. |
-| [lib/evidence-service.ts](../../../lib/evidence-service.ts) | Audited & Remediated | 7 temporal bounds carried in `approveCandidate`/`mergeCandidate`; target venue/subvenue/participants & `existingLink` checked; `.for("update")` + `updatedAt` guard; `verifyEvent` invalidation check. |
+| [lib/evidence-service.ts](../../../lib/evidence-service.ts) | Audited & Remediated | 7 temporal bounds carried in `approveCandidate`/`mergeCandidate`; target venue/subvenue/participants & `existingLink` checked; `.for("update")` + `updatedAt` guard; `verifyEvent` invalidation check; `5081929307` fixed (`verificationRejectionReason == null` guard + `!isHardVerificationRejectionReason` on promotion). |
 | [lib/ingestion/adapters/cspan-archival.ts](../../../lib/ingestion/adapters/cspan-archival.ts) | Audited — Verified Clean | Adapter contract and default confidence checked. |
 | [lib/ingestion/adapters/hansard.ts](../../../lib/ingestion/adapters/hansard.ts) | Audited — Verified Clean | Adapter contract and default confidence checked. |
 | [lib/ingestion/adapters/official-gazette.ts](../../../lib/ingestion/adapters/official-gazette.ts) | Audited — Verified Clean | Adapter contract and default confidence checked. |
 | [lib/ingestion/adapters/uk-court-circular.ts](../../../lib/ingestion/adapters/uk-court-circular.ts) | Audited — Verified Clean | Adapter contract and default confidence checked. |
 | [lib/ingestion/adapters/un-digital-library.ts](../../../lib/ingestion/adapters/un-digital-library.ts) | Audited — Verified Clean | Adapter contract and default confidence checked. |
 | [lib/ingestion/adapters/wire-service-feed.ts](../../../lib/ingestion/adapters/wire-service-feed.ts) | Audited — Verified Clean | Adapter contract and default confidence checked. |
-| [lib/ingestion/deduplicate.ts](../../../lib/ingestion/deduplicate.ts) | Audited — Verified Clean | Duplicate detection invariants checked. |
-| [lib/ingestion/pipeline.ts](../../../lib/ingestion/pipeline.ts) | Audited & Remediated | Full corroboration & `requireExplicitTemporalSupport` across all 3 merge/collision paths (incl. DB slug-collision `lockedPlaceVenue`/`lockedPlaceCity`/`lockedTargetParticipants` & `existingLink` hard-rejection guard); `.for("update")` + `updatedAt`; strict `liveNewEventVerified`/`liveMergeVerified` gating. |
+| [lib/ingestion/deduplicate.ts](../../../lib/ingestion/deduplicate.ts) | Audited & Remediated | Duplicate detection invariants checked; `tokenSimilarity` updated to Unicode NFKC `/[^\p{L}\p{N}]+/u` tokenization (`5081929316`). |
+| [lib/ingestion/pipeline.ts](../../../lib/ingestion/pipeline.ts) | Audited & Remediated | Full corroboration & `requireExplicitTemporalSupport` across all 3 merge/collision paths (incl. DB slug-collision `lockedPlaceVenue`/`lockedPlaceCity`/`lockedTargetParticipants` & `existingLink` hard-rejection guard); `.for("update")` + `updatedAt`; strict `liveNewEventVerified`/`liveMergeVerified` gating; `5081929307` fixed (`verificationRejectionReason == null` guard + `!isHardVerificationRejectionReason` on promotion). |
 | [lib/ingestion/resolve.ts](../../../lib/ingestion/resolve.ts) | Audited & Remediated | Fail closed on ambiguous multi-match results in `resolveEntityAsync`, `resolveEntity`, and `resolvePlaceAsync`. |
-| [lib/ingestion/source-verification.ts](../../../lib/ingestion/source-verification.ts) | Audited & Remediated | SSRF guard + manual redirect loop; single-day `endDate == null` guard; alphanumeric hyphen-safe room conflict regex; clock contradiction bounds; `reconcileCorpusEventSyncState` invalidation & non-deletion. |
+| [lib/ingestion/source-verification.ts](../../../lib/ingestion/source-verification.ts) | Audited & Remediated | SSRF guard + manual redirect loop; single-day `endDate == null` guard; alphanumeric hyphen-safe room conflict regex; clock contradiction bounds; `reconcileCorpusEventSyncState` invalidation & non-deletion (`5082744582` unchecked non-seed exclusion from `allSourcesRejected`); Unicode NFKC tokenization in short-title corroboration & contradiction (`5081929316`). |
 | [lib/ingestion/types.ts](../../../lib/ingestion/types.ts) | Audited — Verified Clean | Shared ingestion DTO types checked. |
 | [scripts/audit-database-gaps.ts](../../../scripts/audit-database-gaps.ts) | Audited — Verified Clean | Read-only gap audit script checked. |
 | [scripts/enrich-database-records.ts](../../../scripts/enrich-database-records.ts) | Audited — Verified Clean | Additive enrichment invariants checked. |
@@ -244,24 +244,41 @@ Rehearsed locally using ephemeral **PostgreSQL 14.20 (Homebrew)** on an isolated
 | [tests/git-workflow-rules.test.mjs](../../../tests/git-workflow-rules.test.mjs) | Audited — Verified Clean | Passing. |
 | [tests/people-directory.test.mjs](../../../tests/people-directory.test.mjs) | Audited — Verified Clean | Passing. |
 | [tests/places-hierarchy.test.mjs](../../../tests/places-hierarchy.test.mjs) | Audited — Verified Clean | Passing. |
-| [tests/pr44-stabilization-and-concurrency.test.mjs](../../../tests/pr44-stabilization-and-concurrency.test.mjs) | Audited & Remediated | Updated non-deletion assertion; added Option A 9-area & finalisation 5-area behavioral regression suites. |
+| [tests/pr44-stabilization-and-concurrency.test.mjs](../../../tests/pr44-stabilization-and-concurrency.test.mjs) | Audited & Remediated | Updated non-deletion assertion; added Option A 9-area, finalisation 5-area, and `5081929307`/`5082744582`/`5081929316` consecutive-sync & Unicode behavioral regression suites. |
 | [tests/roles-and-offices.test.mjs](../../../tests/roles-and-offices.test.mjs) | Audited & Remediated | Added `hmr: false`, fixed `fetchProvenance:`, added `.eq()` on `mockSupabase` stubs. |
 | [tests/temporal-evidence-standards.test.mjs](../../../tests/temporal-evidence-standards.test.mjs) | Audited & Remediated | Aligned 3 stale source-string checks with strictly stronger `liveNewEventVerified` / `isConfidence` gates. |
 | [tests/ui-components.test.mjs](../../../tests/ui-components.test.mjs) | Audited & Remediated | Updated backdrop/appearance/supports/contrast assertions and fixed AST tuple unpacking in `extractProp`. |
 
 ---
 
+### CodeRabbit Resolution & Remaining Out-of-Scope Findings
+
+**Resolved in this targeted follow-up pass:**
+- **`5081929307` (Major)** — Preserved `"occurrence-changed"` (and any existing rejection reason) across mismatched merges in [`lib/evidence-service.ts`](../../../lib/evidence-service.ts) and [`lib/ingestion/pipeline.ts`](../../../lib/ingestion/pipeline.ts) (`existingLink.verificationRejectionReason == null` guard + `!isHardVerificationRejectionReason(existingLink?.verificationRejectionReason)` on promotion).
+- **`5082744582` (Major)** — Excluded unchecked non-seed citations (`verificationEligible: false, verificationRejectionReason: null`) from `allSourcesRejected` in [`lib/ingestion/source-verification.ts`](../../../lib/ingestion/source-verification.ts) so preserved citations cannot lift rejected verification evidence across repeated syncs.
+- **`5081929316` (Minor)** — Switched corroboration/contradiction and `tokenSimilarity` tokenization to Unicode NFKC (`/[^\p{L}\p{N}]+/u`) in [`lib/ingestion/source-verification.ts`](../../../lib/ingestion/source-verification.ts) and [`lib/ingestion/deduplicate.ts`](../../../lib/ingestion/deduplicate.ts), verified across Cyrillic, Hebrew, Arabic, Greek, conflicting evidence, and `rawText` alignment.
+
+**Remaining out-of-scope Major CodeRabbit comments raised on `df4b62a` (tracked transparently; not modified in this scoped pass):**
+- **`5082744544`** — `data/seeds/epstein-network-people.ts:28` (and `data/seeds/global-figures-people.ts:328`): `people.publication_status` `CHECK` constraint in baseline `20240904000000:45` omits `'merged'` (note: live Supabase production already stores `'merged'` on those rows, so a fresh-DB CHECK migration is needed if running `sync-corpus-to-supabase.ts` against a baseline-constrained DB).
+- **`5082744671`** — `supabase/migrations/20260904200000_reconcile_bio_tables_and_verification_cleanup.sql:188`: `correction_reason` cleanup predicate filters by `title` rather than scoping explicitly to Shimon Peres's `person_id` and the 2012/2014 milestone identities.
+- **`5082744552`** — `lib/evidence-service.ts:619`: `approveCandidate` validates candidate local/UTC clocks and offset but omits persisting them on the created DB/memory event row.
+- **`5082744634`** — `scripts/gemini-pr-review.mjs:150`: `stripFencedCodeBlocks` misses an opening fence placed immediately after a list marker (`- \`\`\`md`), allowing a closing fence to hide a trailing blocking verdict.
+- **`5082744578`** — `lib/ingestion/source-verification.ts:1467`: Clock comparison treats historical/incidental clock references in a matching transcript as contradictory without occurrence attribution.
+- **`5082744570`** — `lib/ingestion/source-verification.ts:1381`: Incidental `allDates` occurrence can cancel an explicit `rangesFromStart` conflict or satisfy `requireExplicitTemporalSupport`.
+
+---
+
 ## 5. Final Verification Pipeline Summary
 
-All 6 verification gates passed with **exit code `0`** on the exact final branch state prior to committing to PR #44:
+All 6 verification gates passed with **exit code `0`** on the exact commit state:
 
 | Gate | Command | Exit Code | Result Summary |
 | :--- | :--- | :---: | :--- |
-| **Docs Generation & Validation** | `npm run docs:generate && npm run docs:validate` | `0` | 6 derived indexes updated; **45 documents, 39 schema tables, 17 requirements, 0 errors** (9 non-blocking size advisories) |
+| **Docs Generation & Validation** | `npm run docs:generate && npm run docs:validate` | `0` | 0 derived index changes needed; **45 documents, 39 schema tables, 17 requirements, 0 errors** (9 non-blocking size advisories) |
 | **Typecheck** | `npx tsc --noEmit` | `0` | 0 errors |
 | **Lint** | `npm run lint` | `0` | 0 errors, 0 warnings |
-| **Production Build** | `npm run build:vercel` | `0` | Compiled in `23.5s`, TypeScript in `18.5s`, **27 routes** generated |
-| **Automated Test Suite** | `node --test tests/*.test.mjs` | `0` | **302 tests, 9 suites: 301 pass, 0 fail, 1 skipped, 0 cancelled** (`6.23s`) |
+| **Production Build** | `npm run build:vercel` | `0` | Compiled in `35.9s`, TypeScript in `25.1s`, **27 routes** generated |
+| **Automated Test Suite** | `node --test tests/*.test.mjs` | `0` | **303 tests, 9 suites: 302 pass, 0 fail, 1 skipped, 0 cancelled** (`35.10s`) |
 | **Git Workflow Invariants** | `node scripts/verify-git-workflow.mjs` | `0` | Rebased cleanly on `origin/main` (`1086f440`); all 4 PR branch isolation & anti-cascade rules verified |
 
 ### Completeness & Safety Checks

@@ -3234,3 +3234,275 @@ test("Option A finalisation regression suite: display location, evidence-service
     assert.equal(fs.existsSync(path.join(root, relPath)), true, `AGENTS.md Section 7 references missing file: ${relPath}`);
   }
 });
+
+test("CodeRabbit 5081929307, 5082744582, and 5081929316: occurrence marker preservation across merges/syncs and Unicode corroboration", async () => {
+  const verifMod = await vite.ssrLoadModule("/lib/ingestion/source-verification.ts");
+  const dedupMod = await vite.ssrLoadModule("/lib/ingestion/deduplicate.ts");
+
+  // 1. Source-level invariant verification for 5081929307 in both evidence-service.ts and pipeline.ts
+  const evidenceSrc = fs.readFileSync(path.join(root, "lib/evidence-service.ts"), "utf8");
+  const pipelineSrc = fs.readFileSync(path.join(root, "lib/ingestion/pipeline.ts"), "utf8");
+
+  assert.match(
+    evidenceSrc,
+    /!describesTargetForDbMerge\s*&&\s*!existingLink\.verificationEligible\s*&&\s*existingLink\.verificationRejectionReason\s*==\s*null/,
+    "evidence-service.ts must only record candidate-target-mismatch when verificationRejectionReason is null"
+  );
+  assert.match(
+    evidenceSrc,
+    /const dbLinkEligible\s*=\s*describesTargetForDbMerge\s*&&\s*hasCorroboratingDbMergeFetch\s*&&\s*!isHardVerificationRejectionReason\(existingLink\?\.verificationRejectionReason\);/,
+    "evidence-service.ts must never promote a hard-rejected existingLink on merge"
+  );
+  assert.match(
+    pipelineSrc,
+    /!describesTargetForLiveMerge\s*&&\s*!existingLink\.verificationEligible\s*&&\s*existingLink\.verificationRejectionReason\s*==\s*null/,
+    "pipeline.ts must only record candidate-target-mismatch when verificationRejectionReason is null"
+  );
+  assert.match(
+    pipelineSrc,
+    /const liveLinkEligible\s*=\s*describesTargetForLiveMerge\s*&&\s*liveHasCorroboratingFetch\s*&&\s*!hasDemonstratedFetchConflict\s*&&\s*!isHardVerificationRejectionReason\(existingLink\?\.verificationRejectionReason\);/,
+    "pipeline.ts must never promote a hard-rejected existingLink on merge"
+  );
+
+  // 2. 3-step consecutive sync sequence preserving occurrence-changed across mismatched merge & repeated syncs
+  const baseEvt = {
+    id: "evt-cr-5081929307",
+    slug: "evt-cr-5081929307",
+    eventType: "summit",
+    title: "Vienna Energy Forum",
+    summary: "Multilateral ministerial session",
+    startDate: "2024-11-10",
+    endDate: "2024-11-10",
+    temporalPrecision: "exact-day",
+    venue: "Hofburg Palace",
+    subvenue: null,
+    city: "Vienna",
+    country: "Austria",
+    latitude: 48.2065,
+    longitude: 16.3653,
+  };
+  const baseParts = [{ personId: "person-vienna-1", attendanceMode: "physical" }];
+
+  // Sync 1: occurrenceChanged = true -> demotes to provisional and marks seed link occurrence-changed
+  const sync1 = verifMod.reconcileCorpusEventSyncState({
+    existingEvent: { ...baseEvt, verificationStatus: "verified", confidenceScore: 0.98 },
+    existingLinks: [
+      { sourceId: "src-seed-vienna", verificationEligible: true, verificationRejectionReason: null },
+    ],
+    hasReviewedVerificationAudit: true,
+    existingParticipants: baseParts,
+    incomingParticipants: baseParts,
+    incomingEvent: { ...baseEvt, startDate: "2024-11-11", verificationStatus: "verified", confidenceScore: 1.0 },
+    seedSourceIds: ["src-seed-vienna"],
+  });
+  assert.equal(sync1.occurrenceChanged, true);
+  assert.equal(sync1.verificationStatus, "provisional");
+  assert.ok(sync1.confidenceScore <= 0.7);
+  assert.equal(sync1.reconciledLinks[0].verificationRejectionReason, "occurrence-changed");
+
+  // Simulate mismatched merge guard: existing reason is non-null ("occurrence-changed"), so merge leaves it intact
+  const linksAfterMismatchedMerge = sync1.reconciledLinks.map((link) => ({
+    sourceId: link.sourceId,
+    verificationEligible: link.verificationEligible,
+    verificationRejectionReason:
+      link.verificationRejectionReason == null ? "candidate-target-mismatch" : link.verificationRejectionReason,
+  }));
+  assert.equal(linksAfterMismatchedMerge[0].verificationRejectionReason, "occurrence-changed");
+
+  // Sync 2: unchanged event with incoming verified status MUST remain provisional and keep occurrence-changed
+  const sync2 = verifMod.reconcileCorpusEventSyncState({
+    existingEvent: { ...baseEvt, startDate: "2024-11-11", verificationStatus: sync1.verificationStatus, confidenceScore: sync1.confidenceScore },
+    existingLinks: [
+      ...linksAfterMismatchedMerge,
+      { sourceId: "src-unchecked-merged", verificationEligible: false, verificationRejectionReason: null },
+    ],
+    hasReviewedVerificationAudit: false,
+    existingParticipants: baseParts,
+    incomingParticipants: baseParts,
+    incomingEvent: { ...baseEvt, startDate: "2024-11-11", verificationStatus: "verified", confidenceScore: 1.0 },
+    seedSourceIds: ["src-seed-vienna"],
+  });
+  assert.equal(sync2.occurrenceChanged, false);
+  assert.equal(sync2.verificationStatus, "provisional");
+  assert.ok(sync2.confidenceScore <= 0.7);
+  assert.equal(
+    sync2.reconciledLinks.find((l) => l.sourceId === "src-seed-vienna")?.verificationRejectionReason,
+    "occurrence-changed"
+  );
+  assert.ok(sync2.reconciledLinks.some((l) => l.sourceId === "src-unchecked-merged"));
+
+  // Sync 3: repeated sync remains provisional and retains marker
+  const sync3 = verifMod.reconcileCorpusEventSyncState({
+    existingEvent: { ...baseEvt, startDate: "2024-11-11", verificationStatus: sync2.verificationStatus, confidenceScore: sync2.confidenceScore },
+    existingLinks: sync2.reconciledLinks.map((l) => ({
+      sourceId: l.sourceId,
+      verificationEligible: l.verificationEligible,
+      verificationRejectionReason: l.verificationRejectionReason,
+    })),
+    hasReviewedVerificationAudit: false,
+    existingParticipants: baseParts,
+    incomingParticipants: baseParts,
+    incomingEvent: { ...baseEvt, startDate: "2024-11-11", verificationStatus: "verified", confidenceScore: 1.0 },
+    seedSourceIds: ["src-seed-vienna"],
+  });
+  assert.equal(sync3.verificationStatus, "provisional");
+  assert.ok(sync3.confidenceScore <= 0.7);
+  assert.equal(
+    sync3.reconciledLinks.find((l) => l.sourceId === "src-seed-vienna")?.verificationRejectionReason,
+    "occurrence-changed"
+  );
+
+  // 3. 5082744582: unchecked non-seed citation must NOT lift rejected seed verification across repeated syncs
+  const rejSync1 = verifMod.reconcileCorpusEventSyncState({
+    existingEvent: { ...baseEvt, verificationStatus: "provisional", confidenceScore: 0.7 },
+    existingLinks: [
+      { sourceId: "src-seed-vienna", verificationEligible: false, verificationRejectionReason: "candidate-target-mismatch" },
+      { sourceId: "src-unchecked-extra", verificationEligible: false, verificationRejectionReason: null },
+    ],
+    hasReviewedVerificationAudit: false,
+    existingParticipants: baseParts,
+    incomingParticipants: baseParts,
+    incomingEvent: { ...baseEvt, verificationStatus: "verified", confidenceScore: 1.0 },
+    seedSourceIds: ["src-seed-vienna"],
+  });
+  assert.equal(rejSync1.verificationStatus, "provisional");
+  assert.ok(rejSync1.confidenceScore <= 0.7);
+  assert.ok(rejSync1.reconciledLinks.some((l) => l.sourceId === "src-unchecked-extra"));
+  const rejSync2 = verifMod.reconcileCorpusEventSyncState({
+    existingEvent: { ...baseEvt, verificationStatus: rejSync1.verificationStatus, confidenceScore: rejSync1.confidenceScore },
+    existingLinks: rejSync1.reconciledLinks.map((l) => ({
+      sourceId: l.sourceId,
+      verificationEligible: l.verificationEligible,
+      verificationRejectionReason: l.verificationRejectionReason,
+    })),
+    hasReviewedVerificationAudit: false,
+    existingParticipants: baseParts,
+    incomingParticipants: baseParts,
+    incomingEvent: { ...baseEvt, verificationStatus: "verified", confidenceScore: 1.0 },
+    seedSourceIds: ["src-seed-vienna"],
+  });
+  assert.equal(rejSync2.verificationStatus, "provisional");
+  assert.ok(rejSync2.confidenceScore <= 0.7);
+
+  // 4. 5081929316: Unicode corroboration (Cyrillic, Hebrew, Arabic, Greek) + conflicting evidence + rawText alignment
+  const makeFetch = (rawContent) => ({
+    sourceId: "src-unicode-test",
+    url: "https://example.gov/unicode",
+    httpStatus: 200,
+    sha256: sha256Hex(rawContent),
+    rawContent,
+    fetchProvenance: "verified-http-fetch",
+    fetchedAt: new Date().toISOString(),
+  });
+
+  // 4a. Cyrillic short-title fallback ("G7 Aid" with Cyrillic participant & city)
+  const cyrillicMatch = "2024-06-15. Встреча G7 Aid в Киев. Выступил Владимир Зеленский.";
+  const cyrillicCandidate = {
+    title: "G7 Aid",
+    startDate: "2024-06-15",
+    city: "Киев",
+    participants: [{ name: "Владимир Зеленский" }],
+  };
+  assert.equal(
+    verifMod.fetchedDocumentCorroboratesCandidate(makeFetch(cyrillicMatch), cyrillicCandidate),
+    true,
+    "Cyrillic participant and city must corroborate short ASCII title G7 Aid"
+  );
+
+  // 4b. Cyrillic conflicting date, room, and wrong speaker
+  const cyrillicWrongDate = "2024-06-20. Встреча G7 Aid в Киев. Выступил Владимир Зеленский.";
+  assert.equal(
+    verifMod.fetchedDocumentCorroboratesCandidate(makeFetch(cyrillicWrongDate), cyrillicCandidate),
+    false,
+    "Conflicting date must reject Cyrillic short-title corroboration"
+  );
+  assert.equal(
+    verifMod.fetchedDocumentPositivelyContradictsCandidate(makeFetch(cyrillicWrongDate), cyrillicCandidate),
+    true
+  );
+
+  const cyrillicWrongRoom = "2024-06-15. Встреча G7 Aid в Киев, Room 14. Выступил Владимир Зеленский.";
+  assert.equal(
+    verifMod.fetchedDocumentCorroboratesCandidate(makeFetch(cyrillicWrongRoom), {
+      ...cyrillicCandidate,
+      subvenue: "Room 1",
+    }),
+    false,
+    "Conflicting room must reject Cyrillic corroboration"
+  );
+  assert.equal(
+    verifMod.fetchedDocumentPositivelyContradictsCandidate(makeFetch(cyrillicWrongRoom), {
+      ...cyrillicCandidate,
+      subvenue: "Room 1",
+    }),
+    true
+  );
+
+  const cyrillicWrongSpeaker = "2024-06-15. Встреча G7 Aid в Киев. Выступил Алексей Иванов.";
+  assert.equal(
+    verifMod.fetchedDocumentCorroboratesCandidate(makeFetch(cyrillicWrongSpeaker), cyrillicCandidate),
+    false,
+    "Missing Cyrillic participant must reject corroboration"
+  );
+
+  // 4c. Additional non-Latin scripts: Hebrew, Arabic, Greek
+  const scriptFixtures = [
+    {
+      name: "Hebrew",
+      body: "2024-06-15. ישיבת G7 Aid ב ירושלים. השתתף בנימין נתניהו.",
+      badDateBody: "2024-06-19. ישיבת G7 Aid ב ירושלים. השתתף בנימין נתניהו.",
+      cand: { title: "G7 Aid", startDate: "2024-06-15", city: "ירושלים", participants: [{ name: "בנימין נתניהו" }] },
+    },
+    {
+      name: "Arabic",
+      body: "2024-06-15. اجتماع G7 Aid في القاهرة. شارك عبد الفتاح السيسي.",
+      badDateBody: "2024-06-19. اجتماع G7 Aid في القاهرة. شارك عبد الفتاح السيسي.",
+      cand: { title: "G7 Aid", startDate: "2024-06-15", city: "القاهرة", participants: [{ name: "عبد الفتاح السيسي" }] },
+    },
+    {
+      name: "Greek",
+      body: "2024-06-15. Σύνοδος G7 Aid στην Αθήνα. Συμμετείχε Κυριάκος Μητσοτάκης.",
+      badDateBody: "2024-06-19. Σύνοδος G7 Aid στην Αθήνα. Συμμετείχε Κυριάκος Μητσοτάκης.",
+      cand: { title: "G7 Aid", startDate: "2024-06-15", city: "Αθήνα", participants: [{ name: "Κυριάκος Μητσοτάκης" }] },
+    },
+  ];
+  for (const fx of scriptFixtures) {
+    assert.equal(
+      verifMod.fetchedDocumentCorroboratesCandidate(makeFetch(fx.body), fx.cand),
+      true,
+      `${fx.name} matching body must corroborate G7 Aid`
+    );
+    assert.equal(
+      verifMod.fetchedDocumentCorroboratesCandidate(makeFetch(fx.badDateBody), fx.cand),
+      false,
+      `${fx.name} conflicting date must reject corroboration`
+    );
+  }
+
+  // 4d. Unicode tokenSimilarity & rawText alignment
+  assert.ok(
+    dedupMod.tokenSimilarity("Встреча в Киев Владимир Зеленский", "2024-06-15 Встреча G7 Aid в Киев Выступил Владимир Зеленский") > 0.35,
+    "Unicode tokenSimilarity must align matching Cyrillic excerpts"
+  );
+  assert.equal(
+    dedupMod.tokenSimilarity("Совершенно другой текст протокола", "2024-06-15 Встреча G7 Aid в Киев Выступил Владимир Зеленский"),
+    0,
+    "Unicode tokenSimilarity must return 0 for unrelated Cyrillic text"
+  );
+  assert.equal(
+    verifMod.fetchedDocumentCorroboratesCandidate(
+      makeFetch(cyrillicMatch),
+      cyrillicCandidate,
+      "2024-06-15. Встреча G7 Aid в Киев. Выступил Владимир Зеленский."
+    ),
+    true
+  );
+  assert.equal(
+    verifMod.fetchedDocumentCorroboratesCandidate(
+      makeFetch(cyrillicMatch),
+      cyrillicCandidate,
+      "Совершенно другой текст протокола без совпадений"
+    ),
+    false
+  );
+});

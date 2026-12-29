@@ -1456,7 +1456,10 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
                 requireExplicitTemporalSupport: requireExplicitForDbMerge,
               })
           );
-          const dbLinkEligible = describesTargetForDbMerge && hasCorroboratingDbMergeFetch;
+          const dbLinkEligible =
+            describesTargetForDbMerge &&
+            hasCorroboratingDbMergeFetch &&
+            !isHardVerificationRejectionReason(existingLink?.verificationRejectionReason);
 
           if (!existingLink) {
             await tx.insert(schema.eventSources).values({
@@ -1479,7 +1482,7 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
           } else if (
             !describesTargetForDbMerge &&
             !existingLink.verificationEligible &&
-            !isHardVerificationRejectionReason(existingLink.verificationRejectionReason)
+            existingLink.verificationRejectionReason == null
           ) {
             await tx
               .update(schema.eventSources)

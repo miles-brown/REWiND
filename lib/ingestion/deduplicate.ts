@@ -52,8 +52,8 @@ export function calculateEventFingerprint(
 
 // Calculate token similarity between two strings (Jaccard)
 export function tokenSimilarity(strA: string, strB: string): number {
-  const setA = new Set(strA.toLowerCase().split(/\W+/).filter(Boolean));
-  const setB = new Set(strB.toLowerCase().split(/\W+/).filter(Boolean));
+  const setA = new Set(strA.normalize("NFKC").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean));
+  const setB = new Set(strB.normalize("NFKC").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean));
 
   if (setA.size === 0 || setB.size === 0) return 0;
 

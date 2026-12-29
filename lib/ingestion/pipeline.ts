@@ -1146,7 +1146,10 @@ export function processCandidateEvent(
               })
           );
           const liveLinkEligible =
-            describesTargetForLiveMerge && liveHasCorroboratingFetch && !hasDemonstratedFetchConflict;
+            describesTargetForLiveMerge &&
+            liveHasCorroboratingFetch &&
+            !hasDemonstratedFetchConflict &&
+            !isHardVerificationRejectionReason(existingLink?.verificationRejectionReason);
 
           if (!existingLink) {
             await tx.insert(schema.eventSources).values({
@@ -1169,7 +1172,7 @@ export function processCandidateEvent(
           } else if (
             !describesTargetForLiveMerge &&
             !existingLink.verificationEligible &&
-            !isHardVerificationRejectionReason(existingLink.verificationRejectionReason)
+            existingLink.verificationRejectionReason == null
           ) {
             await tx
               .update(schema.eventSources)

@@ -1579,13 +1579,13 @@ export function fetchedDocumentCorroboratesCandidate(
   if (!fetchRec || typeof fetchRec.rawContent !== "string") {
     return false;
   }
-  const normalizedBody = fetchRec.rawContent.toLowerCase().replace(/\s+/g, " ").trim();
+  const normalizedBody = fetchRec.rawContent.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
   if (!normalizedBody) {
     return false;
   }
 
   // 1. If the adapter/source supplied a rawText excerpt, the fetched body must align with it
-  const trimmedRawText = typeof rawText === "string" ? rawText.toLowerCase().replace(/\s+/g, " ").trim() : "";
+  const trimmedRawText = typeof rawText === "string" ? rawText.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim() : "";
   const hasAlignedRawText = trimmedRawText.length >= 16;
   if (hasAlignedRawText) {
     const prefixSnippet = trimmedRawText.slice(0, Math.min(48, trimmedRawText.length));
@@ -1628,11 +1628,11 @@ export function fetchedDocumentCorroboratesCandidate(
   }
 
   // 3. Require occurrence-specific anchoring — speaker name alone never establishes verification
-  const bodyWords = new Set(normalizedBody.split(/[^a-z0-9]+/).filter(Boolean));
+  const bodyWords = new Set(normalizedBody.split(/[^\p{L}\p{N}]+/u).filter(Boolean));
   const participantTokens = Array.from(
     new Set(
       (candidate.participants || [])
-        .flatMap((p) => (p.name || "").toLowerCase().split(/[^a-z0-9]+/))
+        .flatMap((p) => (p.name || "").normalize("NFKC").toLowerCase().split(/[^\p{L}\p{N}]+/u))
         .filter((tok) => tok.length >= 4 && !CORROBORATION_STOPWORDS.has(tok))
     )
   );
@@ -1642,8 +1642,9 @@ export function fetchedDocumentCorroboratesCandidate(
   const locationTokens = Array.from(
     new Set(
       `${candidate.venue || ""} ${candidate.city || ""}`
+        .normalize("NFKC")
         .toLowerCase()
-        .split(/[^a-z0-9]+/)
+        .split(/[^\p{L}\p{N}]+/u)
         .filter((tok) => tok.length >= 4 && !CORROBORATION_STOPWORDS.has(tok))
     )
   );
@@ -1653,8 +1654,9 @@ export function fetchedDocumentCorroboratesCandidate(
   const titleTokens = Array.from(
     new Set(
       (candidate.title || "")
+        .normalize("NFKC")
         .toLowerCase()
-        .split(/[^a-z0-9]+/)
+        .split(/[^\p{L}\p{N}]+/u)
         .filter(
           (tok) =>
             tok.length >= 4 &&
@@ -1670,10 +1672,11 @@ export function fetchedDocumentCorroboratesCandidate(
   const matchedDistinctiveTitleTokens = distinctiveTitleTokens.filter((tok) => bodyWords.has(tok));
 
   const normalizedTitle = (candidate.title || "")
+    .normalize("NFKC")
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
-  const normalizedBodyAlphaNum = normalizedBody.replace(/[^a-z0-9]+/g, " ").trim();
+  const normalizedBodyAlphaNum = normalizedBody.replace(/[^\p{L}\p{N}]+/gu, " ").trim();
   const hasExactTitleFallback =
     titleTokens.length === 0 &&
     normalizedTitle.length >= 2 &&
@@ -1754,12 +1757,12 @@ export function fetchedDocumentPositivelyContradictsCandidate(
   ) {
     return false;
   }
-  const normalizedBody = fetchRec.rawContent.toLowerCase().replace(/\s+/g, " ").trim();
+  const normalizedBody = fetchRec.rawContent.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
   if (!normalizedBody) {
     return false;
   }
 
-  const trimmedRawText = typeof rawText === "string" ? rawText.toLowerCase().replace(/\s+/g, " ").trim() : "";
+  const trimmedRawText = typeof rawText === "string" ? rawText.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim() : "";
   const hasAlignedRawText = trimmedRawText.length >= 16;
   if (hasAlignedRawText) {
     const prefixSnippet = trimmedRawText.slice(0, Math.min(48, trimmedRawText.length));
@@ -2498,9 +2501,15 @@ export function reconcileCorpusEventSyncState(params: {
   const hasActiveEligibleReviewedSource = reconciledLinks.some(
     (link) => link.verificationEligible && link.verificationRejectionReason == null
   );
+  const evaluatedLinksForRejection = reconciledLinks.filter(
+    (link) =>
+      seedIdSet.has(link.sourceId) ||
+      link.verificationEligible ||
+      link.verificationRejectionReason != null
+  );
   const allSourcesRejected =
-    reconciledLinks.length > 0 &&
-    reconciledLinks.every((link) => link.verificationRejectionReason != null);
+    evaluatedLinksForRejection.length > 0 &&
+    evaluatedLinksForRejection.every((link) => link.verificationRejectionReason != null);
   const hasOccurrenceInvalidationMarker = reconciledLinks.some(
     (link) => link.verificationRejectionReason === CORPUS_OCCURRENCE_INVALIDATED_REASON
   );
