@@ -20,7 +20,7 @@ const vite = await createServer({
   configFile: false,
   root,
   resolve: { alias: { "@": root } },
-  server: { middlewareMode: true },
+  server: { middlewareMode: true, hmr: false },
 });
 
 after(async () => {
@@ -385,18 +385,22 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
   await t.test("getPersonBySlugWithStatus suppresses withdrawn database records without seed fallback", async () => {
     const mockSupabase = {
       from: () => ({
-        select: () => ({
-          or: () => ({
-            maybeSingle: async () => ({
-              data: {
-                id: "person-withdrawn",
-                slug: "benjamin-netanyahu",
-                publication_status: "withdrawn",
-              },
-              error: null,
+        select: () => {
+          const query = {
+            eq: () => query,
+            or: () => ({
+              maybeSingle: async () => ({
+                data: {
+                  id: "person-withdrawn",
+                  slug: "benjamin-netanyahu",
+                  publication_status: "withdrawn",
+                },
+                error: null,
+              }),
             }),
-          }),
-        }),
+          };
+          return query;
+        },
       }),
     };
 
@@ -408,14 +412,18 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
   await t.test("getPersonBySlugWithStatus preserves publication restrictions and returns canonical miss for absent or unpublished records", async () => {
     const mockSupabase = {
       from: () => ({
-        select: () => ({
-          or: () => ({
-            maybeSingle: async () => ({
-              data: null,
-              error: null,
+        select: () => {
+          const query = {
+            eq: () => query,
+            or: () => ({
+              maybeSingle: async () => ({
+                data: null,
+                error: null,
+              }),
             }),
-          }),
-        }),
+          };
+          return query;
+        },
       }),
     };
 
@@ -4307,7 +4315,7 @@ test("PR 44 Code Review Fixes — Database Scripts, Person Dossier Fallback & Ve
       verifMod.fetchedDocumentCorroboratesCandidate(
         {
           sourceId: "src-mismatch",
-          method: "verified-http-fetch",
+          fetchProvenance: "verified-http-fetch",
           url: "https://example.gov/hansard",
           httpStatus: 200,
           sha256: crypto.createHash("sha256").update("Unrelated fisheries quota debate from 2019").digest("hex"),

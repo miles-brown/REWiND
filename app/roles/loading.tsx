@@ -7,8 +7,14 @@ export default function RolesLoading() {
         <p>Loading chronological succession records and scrollytelling timelines...</p>
       </header>
 
-      <div style={{ maxWidth: "1280px", margin: "0 auto", padding: "0 24px" }}>
+      <div
+        role="status"
+        aria-busy="true"
+        aria-label="Loading offices and leadership"
+        style={{ maxWidth: "1280px", margin: "0 auto", padding: "0 24px" }}
+      >
         <div
+          aria-hidden="true"
           style={{
             display: "flex",
             gap: "12px",
@@ -33,6 +39,7 @@ export default function RolesLoading() {
         </div>
 
         <div
+          aria-hidden="true"
           style={{
             height: "180px",
             borderRadius: "16px",
@@ -43,7 +50,7 @@ export default function RolesLoading() {
           }}
         />
 
-        <div className="roles-scrollytelling-layout">
+        <div className="roles-scrollytelling-layout" aria-hidden="true">
           <div
             style={{
               height: "400px",

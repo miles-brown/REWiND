@@ -11,7 +11,7 @@ import {
   text,
   timestamp,
 } from "drizzle-orm/pg-core";
-import { events, organisations, people, places, sources } from "./schema";
+import { events, organisations, people, places, sources, topics } from "./schema";
 
 // ==========================================
 // 1. Event Series & Hierarchy
@@ -213,8 +213,10 @@ export const eventTopics = pgTable("event_topics", {
   eventId: text("event_id")
     .references(() => events.id, { onDelete: "cascade" })
     .notNull(),
-  topicId: text("topic_id").notNull(),
-  relationshipType: text("relationship_type").notNull(), // official-theme, primary-topic, secondary-topic
+  topicId: text("topic_id")
+    .references(() => topics.id, { onDelete: "cascade" })
+    .notNull(),
+  relationshipType: text("relationship_type").default("primary-topic").notNull(), // official-theme, primary-topic, secondary-topic
   relevance: doublePrecision("relevance").default(1.0).notNull(),
 });
 

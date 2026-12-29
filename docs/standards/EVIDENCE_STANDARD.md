@@ -75,7 +75,7 @@ REWiND independently evaluates:
 3. `evidence_form` (direct vs. inferential)
 4. `evidence_strength` (conclusive vs. circumstantial)
 5. `claim_status` (verdict on the proposition)
-6. Qualitative `confidence` enum (`"limited" | "confirmed" | "reported" | "disputed" | "contradicted"`, default strictly `"limited"`), kept distinct from numeric `events.confidence_score` (`0.5` provisional / `0.98` verified) which requires a corroborating `verified-http-fetch` body.
+6. Qualitative `Confidence` enum (`"confirmed" | "strong" | "moderate" | "limited" | "disputed"`, default strictly `"limited"`), kept distinct from `ClaimStatus` (`"ESTABLISHED" | "STRONGLY SUPPORTED" | "SUPPORTED" | "PROVISIONAL" | "UNVERIFIED" | "DISPUTED" | "CONTRADICTED" | "DEMONSTRABLY FALSE" | "UNKNOWN"`) and from numeric `events.confidence_score` (`0.5` provisional / `0.98` verified) which requires a corroborating `verified-http-fetch` body.
 
 ---
 

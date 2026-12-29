@@ -40,7 +40,7 @@ export default async function ComparePage(props: {
   const initialPersonB = validPersonB || findTopCoAttendee(personA, people, allEvents);
 
   return (
-    <div className="page-shell compare-page">
+    <div className="page-shell">
       <header className="page-hero">
         <span className="eyebrow">
           <ArrowLeftRight size={14} /> TIMELINE COMPARISON

@@ -6,11 +6,12 @@ const TITLE_HONORIFIC_PREFIX_REGEX =
   /^(King|Queen|Prince|Princess|Duke|Duchess|Grand\s+Duke|Grand\s+Duchess|Count|Countess|Pope|Archbishop|Infanta|Infante|Rabbi|Father|Pastor|Sheikh|Ayatollah|President|Prime\s+Minister|Senator|Governor|Ambassador|General|Admiral|Justice|Judge|Secretary|Director|Sir|Lord|Lady|Dame|Dr|Dr\.)\s+/i;
 
 const REGNAL_ORDINAL_REGEX =
-  /^(?:X{1,3}(?:IX|IV|V?I{0,3})?|IX|IV|VI{0,3}|I{1,3}|1st|2nd|3rd|4th|5th|6th|7th|8th|9th|10th)$/i;
+  /^(?:X{1,3}(?:IX|IV|V?I{0,3})|IX|IV|V?I{1,3}|1st|2nd|3rd|4th|5th|6th|7th|8th|9th|10th)$/;
 
 /**
  * Generates a 2-character uppercase monogram for a person or entity name.
  * Strips titles, honorifics, and regnal ordinals so e.g. "King Charles III" -> "CH", "Queen Elizabeth II" -> "EL", "Pope John Paul II" -> "JP".
+ * Preserves personal names such as "Xi Jinping" -> "XJ" and "Malcolm X" -> "MX".
  * e.g. "Benjamin Netanyahu" -> "BN", "David Ben-Gurion" -> "DB", "Churchill" -> "CH"
  */
 export function getMonogram(name: string): string;
@@ -31,11 +32,16 @@ export function getMonogram(name?: string | null): string {
   }
 
   const tokens = workingName.split(/\s+/).filter(Boolean);
+  const hasTitle = tokens.some((t) =>
+    /^(King|Queen|Prince|Princess|Duke|Duchess|Grand|Tsar|Emperor|Empress|Archbishop|Pope|Sir|Lord|Lady|Dame|Infanta|Infante|Rabbi|Father|Pastor|Sheikh|Ayatollah|President|Prime|Minister|Senator|Governor|Ambassador|General|Admiral|Justice|Judge|Secretary|Director|Dr|Dr\.)$/i.test(
+      t
+    )
+  );
   const cleanTokens = tokens.filter(
-    (t) =>
+    (t, idx) =>
       !/^(King|Queen|Prince|Princess|Duke|Duchess|Grand|Tsar|Emperor|Empress|Archbishop|Pope|Sir|Lord|Lady|Dame|Infanta|Infante|Rabbi|Father|Pastor|Sheikh|Ayatollah|President|Prime|Minister|Senator|Governor|Ambassador|General|Admiral|Justice|Judge|Secretary|Director|Dr|Dr\.)$/i.test(
         t
-      ) && !REGNAL_ORDINAL_REGEX.test(t)
+      ) && !(idx > 0 && REGNAL_ORDINAL_REGEX.test(t) && (t !== "X" || hasTitle))
   );
 
   const effectiveTokens = cleanTokens.length > 0 ? cleanTokens : tokens;
@@ -116,15 +122,20 @@ export function resolveEventDisplayLocation(event: {
   city?: string | null;
   country?: string | null;
   locationIsFallback?: boolean;
+  addressInheritedFromVenue?: boolean;
 }): EventDisplayLocation {
   const venueLabel = formatEventVenue(event);
-  const explicitAddress = !event.locationIsFallback ? event.address?.trim() || "" : "";
+  const explicitAddress =
+    !event.locationIsFallback && !event.addressInheritedFromVenue
+      ? event.address?.trim() || ""
+      : "";
   const rawVenue = event.venueName?.trim() || "";
 
   const normalize = (value: string) =>
     value
       .toLowerCase()
-      .replace(/[^a-z0-9\s]/g, " ")
+      .normalize("NFKC")
+      .replace(/[^\p{L}\p{N}\s]/gu, " ")
       .replace(/\s+/g, " ")
       .trim();
 
@@ -148,12 +159,12 @@ export function resolveEventDisplayLocation(event: {
     const localityComponents = new Set(
       explicitAddress
         .split(",")
-        .map((seg) => stripTrailingPostalSuffix(foldLocationDiacritics(seg)))
+        .map((seg) => normalizeAddressLocalityIdentity(seg))
         .filter(Boolean)
     );
     const hasLocalityComponent = (value: string): boolean => {
-      const folded = stripTrailingPostalSuffix(foldLocationDiacritics(value));
-      return Boolean(folded) && localityComponents.has(folded);
+      const id = normalizeAddressLocalityIdentity(value);
+      return Boolean(id) && localityComponents.has(id);
     };
     if (cityStr && !hasLocalityComponent(cityStr)) {
       parts.push(cityStr);
@@ -265,11 +276,13 @@ export function formatStandardPersonName(person: {
       const titleMatch = secondPart.match(
         /^(King|Queen|Crown\s+Princess|Crown\s+Prince|Hereditary\s+Grand\s+Duchess|Hereditary\s+Grand\s+Duke|Hereditary\s+Princess|Hereditary\s+Prince|Grand\s+Duchess|Grand\s+Duke|Princess|Prince|Duchess|Duke|Countess|Count|Margrave|Landgrave|Earl|Custodian)\b/i
       );
-      const title = titleMatch
-        ? titleMatch[1].toLowerCase() === "custodian"
+      if (!titleMatch) {
+        return firstPart;
+      }
+      const title =
+        titleMatch[1].toLowerCase() === "custodian"
           ? "Princess"
-          : titleMatch[1]
-        : "Prince";
+          : titleMatch[1];
       raw = `${title} ${firstPart}`;
     }
   }
@@ -323,7 +336,7 @@ export function extractPersonNameParts(person: {
   let startIndex = 0;
   while (startIndex < tokens.length - 1) {
     const t = tokens[startIndex];
-    if (REGNAL_ORDINAL_REGEX.test(t)) {
+    if (startIndex > 0 && REGNAL_ORDINAL_REGEX.test(t) && (isRoyal || hasRoyalTitlePrefix)) {
       startIndex++;
       continue;
     }
@@ -346,10 +359,11 @@ export function extractPersonNameParts(person: {
   }
 
   // Also strip trailing regnal ordinals from the end of name tokens (e.g. "King Charles III" -> "Charles")
+  // Preserve "X" on non-royal/non-titled names (e.g. "Malcolm X").
   let endIndex = tokens.length;
   while (endIndex > startIndex + 1) {
     const last = tokens[endIndex - 1];
-    if (REGNAL_ORDINAL_REGEX.test(last)) {
+    if (REGNAL_ORDINAL_REGEX.test(last) && (last !== "X" || isRoyal || hasRoyalTitlePrefix || /^Pope$/i.test(tokens[0] || ""))) {
       endIndex--;
     } else {
       break;
@@ -421,9 +435,26 @@ const GENERIC_HONOR_STOPWORDS = new Set([
   "world", "years",
 ]);
 
+function normalizeAwardText(value: string): string {
+  return value
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .trim();
+}
+
+function isNonYearNumericDesignator(tok: string): boolean {
+  if (!/^\d{2,}$/.test(tok)) return false;
+  if (/^\d{4}$/.test(tok)) {
+    const n = Number(tok);
+    if (n >= 1800 && n <= 2100) return false;
+  }
+  return true;
+}
+
 function extractAwardClassNouns(text: string): Set<string> {
   const classes = new Set<string>();
-  const words = text.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/);
+  const words = normalizeAwardText(text).replace(/[^a-z0-9\s]/g, " ").split(/\s+/);
   for (const w of words) {
     if (w === "award" || w === "awards") classes.add("award");
     else if (w === "medal" || w === "medals") classes.add("medal");
@@ -457,10 +488,10 @@ export function filterDistinctAwards<T extends Partial<PersonAward> & { title?: 
   if (!milestones || milestones.length === 0) return [...awards];
 
   return awards.filter((award) => {
-    const aName = (award.awardName || award.title || "").toLowerCase().trim();
+    const aName = normalizeAwardText(award.awardName || award.title || "");
     const aYear = String(award.awardYear ?? award.yearReceived ?? "").trim().slice(0, 4);
     const hasValidAwardYear = /^\d{4}$/.test(aYear);
-    const aCitation = (award.citationReason || award.citation || "").toLowerCase().trim();
+    const aCitation = normalizeAwardText(award.citationReason || award.citation || "");
     const awardNameWords = aName.replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(Boolean);
     const awardNameTokens = awardNameWords.filter(
       (tok) => tok.length >= 4 && !GENERIC_HONOR_STOPWORDS.has(tok)
@@ -468,9 +499,9 @@ export function filterDistinctAwards<T extends Partial<PersonAward> & { title?: 
     const awardSpecificTokens = `${aName} ${aCitation}`
       .replace(/[^a-z0-9\s]/g, " ")
       .split(/\s+/)
-      .filter((tok) => (tok.length >= 4 || /^\d{2,}$/.test(tok)) && !GENERIC_HONOR_STOPWORDS.has(tok));
+      .filter((tok) => (tok.length >= 4 || isNonYearNumericDesignator(tok)) && !GENERIC_HONOR_STOPWORDS.has(tok));
     const escapedNameRegex =
-      aName.includes(" ") && (awardNameTokens.length >= 1 || awardNameWords.length >= 3)
+      awardNameWords.length >= 2 && (awardNameTokens.length >= 1 || awardNameWords.length >= 3)
         ? new RegExp(`(^|[^a-z0-9])${aName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z0-9]|$)`, "i")
         : null;
 
@@ -491,7 +522,7 @@ export function filterDistinctAwards<T extends Partial<PersonAward> & { title?: 
         return false;
       }
 
-      const mTitle = (m.title || "").toLowerCase().trim();
+      const mTitle = normalizeAwardText(m.title || "");
       if (aName && mTitle === aName) return true;
 
       // Match same-year composite honor milestone titles that explicitly name a full decoration verbatim
@@ -520,7 +551,7 @@ export function filterDistinctAwards<T extends Partial<PersonAward> & { title?: 
           mTitle
             .replace(/[^a-z0-9\s]/g, " ")
             .split(/\s+/)
-            .filter((tok) => (tok.length >= 4 || /^\d{2,}$/.test(tok)) && !GENERIC_HONOR_STOPWORDS.has(tok))
+            .filter((tok) => (tok.length >= 4 || isNonYearNumericDesignator(tok)) && !GENERIC_HONOR_STOPWORDS.has(tok))
         );
         const uniqueAwardNameTokens = new Set(awardNameTokens);
         let sharedDecorationNameCount = 0;
@@ -541,7 +572,7 @@ export function filterDistinctAwards<T extends Partial<PersonAward> & { title?: 
         for (const tok of new Set(awardSpecificTokens)) {
           if (mTitleTokenSet.has(tok)) {
             sharedSpecificCount++;
-            if (/^\d{2,}$/.test(tok)) hasNumericDesignatorMatch = true;
+            if (isNonYearNumericDesignator(tok)) hasNumericDesignatorMatch = true;
           }
         }
         if (sharedSpecificCount >= 2 && hasNumericDesignatorMatch) {
@@ -562,8 +593,12 @@ export function isPhysicalConfirmedParticipant(p: {
   presenceConfidence?: string;
   fromMismatchedMerge?: boolean;
   notes?: string | null;
+  remoteLocation?: unknown;
 }): boolean {
   if (p.fromMismatchedMerge || p.notes === "merged-candidate-mismatch") {
+    return false;
+  }
+  if (p.remoteLocation) {
     return false;
   }
   const isPhysical = !p.attendanceMode || p.attendanceMode === "physical";
@@ -712,8 +747,15 @@ function foldLocationDiacritics(str: string): string {
     .replace(/þ/g, "th")
     .replace(/æ/g, "ae")
     .replace(/œ/g, "oe")
-    .replace(/ß/g, "ss");
+    .replace(/ß/g, "ss")
+    .replace(/ø/g, "o")
+    .replace(/ł/g, "l")
+    .replace(/đ/g, "d")
+    .replace(/ı/g, "i");
 }
+
+const MULTI_WORD_STATE_SUFFIX_RE =
+  /,\s*(?:new\s+york|north\s+carolina|south\s+carolina|new\s+jersey|new\s+mexico|new\s+hampshire|west\s+virginia|rhode\s+island|north\s+dakota|south\s+dakota|district\s+of\s+columbia|[a-z]{2}|[a-z]+)$/i;
 
 /**
  * Deterministically computes the canonical city slug for a given country and city.
@@ -725,7 +767,7 @@ export function getCanonicalCitySlug(country?: string | null, city?: string | nu
   const rawCountry = foldLocationDiacritics(country || "unknown");
   const countrySlug = sanitizePlaceSlug(rawCountry);
   const rawCity = (city || "unknown").trim();
-  const strippedSuffix = rawCity.replace(/,\s*(?:[A-Z]{2}|[A-Z][a-z]+)$/i, "").trim();
+  const strippedSuffix = rawCity.replace(MULTI_WORD_STATE_SUFFIX_RE, "").trim();
   let normalizedCity = foldLocationDiacritics(strippedSuffix || "unknown");
   const cleanedAliasKey = normalizedCity.replace(/[.,]/g, " ").replace(/\s+/g, " ").trim();
 
@@ -766,20 +808,81 @@ export function getCanonicalCitySlug(country?: string | null, city?: string | nu
 }
 
 const BARE_UNIT_DESIGNATOR_RE =
-  /^(?:(?:suite|ste|apt|apartment|unit|floor|fl|room|rm|flat|building|bldg|wing|tower|block|lot|no\.?)(?:\s*#)?|#)$/i;
+  /^(?:(?:suite|ste|apt|apartment|unit|floor|room|rm|flat|building|bldg|wing|tower|block|lot|no\.?|po\s*box|p\.o\.\s*box|box)(?:\s*#)?|#)$/i;
+
+const US_STATE_ABBR_SET = new Set([
+  "al", "ak", "az", "ar", "ca", "co", "ct", "de", "fl", "ga",
+  "hi", "id", "il", "in", "ia", "ks", "ky", "la", "me", "md",
+  "ma", "mi", "mn", "ms", "mo", "mt", "ne", "nv", "nh", "nj",
+  "nm", "ny", "nc", "nd", "oh", "ok", "or", "pa", "ri", "sc",
+  "sd", "tn", "tx", "ut", "vt", "va", "wa", "wv", "wi", "wy", "dc",
+]);
 
 function stripTrailingPostalSuffix(segment: string): string {
-  const m = segment.match(/^(.+?)\s+(?:[a-z]{1,2}\d[a-z\d]?\s*\d[a-z]{2}|\d{5}(?:-\d{4})?)$/i);
-  if (!m) return segment.trim();
+  const trimmed = segment.trim();
+  // Strip European leading 4-5 digit postcode on city locality segments (e.g. "75008 Paris" -> "Paris")
+  // Never strip 4-5 digit street numbers from road names (e.g. "1100 S Ocean Blvd").
+  const leadingEuro = trimmed.match(/^\d{4,5}\s+([a-z\u00c0-\u024f][a-z\u00c0-\u024f\s'-]{1,})$/i);
+  if (leadingEuro && !/\b(?:st|ave|avenue|rd|road|blvd|boulevard|dr|drive|ln|lane|way|pl|place|street|pkwy|parkway|ct|court|cir|circle|ter|terrace|sq|square|hwy|highway|nw|ne|sw|se|rue|strasse|platz|allee|via|calle|quai|corso|viale)\b/i.test(leadingEuro[1])) {
+    return leadingEuro[1].trim();
+  }
+  const m = trimmed.match(/^(.+?)\s+(?:[a-z]{1,2}\d[a-z\d]?\s*\d[a-z]{2}|\d{5}(?:-\d{4})?)$/i);
+  if (!m) return trimmed;
   const prefix = m[1].trim();
-  if (!/[a-z]/i.test(prefix) || BARE_UNIT_DESIGNATOR_RE.test(prefix)) {
-    return segment.trim();
+  const isUsStateZip = US_STATE_ABBR_SET.has(prefix.toLowerCase()) && /\d{5}(?:-\d{4})?$/.test(trimmed);
+  if (!isUsStateZip) {
+    if (!/[a-z]/i.test(prefix) || BARE_UNIT_DESIGNATOR_RE.test(prefix)) {
+      return trimmed;
+    }
+    // Preserve trailing 5-digit house/building number when it is the sole number in a street segment
+    // (e.g. "Bahnhofstrasse 10001" vs "Bahnhofstrasse 10002"), except for UK postcodes or city+state suffixes.
+    const suffix = trimmed.slice(prefix.length).trim();
+    if (/^\d{5}(?:-\d{4})?$/.test(suffix) && !/\d/.test(prefix) && !/\s/.test(prefix)) {
+      return trimmed;
+    }
   }
   return prefix;
 }
 
 const SUB_UNIT_DESIGNATOR_RE =
-  /^(?:(?:suite|ste|apt|apartment|unit|floor|fl|room|rm|flat|building|bldg|no)\b\.?|#(?:\s+(?=\S)|\b)|(?:wing|tower|block|lot)\b\.?\s+(?:(?:#\s*)?\d+[a-z0-9-]*|[a-z](?:\d+[a-z0-9-]*)?|[ivx]{1,4}|north|south|east|west|central)(?:\s|$))/i;
+  /^(?:(?:suite|apt|apartment|unit|floor|room|flat|building|bldg)\b\.?|ste\b(?!-)\.?|(?:#(?:\s+(?=\S)|\b))|(?:fl|rm|no)\b\.?\s+(?:(?:#\s*)?\d+[a-z0-9-]*|[a-z](?:\d+[a-z0-9-]*)?|[ivx]{1,4})(?:\s|$)|(?:wing|tower|block|lot)\b\.?\s+(?:(?:#\s*)?\d+[a-z0-9-]*|[a-z](?:\d+[a-z0-9-]*)?|[ivx]{1,4}|north|south|east|west|central)(?:\s|$))/i;
+
+const KNOWN_COUNTRY_LOCALITY_IDS = new Set([
+  "united-states",
+  "united-kingdom",
+  "loc-israel",
+  "loc-france",
+  "loc-germany",
+  "loc-spain",
+  "loc-italy",
+  "loc-canada",
+  "loc-australia",
+  "loc-switzerland",
+  "loc-netherlands",
+  "loc-belgium",
+  "loc-russia",
+  "loc-china",
+  "loc-japan",
+  "loc-egypt",
+  "loc-jordan",
+  "loc-saudi-arabia",
+  "loc-qatar",
+  "loc-iran",
+  "loc-turkey",
+  "loc-poland",
+  "loc-austria",
+  "loc-sweden",
+  "loc-norway",
+  "loc-denmark",
+  "loc-iceland",
+  "loc-ireland",
+  "loc-uae",
+  "loc-united-arab-emirates",
+  "loc-lebanon",
+  "loc-syria",
+  "loc-iraq",
+  "loc-palestine",
+]);
 
 function splitStreetAndLocalitySegments(normalized: string): {
   core: string;
@@ -896,16 +999,34 @@ export function matchesStreetAddressIdentity(
     return false;
   }
 
-  const candLocalities = candParts.trailingSegments
+  const candRawLocalities = candParts.trailingSegments
     .filter((seg) => !isSubUnitSegment(seg))
+    .map((seg) => stripTrailingPostalSuffix(foldLocationDiacritics(seg).replace(/\s+/g, " ").trim()).toLowerCase())
+    .filter(Boolean);
+  const targetRawLocalities = targetParts.trailingSegments
+    .filter((seg) => !isSubUnitSegment(seg))
+    .map((seg) => stripTrailingPostalSuffix(foldLocationDiacritics(seg).replace(/\s+/g, " ").trim()).toLowerCase())
+    .filter(Boolean);
+
+  const candUsStates = candRawLocalities.filter((seg) => US_STATE_ABBR_SET.has(seg));
+  const targetUsStates = targetRawLocalities.filter((seg) => US_STATE_ABBR_SET.has(seg));
+  if (candUsStates.length > 0 && targetUsStates.length > 0 && !candUsStates.some((st) => targetUsStates.includes(st))) {
+    return false;
+  }
+
+  const candLocalities = candRawLocalities
     .map(normalizeAddressLocalityIdentity)
     .filter(Boolean);
-  const targetLocalities = targetParts.trailingSegments
-    .filter((seg) => !isSubUnitSegment(seg))
+  const targetLocalities = targetRawLocalities
     .map(normalizeAddressLocalityIdentity)
     .filter(Boolean);
 
   if (candLocalities.length > 0 && targetLocalities.length > 0) {
+    const candNonCountry = candLocalities.filter((cl) => !KNOWN_COUNTRY_LOCALITY_IDS.has(cl));
+    const targetNonCountry = targetLocalities.filter((tl) => !KNOWN_COUNTRY_LOCALITY_IDS.has(tl));
+    if (candNonCountry.length > 0 && targetNonCountry.length > 0) {
+      return candNonCountry.some((cl) => targetNonCountry.some((tl) => cl === tl));
+    }
     return candLocalities.some((cl) => targetLocalities.some((tl) => cl === tl));
   }
 

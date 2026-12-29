@@ -33,7 +33,8 @@ export default async function EventsPage({
   const rawParams = (await searchParams) ?? {};
 
   const rawPage = (rawParams.page || "").trim();
-  const page = /^\d+$/.test(rawPage) ? Math.max(1, Number.parseInt(rawPage, 10)) : 1;
+  const parsedPage = /^\d+$/.test(rawPage) ? Number(rawPage) : 1;
+  const page = Number.isSafeInteger(parsedPage) && parsedPage >= 1 ? Math.min(10000, parsedPage) : 1;
 
   const rawQuery = (rawParams.q || "").trim().slice(0, 200);
   const rawType = (rawParams.type || "").trim();

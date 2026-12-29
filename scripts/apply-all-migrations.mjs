@@ -49,6 +49,7 @@ export const migrationFiles = [
   "20260904170000_person_roles_natural_identity.sql",
   "20260904180000_reconcile_live_schema_rls_and_indexes.sql",
   "20260904190000_stabilize_rpc_whitespace_and_event_source_conflict.sql",
+  "20260904200000_reconcile_bio_tables_and_verification_cleanup.sql",
 ];
 
 export const legacyVersionAliases = new Map([
@@ -250,7 +251,7 @@ if (isMainModule) {
     ssl: isLocal
       ? false
       : {
-          ca: SUPABASE_PROD_ROOT_CA,
+          ca: process.env.DATABASE_SSL_CA || process.env.SUPABASE_SSL_CA || SUPABASE_PROD_ROOT_CA,
           rejectUnauthorized: true,
         },
   });

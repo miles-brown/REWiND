@@ -52,6 +52,7 @@ flowchart TD
     PLN_DOC_002["PLN-DOC-002"]
     PLN_IDX_001["PLN-IDX-001"]
     PLN_RDM_001["PLN-RDM-001"]
+    PLN_REV_001["PLN-REV-001"]
     ARC_EV2_001 -->|governed_by| GOV_AGT_001
     ARC_EV2_001 -->|depends_on| DB_SCH_001
     ARC_GEO_001 -->|governed_by| GOV_AGT_001
@@ -132,6 +133,7 @@ flowchart TD
     PLN_IDX_001 -->|governed_by| GOV_CTX_001
     PLN_RDM_001 -->|governed_by| GOV_AGT_001
     PLN_RDM_001 -->|depends_on| ARC_SYS_001
+    PLN_REV_001 -->|governed_by| GOV_CTX_001
 ```
 
 ## 2. Document Dependency Table
@@ -182,3 +184,4 @@ flowchart TD
 | [PLN-DOC-002](../planning/packages/DOC-02.md) | `planning` | [GOV-CTX-001](../governance/CONTEXT_MANAGEMENT.md) | [GOV-DOC-001](../governance/DOCUMENTATION_STANDARD.md), [GOV-XREF-001](../governance/CROSS_REFERENCE_STANDARD.md) | [PLN-IDX-001](../planning/README.md), [NAV-IDX-001](README.md) |
 | [PLN-IDX-001](../planning/README.md) | `planning` | [GOV-CTX-001](../governance/CONTEXT_MANAGEMENT.md) | — | [PLN-DOC-001](../planning/packages/DOC-01.md), [PLN-DOC-002](../planning/packages/DOC-02.md), [PLN-RDM-001](../architecture/REPO_GROWTH_AND_ROADMAP.md) |
 | [PLN-RDM-001](../architecture/REPO_GROWTH_AND_ROADMAP.md) | `planning` | [GOV-AGT-001](../../AGENTS.md) | [ARC-SYS-001](../ARCHITECTURE.md) | [PLN-IDX-001](../planning/README.md), [PLN-BKL-001](../TECHNICAL_BACKLOG.md) |
+| [PLN-REV-001](../planning/reviews/PR44_REVIEW_COVERAGE_REGISTER.md) | `planning` | [GOV-CTX-001](../governance/CONTEXT_MANAGEMENT.md) | — | [PLN-IDX-001](../planning/README.md), [GOV-AGT-001](../../AGENTS.md), [DB-SCH-001](../DATA_SCHEMA.md) |

@@ -134,6 +134,7 @@ export function PersonWorkspaceTabs({
             const isSelected = activeTab === id;
             return (
               <button
+                type="button"
                 key={id}
                 id={`tab-${id}`}
                 role="tab"
@@ -196,7 +197,12 @@ export function PersonWorkspaceTabs({
             </div>
 
             <div className="coverage-matrix-eras">
-              {decadeEras.map(([decade, yearsList]) => {
+              {decadeEras.length === 0 ? (
+                <p className="coverage-empty-state" role="status" style={{ color: "#94a3b8", padding: "1.5rem 0" }}>
+                  No dated historical records are currently indexed for {person.name}.
+                </p>
+              ) : (
+                decadeEras.map(([decade, yearsList]) => {
                 const decadeTotal = yearsList.reduce((acc, curr) => acc + curr.count, 0);
                 return (
                   <div key={decade} className="coverage-era-card">
@@ -229,7 +235,8 @@ export function PersonWorkspaceTabs({
                     </div>
                   </div>
                 );
-              })}
+              })
+              )}
             </div>
           </div>
         </div>

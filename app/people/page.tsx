@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import { Users } from "lucide-react";
-import { getPeopleWithStatus } from "@/lib/rewind";
+import { getAllEventsWithStatus, getPeopleWithStatus } from "@/lib/rewind";
 import { eventsCorpus } from "@/data/seeds/events-corpus";
 import { PeopleDirectory } from "@/components/rewind/PeopleDirectory";
 
@@ -50,14 +50,29 @@ function PeopleDirectoryLoading() {
 }
 
 export default async function PeoplePage() {
-  const { data: people, error } = await getPeopleWithStatus();
+  const [{ data: people, error }, eventsResult] = await Promise.all([
+    getPeopleWithStatus(),
+    getAllEventsWithStatus(),
+  ]);
 
-  // Precompute event participation count per person
+  // Precompute event participation count per person from live published non-retracted events
   const eventCounts: Record<string, number> = {};
-  for (const e of eventsCorpus) {
+  const countSource =
+    !eventsResult.error && eventsResult.data.length > 0
+      ? eventsResult.data
+      : process.env.NODE_ENV === "production"
+        ? []
+        : eventsCorpus.filter((e) => (e.verificationStatus as string) !== "retracted");
+
+  for (const e of countSource) {
     for (const part of e.participants || []) {
+      if ((part as { fromMismatchedMerge?: boolean }).fromMismatchedMerge) continue;
       if (part.personId) {
         eventCounts[part.personId] = (eventCounts[part.personId] || 0) + 1;
+      }
+      if ((part as { slug?: string }).slug && (part as { slug?: string }).slug !== part.personId) {
+        const s = (part as { slug: string }).slug;
+        eventCounts[s] = (eventCounts[s] || 0) + 1;
       }
     }
   }

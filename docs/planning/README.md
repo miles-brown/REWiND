@@ -40,7 +40,8 @@ Templates under `docs/planning/templates/` are excluded from authoritative docum
 - [Specification Template](templates/SPECIFICATION_TEMPLATE.md) — 9-section starter template for new canonical specifications.
 - [Checkpoint Template](templates/CHECKPOINT_TEMPLATE.md) — Standardized handoff format for interrupted tasks.
 
-## 4. Related Specifications
+## 4. Related Specifications & Review Records
 
+- [PR #44 Option A Review Coverage Register](reviews/PR44_REVIEW_COVERAGE_REGISTER.md) — Complete 136-file subsystem audit matrix, P0/P1 reconciliation, non-production migration rehearsal, and verification evidence (`PLN-REV-001`).
 - [Context Management — Task Resumption](../governance/CONTEXT_MANAGEMENT.md#3-task-resumption)
 - [Documentation Standard — Incremental Non-Placeholder Policy](../governance/DOCUMENTATION_STANDARD.md#gov-doc-001-r02--incremental-non-placeholder-policy)

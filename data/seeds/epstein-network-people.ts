@@ -25,9 +25,9 @@ export const epsteinNetworkPeopleSeed: CanonicalPersonSeed[] = [
     "programmeId": null,
     "isLiving": true,
     "monitoringPriority": "intensive",
-    "publicationStatus": "published",
+    "publicationStatus": "merged",
     "wikidataId": "Q153406",
-    "viafId": "107032638",
+    "viafId": null,
     "avatarUrl": null,
     "summary": "Member of the British royal family who served in the Royal Navy and as Britain's Special Representative for International Trade.",
     "aliases": [

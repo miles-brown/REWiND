@@ -53,9 +53,16 @@ function mapFallbackPerson(p: CanonicalPersonSeed): PersonRecord {
       positionTitle: r.title,
       startDate: r.startDate,
       endDate: r.endDate ?? undefined,
+      isCurrent: Boolean(r.isCurrent),
     }));
 
-  const allCareer = [...pCareer, ...officialRoles];
+  const seenCareerKeys = new Set<string>();
+  const allCareer = [...pCareer, ...officialRoles].filter((item) => {
+    const key = `${(item.positionTitle || "").trim().toLowerCase()}::${item.startDate || ""}`;
+    if (seenCareerKeys.has(key)) return false;
+    seenCareerKeys.add(key);
+    return true;
+  });
 
   const officialMilestones = milestonesSeed
     .filter((m) => m.personId === p.id || m.personId === p.slug)
@@ -326,6 +333,10 @@ export async function getPersonBySlugWithStatus(
   slug: string,
   supabaseClient?: unknown
 ): Promise<{ data: PersonRecord | null; error: string | null }> {
+  const safeSlug = (slug || "").trim();
+  if (!safeSlug || !/^[a-zA-Z0-9_-]+$/.test(safeSlug)) {
+    return { data: null, error: null };
+  }
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const supabase = (supabaseClient !== undefined ? supabaseClient : (await createClient())) as any;
@@ -333,7 +344,8 @@ export async function getPersonBySlugWithStatus(
       const { data: p, error } = await supabase
         .from("people")
         .select("*")
-        .or(`slug.eq.${slug},id.eq.${slug}`)
+        .eq("publication_status", "published")
+        .or(`slug.eq.${safeSlug},id.eq.${safeSlug}`)
         .maybeSingle();
 
       if (error) {
@@ -341,14 +353,14 @@ export async function getPersonBySlugWithStatus(
           return { data: null, error: error.message };
         }
         const fb = masterPeopleSeed.find(
-          (x) => (x.slug === slug || x.id === slug) && x.publicationStatus === "published"
+          (x) => (x.slug === safeSlug || x.id === safeSlug) && x.publicationStatus === "published"
         );
         return { data: fb ? mapFallbackPerson(fb) : null, error: null };
       }
 
       if (p) {
-        if (p.publication_status && p.publication_status !== "published") {
-          // If the record exists in the database but is withdrawn, draft, or un-published, suppress public dossier
+        if (p.publication_status !== "published") {
+          // Fail-closed: suppress withdrawn, draft, unpublished, or missing publication_status records
           return { data: null, error: null };
         }
         let eduData: Record<string, unknown>[] = [];
@@ -410,6 +422,7 @@ export async function getPersonBySlugWithStatus(
           predecessor: c.predecessor ? String(c.predecessor) : undefined,
           successor: c.successor ? String(c.successor) : undefined,
           notes: c.notes ? String(c.notes) : undefined,
+          isCurrent: Boolean(c.is_current),
           sourceId: c.source_id ? String(c.source_id) : undefined,
         }));
 

@@ -222,30 +222,39 @@ test("maintains cross-browser CSS prefixes and @supports scrollbar guards in glo
   const globalsCss = await readFile(path.join(root, "app/globals.css"), "utf8");
   const cleanGlobalsCss = stripCssComments(globalsCss);
 
-  assertPrefixedPropertyPairing(globalsCss, "backdrop-filter", 24);
+  assertPrefixedPropertyPairing(globalsCss, "backdrop-filter", 23);
   assertPrefixedPropertyPairing(globalsCss, "mask-image", 2);
   assertPrefixedPropertyPairing(globalsCss, "user-select", 3);
+  assertPrefixedPropertyPairing(globalsCss, "appearance", 2);
 
   assert.doesNotMatch(cleanGlobalsCss, /min-height\s*:\s*auto\b/, "globals.css must use min-height: 0 instead of min-height: auto");
 
-  // Verify every scrollbar-width / scrollbar-color declaration lives inside an @supports block
+  // Verify every scrollbar-width / scrollbar-color declaration lives inside a scrollbar-specific @supports block
   const lines = cleanGlobalsCss.split("\n");
   let depth = 0;
   let supportsStartDepth = null;
+  let inQuote = null;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (supportsStartDepth === null && /@supports\s*\(/.test(line)) {
+    if (supportsStartDepth === null && /@supports\s*\([^)]*(?:scrollbar-width|scrollbar-color)/.test(line)) {
       supportsStartDepth = depth;
     }
-    if (/(scrollbar-width|scrollbar-color)\s*:/.test(line) && !/@supports\s*\(/.test(line)) {
+    if (/(scrollbar-width|scrollbar-color)\s*:/.test(line) && !/@supports\s*\([^)]*(?:scrollbar-width|scrollbar-color)/.test(line)) {
       assert.notEqual(
         supportsStartDepth,
         null,
-        `globals.css line ${i + 1} uses scrollbar-width/scrollbar-color outside @supports`,
+        `globals.css line ${i + 1} uses scrollbar-width/scrollbar-color outside a scrollbar @supports guard`,
       );
     }
-    for (const ch of line) {
-      if (ch === "{") depth++;
+    for (let j = 0; j < line.length; j++) {
+      const ch = line[j];
+      if (inQuote) {
+        if (ch === "\\" && j + 1 < line.length) j++;
+        else if (ch === inQuote) inQuote = null;
+        continue;
+      }
+      if (ch === '"' || ch === "'") inQuote = ch;
+      else if (ch === "{") depth++;
       else if (ch === "}") {
         depth--;
         if (supportsStartDepth !== null && depth <= supportsStartDepth) {
@@ -439,10 +448,19 @@ test("verifies WCAG 2.1 AA color contrast compliance across dark palette pairs",
   }
 
   function extractProp(selector, prop) {
-    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const regex = new RegExp(`(?:^|[},;\\s])${escaped}\\s*\\{[^}]*?${prop}:\\s*([^;]+);`, "m");
-    const match = globalsCss.match(regex);
-    return match ? match[1].trim() : null;
+    const cleanCss = stripCssComments(globalsCss);
+    const rules = extractCssRuleBlocks(cleanCss);
+    let lastValue = null;
+    for (const rule of rules) {
+      const selectors = rule.prelude.split(",").map((s) => s.trim());
+      if (!selectors.includes(selector)) continue;
+      for (const [declProp, declValue] of rule.declarations) {
+        if (declProp === prop.toLowerCase()) {
+          lastValue = declValue;
+        }
+      }
+    }
+    return lastValue;
   }
 
   const personPageBg = extractProp(".person-page", "background");
@@ -480,6 +498,9 @@ test("verifies WCAG 2.1 AA color contrast compliance across dark palette pairs",
     { fg: "var(--text-primary)", bg: "var(--bg-primary)", name: "Forensic Obsidian: text-primary on bg-primary", minContrast: 4.5 },
     { fg: "var(--accent-primary)", bg: "var(--bg-primary)", name: "Forensic Obsidian: accent-primary on bg-primary", minContrast: 4.5 },
     { fg: "#ffffff", bg: "#0369a1", name: "VenueTargetButton selected state (text-white on bg-sky-700)", minContrast: 4.5 },
+    { fg: extractProp(".eyebrow", "color"), bg: "var(--bg-primary)", name: "Obsidian .eyebrow on bg-primary", minContrast: 4.5 },
+    { fg: extractProp(".section-header h3", "color"), bg: "var(--bg-primary)", name: "Obsidian .section-header h3 on bg-primary", minContrast: 4.5 },
+    { fg: extractProp(".source-title-link:hover", "color"), bg: "#ffffff", name: "Sources table .source-title-link:hover on white", minContrast: 4.5 },
   ];
 
   for (const pair of contrastPairs) {

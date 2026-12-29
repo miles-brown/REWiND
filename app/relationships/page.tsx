@@ -25,6 +25,7 @@ export default async function RelationshipsPage() {
       {error ? (
         <div
           className="zero-state"
+          role="alert"
           style={{
             padding: "4rem 2rem",
             textAlign: "center",
@@ -43,6 +44,7 @@ export default async function RelationshipsPage() {
       ) : relationships.length === 0 ? (
         <div
           className="zero-state"
+          role="status"
           style={{
             padding: "4rem 2rem",
             textAlign: "center",

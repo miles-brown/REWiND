@@ -541,9 +541,9 @@ export const personEducation = pgTable("person_education", {
   subject: text("subject"),
   degree: text("degree"),
   honours: text("honours"),
-  completedStatus: text("completed_status").default("completed"),
+  completedStatus: text("completed_status").default("completed").notNull(),
   sourceId: text("source_id").references(() => sources.id),
-  createdAt: timestamp("created_at").defaultNow().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
 export const personCareer = pgTable("person_career", {
@@ -551,7 +551,7 @@ export const personCareer = pgTable("person_career", {
   personId: text("person_id")
     .references(() => people.id, { onDelete: "cascade" })
     .notNull(),
-  organisationName: text("organisation_name"),
+  organisationName: text("organisation_name").notNull(),
   positionTitle: text("position_title").notNull(),
   occupationCategory: text("occupation_category"),
   startDate: text("start_date"),
@@ -563,7 +563,7 @@ export const personCareer = pgTable("person_career", {
   notes: text("notes"),
   isCurrent: boolean("is_current").default(false),
   sourceId: text("source_id").references(() => sources.id),
-  createdAt: timestamp("created_at").defaultNow().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
 export const personAwards = pgTable("person_awards", {
@@ -572,13 +572,13 @@ export const personAwards = pgTable("person_awards", {
     .references(() => people.id, { onDelete: "cascade" })
     .notNull(),
   awardName: text("award_name").notNull(),
-  awardingBody: text("awarding_body"),
+  awardingBody: text("awarding_body").notNull(),
   category: text("category"),
   awardYear: integer("award_year"),
-  result: text("result").default("winner"),
+  result: text("result").default("winner").notNull(),
   citationReason: text("citation_reason"),
   sourceId: text("source_id").references(() => sources.id),
-  createdAt: timestamp("created_at").defaultNow().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
 export const personWorks = pgTable("person_works", {
@@ -592,7 +592,7 @@ export const personWorks = pgTable("person_works", {
   publisherOrVenue: text("publisher_or_venue"),
   significanceNote: text("significance_note"),
   sourceId: text("source_id").references(() => sources.id),
-  createdAt: timestamp("created_at").defaultNow().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
 export const personStays = pgTable("person_stays", {

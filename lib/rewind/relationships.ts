@@ -3,7 +3,7 @@ import { events as fallbackEvents, people as fallbackPeople } from "@/archive/le
 import { getPersonBySlugWithStatus } from "./people";
 import type { EventRecord, PersonRecord, RelationshipItem, PairwiseRelationshipData } from "./types";
 import { getEventsByIds, getAllEvents } from "./events";
-import { isPhysicalConfirmedParticipant } from "./utils";
+import { formatStandardPersonName, isPhysicalConfirmedParticipant } from "./utils";
 
 export type { RelationshipItem, PairwiseRelationshipData };
 
@@ -65,6 +65,7 @@ function getFallbackRelationships(): RelationshipItem[] {
     const pSlugs = Array.from(
       new Set(
         (e.participants || [])
+          .filter(isPhysicalConfirmedParticipant)
           .map((p) => personIdToSlug.get(p.personId) || p.personId)
           .filter((s) => personSlugToName.has(s))
       )
@@ -193,7 +194,8 @@ export async function getRelationshipsWithStatus(): Promise<{ data: Relationship
         const chunk = allPersonIds.slice(i, i + CHUNK_SIZE);
         const { data: chunkPeople, error: peopleError } = await supabase
           .from("people")
-          .select("id, slug, display_name, canonical_name")
+          .select("id, slug, display_name, canonical_name, classification")
+          .eq("publication_status", "published")
           .in("id", chunk);
         if (peopleError) {
           if (process.env.NODE_ENV === "production") {
@@ -207,10 +209,16 @@ export async function getRelationshipsWithStatus(): Promise<{ data: Relationship
       }
 
       const personMap = new Map<string, { slug: string; name: string }>();
-      (people || []).forEach((p) => {
+      (people || []).forEach((p: { id: string; slug: string; display_name: string | null; canonical_name: string; classification?: string }) => {
         personMap.set(p.id, {
           slug: p.slug,
-          name: p.display_name || p.canonical_name,
+          name: formatStandardPersonName({
+            slug: p.slug,
+            id: p.id,
+            displayName: p.display_name || undefined,
+            canonicalName: p.canonical_name,
+            classification: p.classification,
+          }) || p.display_name || p.canonical_name,
         });
       });
 
@@ -257,12 +265,17 @@ export async function getRelationshipBetweenWithStatus(
   slugB: string,
   supabaseClient?: unknown
 ): Promise<{ data: PairwiseRelationshipData | null; error: string | null }> {
+  const safeA = (slugA || "").trim();
+  const safeB = (slugB || "").trim();
+  if (!safeA || !safeB || !/^[a-zA-Z0-9_-]+$/.test(safeA) || !/^[a-zA-Z0-9_-]+$/.test(safeB) || safeA === safeB) {
+    return { data: null, error: null };
+  }
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const supabase = (supabaseClient !== undefined ? supabaseClient : (await createClient())) as any;
     const [personARes, personBRes] = await Promise.all([
-      getPersonBySlugWithStatus(slugA, supabase),
-      getPersonBySlugWithStatus(slugB, supabase),
+      getPersonBySlugWithStatus(safeA, supabase),
+      getPersonBySlugWithStatus(safeB, supabase),
     ]);
 
     if (personARes.error) {
@@ -275,7 +288,7 @@ export async function getRelationshipBetweenWithStatus(
     const personA = personARes.data;
     const personB = personBRes.data;
 
-    if (!personA || !personB) {
+    if (!personA || !personB || personA.id === personB.id) {
       return { data: null, error: null };
     }
 

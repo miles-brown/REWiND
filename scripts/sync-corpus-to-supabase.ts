@@ -16,9 +16,9 @@
 
 import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
-import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import * as schema from "../db/schema";
-import { getPostgresSslConfig } from "../lib/db/client";
+import { getPostgresSslConfig, isLocalDatabaseHost } from "../lib/db/client";
 import { normalizePlaceCountry } from "../lib/ingestion/resolve";
 import { reconcileCorpusEventSyncState } from "../lib/ingestion/source-verification";
 import {
@@ -62,7 +62,7 @@ if (!connectionString && !isDryRun) {
 }
 
 const isLocal = connectionString
-  ? (connectionString.includes("localhost") || connectionString.includes("127.0.0.1") || connectionString.includes("::1"))
+  ? isLocalDatabaseHost(connectionString)
   : true;
 
 console.log("================================================================================");
@@ -1027,18 +1027,35 @@ async function syncCorpus() {
           set: txUpdateSet,
         });
 
-      // Reconcile and synchronize event sources (event_sources) while preserving reviewed eligibility & rejection decisions
-      await tx.delete(schema.eventSources).where(eq(schema.eventSources.eventId, evt.id));
+      // Reconcile and synchronize event sources (event_sources) additively — never deleting non-seed merged evidence
+      const existingSourceIdSet = new Set(existingEventSourceLinks.map((l) => l.sourceId));
       for (const link of reconciled.reconciledLinks) {
-        await tx
-          .insert(schema.eventSources)
-          .values({
-            eventId: evt.id,
-            sourceId: link.sourceId,
-            isPrimary: link.isPrimary,
-            verificationEligible: link.verificationEligible,
-            verificationRejectionReason: link.verificationRejectionReason,
-          });
+        if (existingSourceIdSet.has(link.sourceId)) {
+          await tx
+            .update(schema.eventSources)
+            .set({
+              isPrimary: link.isPrimary,
+              verificationEligible: link.verificationEligible,
+              verificationRejectionReason: link.verificationRejectionReason,
+            })
+            .where(
+              and(
+                eq(schema.eventSources.eventId, evt.id),
+                eq(schema.eventSources.sourceId, link.sourceId)
+              )
+            );
+        } else {
+          await tx
+            .insert(schema.eventSources)
+            .values({
+              eventId: evt.id,
+              sourceId: link.sourceId,
+              isPrimary: link.isPrimary,
+              verificationEligible: link.verificationEligible,
+              verificationRejectionReason: link.verificationRejectionReason,
+            });
+          existingSourceIdSet.add(link.sourceId);
+        }
       }
 
       // Reconcile and synchronize event participants (event_people) via deterministic ID upsert
@@ -1109,21 +1126,9 @@ async function syncCorpus() {
           });
       }
 
-      if (syncedEventPersonIds.length > 0) {
-        await tx
-          .delete(schema.eventPeople)
-          .where(
-            and(
-              eq(schema.eventPeople.eventId, evt.id),
-              notInArray(schema.eventPeople.id, syncedEventPersonIds)
-            )
-          );
-      } else {
-        await tx.delete(schema.eventPeople).where(eq(schema.eventPeople.eventId, evt.id));
-      }
+      // Strictly additive: preserve any editorially merged non-seed event_people rows (Non-Deletion Invariant)
 
-      // Reconcile and synchronize quotes
-      await tx.delete(schema.quotes).where(eq(schema.quotes.eventId, evt.id));
+      // Reconcile and synchronize quotes additively via deterministic ID upsert
       const quotesList = evt.quotes || [];
       for (let qIdx = 0; qIdx < quotesList.length; qIdx++) {
         const q = quotesList[qIdx];
@@ -1133,70 +1138,83 @@ async function syncCorpus() {
         if (speakerRef) {
           const canonicalSpeakerRef = PARTICIPANT_ID_ALIASES[speakerRef] || speakerRef;
           const dbSpeakerId = resolvedPersonIdMap.get(canonicalSpeakerRef) || canonicalSpeakerRef;
+          const quoteValues = {
+            id: `qt-${evt.id}-${qIdx}`,
+            eventId: evt.id,
+            speakerId: dbSpeakerId,
+            quote: q.text,
+            language: q.language || "en",
+            sourceId: evt.sourceIds?.[0] || null,
+            timestampInMedia: q.timestamp || null,
+          };
 
           await tx
             .insert(schema.quotes)
-            .values({
-              id: `qt-${evt.id}-${qIdx}`,
-              eventId: evt.id,
-              speakerId: dbSpeakerId,
-              quote: q.text,
-              language: q.language || "en",
-              sourceId: evt.sourceIds?.[0] || null,
-              timestampInMedia: q.timestamp || null,
+            .values(quoteValues)
+            .onConflictDoUpdate({
+              target: schema.quotes.id,
+              set: quoteValues,
             });
         } else {
           console.warn(`[Quote Warning] Unresolved speaker "${q.speaker}" for event ${evt.id} at quote index ${qIdx}.`);
         }
       }
 
-      // Reconcile and synchronize presence claims
-      await tx.delete(schema.claims).where(and(eq(schema.claims.eventId, evt.id), eq(schema.claims.claimType, "presence")));
+      // Reconcile and synchronize presence claims additively via deterministic ID upsert
       for (let idx = 0; idx < (evt.participants || []).length; idx++) {
         const part = evt.participants![idx];
         const canonicalPersonRef = PARTICIPANT_ID_ALIASES[part.personId] || part.personId;
         const dbPersonId = resolvedPersonIdMap.get(canonicalPersonRef) || resolvedPersonIdMap.get((part as { slug?: string }).slug || "") || canonicalPersonRef;
+        const claimValues = {
+          id: `clm-${evt.id}-${idx}`,
+          eventId: evt.id,
+          subjectId: dbPersonId,
+          subjectEntityType: "person",
+          subjectEntityId: dbPersonId,
+          claimType: "presence",
+          statement: `${part.name} was documented in attendance at ${evt.eventName} in ${evt.city} on ${evt.startDate}.`,
+          claimedTime: evt.localStartTime || evt.startDate,
+          claimedVenue: evt.venueName || evt.city,
+          sourceId: evt.sourceIds?.[0] || null,
+          confidence: part.presenceConfidence === "confirmed" ? "confirmed" : "limited",
+          claimStatus: "ESTABLISHED",
+          epistemicClass: "documented fact",
+          supportingExcerpt: evt.summary,
+        };
 
         await tx
           .insert(schema.claims)
-          .values({
-            id: `clm-${evt.id}-${idx}`,
-            eventId: evt.id,
-            subjectId: dbPersonId,
-            subjectEntityType: "person",
-            subjectEntityId: dbPersonId,
-            claimType: "presence",
-            statement: `${part.name} was documented in attendance at ${evt.eventName} in ${evt.city} on ${evt.startDate}.`,
-            claimedTime: evt.localStartTime || evt.startDate,
-            claimedVenue: evt.venueName || evt.city,
-            sourceId: evt.sourceIds?.[0] || null,
-            confidence: part.presenceConfidence === "confirmed" ? "confirmed" : "limited",
-            claimStatus: "ESTABLISHED",
-            epistemicClass: "documented fact",
-            supportingExcerpt: evt.summary,
+          .values(claimValues)
+          .onConflictDoUpdate({
+            target: schema.claims.id,
+            set: claimValues,
           });
       }
 
-      // Reconcile and synchronize media assets (media_assets)
-      await tx.delete(schema.mediaAssets).where(eq(schema.mediaAssets.eventId, evt.id));
+      // Reconcile and synchronize media assets (media_assets) additively via deterministic ID upsert
       const mediaList = evt.media || [];
       for (let mIdx = 0; mIdx < mediaList.length; mIdx++) {
         const m = mediaList[mIdx];
         const assignedSourceId = m.sourceId && validSourceIdSet.has(m.sourceId)
           ? m.sourceId
           : (evt.sourceIds?.[0] && validSourceIdSet.has(evt.sourceIds[0]) ? evt.sourceIds[0] : null);
+        const mediaValues = {
+          id: `med-${evt.id}-${mIdx}`,
+          eventId: evt.id,
+          mediaType: m.kind || "video",
+          url: m.url,
+          thumbnailUrl: m.thumbnailUrl || null,
+          caption: m.caption || m.label || null,
+          sourceId: assignedSourceId,
+          durationSeconds: m.durationSeconds || null,
+        };
 
         await tx
           .insert(schema.mediaAssets)
-          .values({
-            id: `med-${evt.id}-${mIdx}`,
-            eventId: evt.id,
-            mediaType: m.kind || "video",
-            url: m.url,
-            thumbnailUrl: m.thumbnailUrl || null,
-            caption: m.caption || m.label || null,
-            sourceId: assignedSourceId,
-            durationSeconds: m.durationSeconds || null,
+          .values(mediaValues)
+          .onConflictDoUpdate({
+            target: schema.mediaAssets.id,
+            set: mediaValues,
           });
       }
     });
@@ -1485,7 +1503,7 @@ async function syncCorpus() {
         id: awd.id,
         personId: dbPersonId,
         awardName: awd.awardName,
-        awardingBody: awd.awardingBody || null,
+        awardingBody: awd.awardingBody || "",
         awardYear: validateYearIntOrNull(awd.yearReceived),
         citationReason: awd.citation || null,
         result: "winner",

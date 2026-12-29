@@ -198,7 +198,7 @@ export function BiographicalSection({ person }: { person: PersonRecord }) {
           {career.length > 0 ? (
             <div className="bio-timeline-list">
               {career.map((c) => {
-                const dateLabel = `${c.startDate || "Date unrecorded"} — ${c.endDate || "End date unrecorded"}`;
+                const dateLabel = `${c.startDate || "Date unrecorded"} — ${c.isCurrent ? "Present" : (c.endDate || "End date unrecorded")}`;
 
                 return (
                   <div key={c.id} className="bio-card">

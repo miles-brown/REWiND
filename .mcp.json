@@ -2,7 +2,7 @@
   "mcpServers": {
     "supabase-rewind": {
       "type": "http",
-      "url": "https://mcp.supabase.com/mcp?project_ref=nadbmxfqknnnyuadhdtk&read_only=false"
+      "url": "https://mcp.supabase.com/mcp?project_ref=nadbmxfqknnnyuadhdtk&read_only=true"
     },
     "vercel": {
       "type": "http",

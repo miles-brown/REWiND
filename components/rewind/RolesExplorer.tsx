@@ -16,6 +16,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import type { ProminentOffice } from "@/lib/rewind/offices";
+import { getMonogram } from "@/lib/rewind/utils";
 
 interface RolesExplorerProps {
   offices: ProminentOffice[];
@@ -265,10 +266,10 @@ export function RolesExplorer({ offices, initialOfficeId }: RolesExplorerProps) 
               )}
             </div>
 
-            <h1 className="roles-office-title">
+            <h2 className="roles-office-title">
               <span className="roles-office-flag-lg">{selectedOffice.flag}</span>
               {selectedOffice.title}
-            </h1>
+            </h2>
 
             <p className="roles-office-desc">{selectedOffice.description}</p>
 
@@ -506,26 +507,16 @@ export function RolesExplorer({ offices, initialOfficeId }: RolesExplorerProps) 
                           className="roles-monogram roles-monogram-link"
                           aria-label={`View dossier for ${holder.name}`}
                         >
-                          {holder.name
-                            .split(" ")
-                            .map((n) => n[0])
-                            .filter(Boolean)
-                            .slice(0, 2)
-                            .join("")}
+                          {getMonogram(holder.name)}
                         </Link>
                       ) : (
                         <div className="roles-monogram" aria-hidden="true">
-                          {holder.name
-                            .split(" ")
-                            .map((n) => n[0])
-                            .filter(Boolean)
-                            .slice(0, 2)
-                            .join("")}
+                          {getMonogram(holder.name)}
                         </div>
                       )}
 
                       <div className="roles-person-meta">
-                        <h2 className="roles-person-name">
+                        <h3 className="roles-person-name">
                           {holder.personSlug ? (
                             <Link href={`/person/${holder.personSlug}`} className="roles-person-link">
                               {holder.name}
@@ -533,7 +524,7 @@ export function RolesExplorer({ offices, initialOfficeId }: RolesExplorerProps) 
                           ) : (
                             holder.name
                           )}
-                        </h2>
+                        </h3>
                         <span className="roles-exact-dates">
                           Exact Mandate: {holder.startDate} to {holder.isCurrent ? "Present" : holder.endDate || "Unrecorded"}
                         </span>

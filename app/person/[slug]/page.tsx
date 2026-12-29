@@ -13,7 +13,7 @@ import {
   Users,
 } from "lucide-react";
 import { getPersonTimelineWithStatus, getPersonRoles, getPersonMilestones, getMonogram } from "@/lib/rewind";
-import { filterDistinctAwards } from "@/lib/rewind/utils";
+import { filterDistinctAwards, isPhysicalConfirmedParticipant } from "@/lib/rewind/utils";
 import { PersonWorkspaceTabs } from "@/components/rewind/PersonWorkspaceTabs";
 import { ErrorBoundary } from "@/components/ui/error-boundary";
 
@@ -102,10 +102,11 @@ export default async function PersonPage({
     ? person.classification.replace(/-/g, " ").toUpperCase()
     : "HISTORICAL FIGURE";
 
-  // Compute top co-attendees from documented events
+  // Compute top co-attendees strictly from verified physical, undisputed, non-mismatched participations
   const coCounts = new Map<string, { name: string; slug: string; role?: string; count: number }>();
   linked.forEach((e) => {
-    (e.participants || []).forEach((p) => {
+    if (e.verificationStatus !== "verified") return;
+    (e.participants || []).filter(isPhysicalConfirmedParticipant).forEach((p) => {
       if (p.personId === person.id || p.personId === person.slug) return;
       const pSlug = p.slug || (p.personId ? p.personId.replace(/^p-/, "") : "");
       if (pSlug && pSlug !== person.slug && pSlug !== person.id) {

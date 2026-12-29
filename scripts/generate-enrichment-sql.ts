@@ -6,7 +6,7 @@ import { eventsCorpus } from "../data/seeds/events-corpus";
 export function escapeSql(val: unknown): string {
   if (val === null || val === undefined) return "NULL";
   if (typeof val === "boolean") return val ? "TRUE" : "FALSE";
-  if (typeof val === "number") return isNaN(val) ? "NULL" : String(val);
+  if (typeof val === "number") return Number.isFinite(val) ? String(val) : "NULL";
   if (Array.isArray(val)) {
     const arrItems = val.map((v) => `"${String(v).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`).join(",");
     const escapedArr = arrItems.replace(/'/g, "''");
@@ -286,7 +286,8 @@ export function generateAllEnrichmentSql(): {
       `UPDATE public.events SET
          ${venueUpdateSql},
          ${addressUpdateSql},
-         description = COALESCE(description, ${escapeSql(desc)})
+         description = COALESCE(description, ${escapeSql(desc)}),
+         updated_at = NOW()
        WHERE id = ${escapeSql(evt.id)};`
     );
   }
@@ -369,7 +370,7 @@ export function generateAllEnrichmentSql(): {
     `(CASE ${col} WHEN 'exact-time' THEN 5 WHEN 'hour' THEN 4 WHEN 'exact-day' THEN 3 WHEN 'day' THEN 3 WHEN 'month' THEN 2 WHEN 'year' THEN 1 ELSE 0 END)`;
 
   for (const p of statesmenAndDiplomatsSeed) {
-    const personLookupSql = `(SELECT id FROM public.people WHERE slug = ${escapeSql(p.slug)} OR id = ${escapeSql(p.id)} LIMIT 1)`;
+    const personLookupSql = `(SELECT id FROM public.people WHERE slug = ${escapeSql(p.slug)} OR id = ${escapeSql(p.id)} ORDER BY CASE WHEN id = ${escapeSql(p.id)} THEN 0 ELSE 1 END, id ASC LIMIT 1)`;
     peopleSql.push(
       `INSERT INTO public.people (
          id, slug, canonical_name, display_name, native_name, full_birth_name,
@@ -420,7 +421,7 @@ export function generateAllEnrichmentSql(): {
          religious_denomination = COALESCE(EXCLUDED.religious_denomination, public.people.religious_denomination),
          religion_status = EXCLUDED.religion_status,
          languages = EXCLUDED.languages,
-         primary_role = EXCLUDED.primary_role,
+         primary_role = CASE WHEN public.people.publication_status IN ('archived', 'withdrawn') THEN public.people.primary_role ELSE EXCLUDED.primary_role END,
          classification = EXCLUDED.classification,
          primary_figure_category = EXCLUDED.primary_figure_category,
          notability_basis = EXCLUDED.notability_basis,
@@ -435,7 +436,7 @@ export function generateAllEnrichmentSql(): {
          END,
          wikidata_id = COALESCE(public.people.wikidata_id, EXCLUDED.wikidata_id),
          viaf_id = COALESCE(public.people.viaf_id, EXCLUDED.viaf_id),
-         summary = EXCLUDED.summary,
+         summary = CASE WHEN public.people.publication_status IN ('archived', 'withdrawn') THEN public.people.summary ELSE EXCLUDED.summary END,
          updated_at = NOW();`
     );
 

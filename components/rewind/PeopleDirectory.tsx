@@ -116,12 +116,22 @@ export function PeopleDirectory({
 }) {
   const searchParams = useSearchParams();
 
-  // URL-driven or default state
+  // URL-driven or default state (allowlist-validated)
+  const rawView = searchParams.get("view");
   const [viewMode, setViewMode] = useState<PeopleViewMode>(
-    (searchParams.get("view") as PeopleViewMode) || "extended"
+    rawView === "extended" || rawView === "list" || rawView === "badge" ? rawView : "extended"
   );
+  const rawSort = searchParams.get("sort");
   const [sortOption, setSortOption] = useState<PeopleSortOption>(
-    (searchParams.get("sort") as PeopleSortOption) || "last-asc"
+    rawSort === "last-asc" ||
+      rawSort === "last-desc" ||
+      rawSort === "first-asc" ||
+      rawSort === "first-desc" ||
+      rawSort === "birth-asc" ||
+      rawSort === "birth-desc" ||
+      rawSort === "events-desc"
+      ? rawSort
+      : "last-asc"
   );
   const [query, setQuery] = useState(searchParams.get("q") || "");
   const [nationalityFilter, setNationalityFilter] = useState<string>(
@@ -130,8 +140,9 @@ export function PeopleDirectory({
   const [categoryFilter, setCategoryFilter] = useState<string>(
     searchParams.get("category") || "all"
   );
+  const rawStatus = searchParams.get("status");
   const [statusFilter, setStatusFilter] = useState<LivingStatusFilter>(
-    (searchParams.get("status") as LivingStatusFilter) || "all"
+    rawStatus === "all" || rawStatus === "living" || rawStatus === "historical" ? rawStatus : "all"
   );
   const [groupByCountry, setGroupByCountry] = useState<boolean>(() => {
     const groupParam = searchParams.get("group");
@@ -321,29 +332,12 @@ export function PeopleDirectory({
       .map(([nationality, members]) => {
         const allRoyals = members.every((m) => m.classification === "monarch-royal");
         const houseLabel = ROYAL_HOUSE_LABELS[nationality];
-        const allMatchHouse =
-          allRoyals &&
-          Boolean(houseLabel) &&
-          members.every((m) => {
-            const text = `${m.ancestry || ""} ${m.description || ""} ${m.inclusionRationale || ""} ${(m.aliases || []).join(" ")}`.toLowerCase();
-            const houseName = houseLabel.split("· ")[1]?.replace(/^House of\s+/i, "").toLowerCase() || "";
-            if (houseName.includes("bourbon") && (text.includes("bourbon") || text.includes("borbón") || text.includes("spanish royal"))) return true;
-            if (houseName.includes("windsor") && (text.includes("windsor") || text.includes("british royal"))) return true;
-            if (houseName.includes("belgium") && (text.includes("belgi") || text.includes("saxe-coburg"))) return true;
-            if (houseName.includes("orange") && (text.includes("orange-nassau") || text.includes("house of orange") || text.includes("oranje") || text.includes("dutch royal"))) return true;
-            if (houseName.includes("bernadotte") && text.includes("bernadotte")) return true;
-            if (houseName.includes("glücksburg") && (text.includes("glücksburg") || text.includes("glucksburg"))) return true;
-            if (houseName.includes("grimaldi") && text.includes("grimaldi")) return true;
-            if (houseName.includes("liechtenstein") && text.includes("liechtenstein")) return true;
-            if (houseName.includes("nassau") && text.includes("nassau")) return true;
-            return houseName ? text.includes(houseName) : false;
-          });
-
-        const title = allMatchHouse
-          ? houseLabel
-          : allRoyals
-            ? `${nationality} Royalty & Dynasties`
-            : `${nationality} Figures`;
+        const title =
+          allRoyals && houseLabel
+            ? houseLabel
+            : allRoyals
+              ? `${nationality} Royalty & Dynasties`
+              : `${nationality} Figures`;
         return { nationality, title, members };
       });
   }, [filteredPeople, groupByCountry]);
@@ -432,7 +426,6 @@ export function PeopleDirectory({
                 borderRadius: "8px",
                 color: "var(--text-primary, #f8fafc)",
                 fontSize: "0.9rem",
-                outline: "none",
                 transition: "border-color 0.15s ease",
               }}
             />
@@ -477,7 +470,6 @@ export function PeopleDirectory({
                   color: "var(--text-primary, #f8fafc)",
                   fontSize: "0.85rem",
                   cursor: "pointer",
-                  outline: "none",
                 }}
               >
                 <option value="last-asc">Name / Surname (A → Z)</option>
@@ -689,7 +681,6 @@ export function PeopleDirectory({
                 color: "var(--text-primary, #f8fafc)",
                 fontSize: "0.8rem",
                 cursor: "pointer",
-                outline: "none",
               }}
             >
               <option value="all">All Categories ({people.length})</option>
@@ -718,7 +709,6 @@ export function PeopleDirectory({
                 color: "var(--text-primary, #f8fafc)",
                 fontSize: "0.8rem",
                 cursor: "pointer",
-                outline: "none",
               }}
             >
               <option value="all">All Nationalities ({people.length})</option>
@@ -747,7 +737,6 @@ export function PeopleDirectory({
                 color: "var(--text-primary, #f8fafc)",
                 fontSize: "0.8rem",
                 cursor: "pointer",
-                outline: "none",
               }}
             >
               <option value="all">All Figures</option>
@@ -950,7 +939,7 @@ export function PeopleDirectory({
                               </span>
                             )}
                           </div>
-                          <h2
+                          <h3
                             style={{
                               fontSize: "1.08rem",
                               fontWeight: 700,
@@ -962,7 +951,7 @@ export function PeopleDirectory({
                             }}
                           >
                             {p.name}
-                          </h2>
+                          </h3>
                         </div>
                       </div>
 
@@ -1312,7 +1301,7 @@ export function PeopleDirectory({
                       </div>
 
                       {/* Figure Name */}
-                      <h3
+                      <h2
                         style={{
                           fontSize: "0.95rem",
                           fontWeight: 700,
@@ -1328,7 +1317,7 @@ export function PeopleDirectory({
                         }}
                       >
                         {p.name}
-                      </h3>
+                      </h2>
 
                       {/* Era / Dates */}
                       <span

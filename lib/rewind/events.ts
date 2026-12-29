@@ -316,7 +316,7 @@ function mapFallbackEvent(e: EventRecord): EventRecord {
   const explicitConfidence = e.confidence;
   const confidence: Confidence = isConfidence(explicitConfidence)
     ? explicitConfidence
-    : (e.verificationStatus === "verified" ? "confirmed" : "limited");
+    : "limited";
   const confidenceScore = e.confidenceScore ?? (confidence === "confirmed" ? 1.0 : (confidence === "strong" ? 0.85 : (confidence === "moderate" ? 0.7 : (confidence === "disputed" ? 0.3 : 0.5))));
 
   return {
@@ -335,7 +335,7 @@ function mapFallbackEvent(e: EventRecord): EventRecord {
     longitude: e.longitude ?? null,
     summary: e.summary,
     description: e.description || e.summary || null,
-    verificationStatus: e.verificationStatus || "verified",
+    verificationStatus: e.verificationStatus || "provisional",
     confidence,
     confidenceScore,
     sourceIds: e.sourceIds || [],
@@ -396,7 +396,7 @@ export function getFallbackEventsResult(params: EventFilters = {}): PaginatedRes
   const pageSize = Math.min(100, Math.max(1, params.limit || 50));
   const offset = (page - 1) * pageSize;
 
-  let filtered = fallbackEvents.slice();
+  let filtered = fallbackEvents.filter((e) => (e.verificationStatus as string) !== "retracted");
 
   if (params.search && params.search.trim()) {
     const term = params.search.trim().toLowerCase();
@@ -756,6 +756,7 @@ export function mapDatabaseEvent(
     !addressId && typeof venuePlace.streetAddress === "string" && venuePlace.streetAddress.trim()
       ? venuePlace.streetAddress.trim()
       : null;
+  const isAddressInheritedFromVenue = Boolean(!explicitAddressText && !rowAddress && venueFallbackAddress);
   const sources = sourceEntitiesMap
     ? sourceIds.map((sId) => sourceEntitiesMap.get(sId)).filter((s): s is SourceRecord => Boolean(s))
     : [];
@@ -793,6 +794,7 @@ export function mapDatabaseEvent(
     venueName: resolvedVenueName,
     subvenue: row.subvenue ? String(row.subvenue) : undefined,
     address: explicitAddressText || rowAddress || venueFallbackAddress || null,
+    ...(isAddressInheritedFromVenue ? { addressInheritedFromVenue: true } : {}),
     addressId: addressId || undefined,
     latitude: finalLat,
     longitude: finalLng,
@@ -1137,6 +1139,7 @@ async function hydrateEventRows(
 
   const participantsMap = new Map<string, Participant[]>();
   typedParticipants.forEach((p) => {
+    if (p.notes === "merged-candidate-mismatch") return;
     const list = participantsMap.get(p.event_id) || [];
     const { role, association } = parseParticipantRoleAndAssociation(p.role_label, p.capacity_title);
     const normalizedRemote = normalizeRemoteLocation(p.remote_location);
@@ -1157,7 +1160,6 @@ async function hydrateEventRows(
       remoteLocation: normalizedRemote,
       latitude: normalizedRemote?.latitude ?? (allowPrincipalCoords ? principal?.latitude : null) ?? null,
       longitude: normalizedRemote?.longitude ?? (allowPrincipalCoords ? principal?.longitude : null) ?? null,
-      ...(p.notes === "merged-candidate-mismatch" ? { fromMismatchedMerge: true } : {}),
     });
     participantsMap.set(p.event_id, list);
   });
@@ -1218,7 +1220,7 @@ export async function getEvents(
     }
 
     const selectColumns = params.personSlug
-      ? "*, event_people!inner(person_id)"
+      ? "*, event_people!inner(person_id, notes)"
       : "*";
 
     // Fail-closed parameter validations before constructing or executing event queries
@@ -1231,10 +1233,15 @@ export async function getEvents(
 
     let resolvedPersonData: { id: string } | null = null;
     if (params.personSlug) {
+      const safePersonSlug = params.personSlug.trim();
+      if (!/^[a-zA-Z0-9_-]+$/.test(safePersonSlug)) {
+        return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
+      }
       const { data: personData, error: personError } = await supabase
         .from("people")
         .select("id")
-        .or(`slug.eq.${params.personSlug},id.eq.${params.personSlug}`)
+        .eq("publication_status", "published")
+        .or(`slug.eq.${safePersonSlug},id.eq.${safePersonSlug}`)
         .maybeSingle();
 
       if (personError) {
@@ -1364,10 +1371,14 @@ export async function getEvents(
         };
       }
 
+      const cleanPattern = params.placeSlug.replace(/[-_]+/g, " ").trim();
+      if (!placeData?.id && !venueData?.id && !cleanPattern) {
+        return { data: [], count: 0, page, pageSize, totalPages: 0, error: null };
+      }
       resolvedPlaceSlugFilter = {
         pId: placeData?.id,
         vId: venueData?.id,
-        cleanPattern: params.placeSlug.replace(/[-_]+/g, " ").trim(),
+        cleanPattern,
       };
     }
 
@@ -1377,12 +1388,16 @@ export async function getEvents(
       let query = supabase
         .from("events")
         .select(selectColumns, { count: "exact" })
-        .eq("publication_status", "published")
+        .eq("publication_status", "published");
+      if (typeof query.neq === "function") {
+        query = query.neq("verification_status", "retracted");
+      }
+      query = query
         .order("start_date", { ascending: sortAscending })
         .order("id", { ascending: true });
 
       if (params.search && params.search.trim()) {
-        const escaped = escapePostgrestValue(params.search.trim());
+        const escaped = escapePostgrestValue(escapeIlikePattern(params.search.trim()));
         query = query.or(`title.ilike."%${escaped}%",summary.ilike."%${escaped}%"`);
       }
 
@@ -1395,13 +1410,20 @@ export async function getEvents(
       }
 
       if (params.category && params.category !== "All") {
-        const escaped = escapePostgrestValue(params.category.trim());
-        query = query.or(`event_type.ilike."%${escaped}%",title.ilike."%${escaped}%"`);
+        const rawCat = params.category.trim();
+        if (typeof query.ilike === "function") {
+          query = query.ilike("event_type", escapeIlikePattern(rawCat));
+        } else {
+          query = query.eq("event_type", rawCat);
+        }
       }
 
       if (resolvedPersonData) {
         const personData = resolvedPersonData;
         query = query.eq("event_people.person_id", personData.id);
+        if (typeof query.or === "function") {
+          query = query.or("notes.is.null,notes.neq.merged-candidate-mismatch", { foreignTable: "event_people" });
+        }
       }
 
       if (params.placeId !== undefined) {
@@ -1429,12 +1451,12 @@ export async function getEvents(
       if (params.city !== undefined) {
         if (cityVariants.length > 1 && typeof query.or === "function") {
           query = query.or(
-            cityVariants.map((c) => `city.ilike."${escapePostgrestValue(c)}"`).join(",")
+            cityVariants.map((c) => `city.ilike."${escapePostgrestValue(escapeIlikePattern(c))}"`).join(",")
           );
         } else if (cityVariants.length > 1 && typeof query.in === "function") {
           query = query.in("city", cityVariants);
         } else if (typeof query.ilike === "function") {
-          query = query.ilike("city", escapePostgrestValue(cityVariants[0]));
+          query = query.ilike("city", escapeIlikePattern(cityVariants[0]));
         } else {
           query = query.eq("city", cityVariants[0]);
         }
@@ -1484,10 +1506,10 @@ export async function getEvents(
         if (legacyRawCity && legacyRawCity !== "Unknown") {
           if (legacyCityVariants.length > 1 && typeof query.or === "function") {
             query = query.or(
-              legacyCityVariants.map((c) => `city.ilike."${escapePostgrestValue(c)}"`).join(",")
+              legacyCityVariants.map((c) => `city.ilike."${escapePostgrestValue(escapeIlikePattern(c))}"`).join(",")
             );
           } else if (typeof query.ilike === "function") {
-            query = query.ilike("city", escapePostgrestValue(legacyRawCity));
+            query = query.ilike("city", escapeIlikePattern(legacyRawCity));
           } else {
             query = query.eq("city", legacyRawCity);
           }
@@ -1760,8 +1782,11 @@ export async function getEventsByIds(ids: string[], supabaseClient?: unknown): P
           .from("events")
           .select("*")
           .in("id", chunk)
-          .eq("publication_status", "published")
-          .order("id", { ascending: true });
+          .eq("publication_status", "published");
+        if (typeof query.neq === "function") {
+          query = query.neq("verification_status", "retracted");
+        }
+        query = query.order("id", { ascending: true });
 
         const supportsKeyset = typeof query?.gt === "function";
         if (supportsKeyset && lastId !== null) {
@@ -1853,12 +1878,15 @@ export async function getEventBySlug(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const supabase = (supabaseClient !== undefined ? supabaseClient : (await createClient())) as any;
     if (supabase) {
-      const { data: eventRow, error } = await supabase
+      let slugQuery = supabase
         .from("events")
         .select("*")
         .eq("slug", slug)
-        .eq("publication_status", "published")
-        .maybeSingle();
+        .eq("publication_status", "published");
+      if (typeof slugQuery.neq === "function") {
+        slugQuery = slugQuery.neq("verification_status", "retracted");
+      }
+      const { data: eventRow, error } = await slugQuery.maybeSingle();
 
       if (error) {
         console.error("Failed to query event by slug from database:", error);
@@ -2104,30 +2132,31 @@ export async function getEventBySlug(
       }
 
       const participants: Participant[] = sortParticipantsByPrecedence(
-        participantRows.map((p) => {
-          const loc = locationsMap.get(p.id);
-          const { role, association } = parseParticipantRoleAndAssociation(p.role_label, p.capacity_title);
-          const normalizedRemote = normalizeRemoteLocation(p.remote_location);
-          const allowPrincipalCoords = allowsPrincipalCoordinateFallback(p.remote_location);
-          return {
-            personId: p.person_id,
-            slug: personSlugs.get(p.person_id),
-            name: personNames.get(p.person_id) || p.person_id,
-            role,
-            association,
-            presenceConfidence: isConfidence(p.presence_confidence) ? p.presence_confidence : undefined,
-            capacityTitle: validateCapacityTitle(p.capacity_title),
-            attendanceMode: isAttendanceMode(p.attendance_mode) ? p.attendance_mode : undefined,
-            isCentralFigure: Boolean(p.is_central_figure),
-            precedenceOrder: typeof p.precedence_order === "number" ? p.precedence_order : undefined,
-            prominence: isParticipantProminence(p.prominence) ? p.prominence : undefined,
-            remoteLocation: normalizedRemote,
-            latitude: normalizedRemote?.latitude ?? (allowPrincipalCoords ? loc?.latitude : null) ?? null,
-            longitude: normalizedRemote?.longitude ?? (allowPrincipalCoords ? loc?.longitude : null) ?? null,
-            coordinatePrecision: allowPrincipalCoords ? loc?.coordinate_precision : undefined,
-            ...(p.notes === "merged-candidate-mismatch" ? { fromMismatchedMerge: true } : {}),
-          };
-        })
+        participantRows
+          .filter((p) => p.notes !== "merged-candidate-mismatch")
+          .map((p) => {
+            const loc = locationsMap.get(p.id);
+            const { role, association } = parseParticipantRoleAndAssociation(p.role_label, p.capacity_title);
+            const normalizedRemote = normalizeRemoteLocation(p.remote_location);
+            const allowPrincipalCoords = allowsPrincipalCoordinateFallback(p.remote_location);
+            return {
+              personId: p.person_id,
+              slug: personSlugs.get(p.person_id),
+              name: personNames.get(p.person_id) || p.person_id,
+              role,
+              association,
+              presenceConfidence: isConfidence(p.presence_confidence) ? p.presence_confidence : undefined,
+              capacityTitle: validateCapacityTitle(p.capacity_title),
+              attendanceMode: isAttendanceMode(p.attendance_mode) ? p.attendance_mode : undefined,
+              isCentralFigure: Boolean(p.is_central_figure),
+              precedenceOrder: typeof p.precedence_order === "number" ? p.precedence_order : undefined,
+              prominence: isParticipantProminence(p.prominence) ? p.prominence : undefined,
+              remoteLocation: normalizedRemote,
+              latitude: normalizedRemote?.latitude ?? (allowPrincipalCoords ? loc?.latitude : null) ?? null,
+              longitude: normalizedRemote?.longitude ?? (allowPrincipalCoords ? loc?.longitude : null) ?? null,
+              coordinatePrecision: allowPrincipalCoords ? loc?.coordinate_precision : undefined,
+            };
+          })
       );
 
       // Fetch sources ordered by is_primary descending, then id ascending
@@ -2313,20 +2342,28 @@ export async function getAdjacentEvents(
     if (!supabase) return { prev: null, next: null };
 
     // Previous event (earlier in time)
-    const { data: prevRows } = await supabase
+    let prevQuery = supabase
       .from("events")
       .select("*")
-      .eq("publication_status", "published")
+      .eq("publication_status", "published");
+    if (typeof prevQuery.neq === "function") {
+      prevQuery = prevQuery.neq("verification_status", "retracted");
+    }
+    const { data: prevRows } = await prevQuery
       .or(`start_date.lt.${startDate},and(start_date.eq.${startDate},id.lt.${currentId})`)
       .order("start_date", { ascending: false })
       .order("id", { ascending: false })
       .limit(1);
 
     // Next event (later in time)
-    const { data: nextRows } = await supabase
+    let nextQuery = supabase
       .from("events")
       .select("*")
-      .eq("publication_status", "published")
+      .eq("publication_status", "published");
+    if (typeof nextQuery.neq === "function") {
+      nextQuery = nextQuery.neq("verification_status", "retracted");
+    }
+    const { data: nextRows } = await nextQuery
       .or(`start_date.gt.${startDate},and(start_date.eq.${startDate},id.gt.${currentId})`)
       .order("start_date", { ascending: true })
       .order("id", { ascending: true })
@@ -2485,6 +2522,10 @@ export async function getEventsByPersonWithStatus(
   personSlug: string,
   supabaseClient?: unknown
 ): Promise<{ data: EventRecord[]; error: string | null }> {
+  const safePersonSlug = (personSlug || "").trim();
+  if (!safePersonSlug || !/^[a-zA-Z0-9_-]+$/.test(safePersonSlug)) {
+    return { data: [], error: null };
+  }
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const supabase = (supabaseClient !== undefined ? supabaseClient : (await createClient())) as any;
@@ -2492,7 +2533,8 @@ export async function getEventsByPersonWithStatus(
       const { data: person, error: personError } = await supabase
         .from("people")
         .select("id")
-        .or(`slug.eq.${personSlug},id.eq.${personSlug}`)
+        .eq("publication_status", "published")
+        .or(`slug.eq.${safePersonSlug},id.eq.${safePersonSlug}`)
         .maybeSingle();
 
       if (personError) {
@@ -2502,16 +2544,20 @@ export async function getEventsByPersonWithStatus(
         return { data: [], error: null };
       }
 
-      const participations: { event_id: string }[] = [];
+      const participations: { event_id: string; notes?: string | null }[] = [];
       const partPageSize = 1000;
       let partFrom = 0;
       let partHasMore = true;
 
       while (partHasMore) {
-        const { data: partRows, error: partError } = await supabase
+        let partQuery = supabase
           .from("event_people")
-          .select("event_id")
-          .eq("person_id", person.id)
+          .select("event_id, notes")
+          .eq("person_id", person.id);
+        if (typeof partQuery.or === "function") {
+          partQuery = partQuery.or("notes.is.null,notes.neq.merged-candidate-mismatch");
+        }
+        const { data: partRows, error: partError } = await partQuery
           .order("event_id", { ascending: true })
           .range(partFrom, partFrom + partPageSize - 1);
 
@@ -2521,7 +2567,11 @@ export async function getEventsByPersonWithStatus(
         if (!partRows || partRows.length === 0) {
           break;
         }
-        participations.push(...partRows);
+        participations.push(
+          ...(partRows as Array<{ event_id: string; notes?: string | null }>).filter(
+            (r) => r.notes !== "merged-candidate-mismatch"
+          )
+        );
 
         if (partRows.length < partPageSize) {
           partHasMore = false;
@@ -2537,11 +2587,15 @@ export async function getEventsByPersonWithStatus(
       const chunkSize = 500;
       for (let i = 0; i < eventIds.length; i += chunkSize) {
         const chunk = eventIds.slice(i, i + chunkSize);
-        const { data: chunkRows, error: eventsError } = await supabase
+        let chunkQuery = supabase
           .from("events")
           .select("*")
           .in("id", chunk)
-          .eq("publication_status", "published")
+          .eq("publication_status", "published");
+        if (typeof chunkQuery.neq === "function") {
+          chunkQuery = chunkQuery.neq("verification_status", "retracted");
+        }
+        const { data: chunkRows, error: eventsError } = await chunkQuery
           .order("start_date", { ascending: true })
           .order("id", { ascending: true });
 
@@ -2549,7 +2603,11 @@ export async function getEventsByPersonWithStatus(
           return { data: [], error: eventsError.message };
         }
         if (chunkRows) {
-          eventRows.push(...chunkRows);
+          eventRows.push(
+            ...(chunkRows as Record<string, unknown>[]).filter(
+              (r) => String(r.verification_status || "") !== "retracted"
+            )
+          );
         }
       }
 
@@ -2575,16 +2633,22 @@ export async function getEventsByPersonWithStatus(
       return { data: hydratedEvents, error: null };
     }
 
-    const fbPerson = fallbackPeople.find((p) => p.slug === personSlug || p.id === personSlug);
+    if (process.env.NODE_ENV === "production") {
+      return { data: [], error: "Database configuration unavailable in production environment" };
+    }
+
+    const fbPerson = fallbackPeople.find((p) => p.slug === safePersonSlug || p.id === safePersonSlug);
     if (fbPerson) {
       const fbEvents = fallbackEvents
-        .filter((e) =>
-          (e.participants || []).some(
-            (p) => p.personId === fbPerson.id || p.personId === fbPerson.slug
-          )
+        .filter(
+          (e) =>
+            (e.verificationStatus as string) !== "retracted" &&
+            (e.participants || []).some(
+              (p) => p.personId === fbPerson.id || p.personId === fbPerson.slug
+            )
         )
         .map(mapFallbackEvent)
-        .map((e) => localizeEventForPersonParticipant(e, personSlug, fbPerson.id))
+        .map((e) => localizeEventForPersonParticipant(e, safePersonSlug, fbPerson.id))
         .sort((a, b) => a.startDate.localeCompare(b.startDate));
       return { data: fbEvents, error: null };
     }
@@ -2612,10 +2676,14 @@ export async function getEventYearsStrict(supabaseClient?: unknown): Promise<num
     let hasMore = true;
 
     while (hasMore) {
-      const { data, error } = await supabase
+      let yrQuery = supabase
         .from("events")
         .select("start_date")
-        .eq("publication_status", "published")
+        .eq("publication_status", "published");
+      if (typeof yrQuery.neq === "function") {
+        yrQuery = yrQuery.neq("verification_status", "retracted");
+      }
+      const { data, error } = await yrQuery
         .order("start_date", { ascending: true })
         .order("id", { ascending: true })
         .range(from, from + pageSize - 1);
@@ -2645,8 +2713,14 @@ export async function getEventYearsStrict(supabaseClient?: unknown): Promise<num
     return Array.from(years).sort((a, b) => a - b);
   }
 
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("Database configuration unavailable in production environment");
+  }
+
   const years = new Set<number>();
-  fallbackEvents.forEach((e) => {
+  fallbackEvents
+    .filter((e) => (e.verificationStatus as string) !== "retracted")
+    .forEach((e) => {
     if (e.startDate && e.startDate.length >= 4) {
       const year = parseInt(e.startDate.slice(0, 4), 10);
       if (!isNaN(year)) years.add(year);
@@ -2679,10 +2753,14 @@ export async function getAllEventsWithStatus(): Promise<{ data: EventRecord[]; e
       while (hasMore) {
         const from = page * pageSize;
         const to = from + pageSize - 1;
-        const { data, error } = await supabase
+        let allQuery = supabase
           .from("events")
           .select("*")
-          .eq("publication_status", "published")
+          .eq("publication_status", "published");
+        if (typeof allQuery.neq === "function") {
+          allQuery = allQuery.neq("verification_status", "retracted");
+        }
+        const { data, error } = await allQuery
           .order("start_date", { ascending: false })
           .order("id", { ascending: true })
           .range(from, to);
@@ -2826,10 +2904,14 @@ export async function getSpeechEventsWithStatus(): Promise<{ data: EventRecord[]
       while (hasMore) {
         const from = page * pageSize;
         const to = from + pageSize - 1;
-        const { data, error } = await supabase
+        let speechQuery = supabase
           .from("events")
           .select("*")
-          .eq("publication_status", "published")
+          .eq("publication_status", "published");
+        if (typeof speechQuery.neq === "function") {
+          speechQuery = speechQuery.neq("verification_status", "retracted");
+        }
+        const { data, error } = await speechQuery
           .or('event_type.ilike."%speech%",event_type.ilike."%statement%",event_type.ilike."%interview%",event_type.ilike."%press%",event_type.ilike."%bilateral%",event_type.ilike."%plenary%"')
           .order("start_date", { ascending: false })
           .order("id", { ascending: true })

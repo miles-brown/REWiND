@@ -38,7 +38,7 @@ A candidate event is automatically published without human intervention ONLY whe
 5. **Zero Contradictions**: No conflicting primary claims or demonstrated fetch conflicts detected for date, venue, or physical presence. Demonstrated conflicts override the lane to **Lane 3 (`human-review`, rule `REW-POL-EVIDENCE-CONFLICT`)** before any public record is written.
 6. **No Sensitive Edge Cases**: Event does not involve sensitive legal, medical, or private-location flags.
 
-> **Confidence Field Distinction**: Qualitative claim/presence confidence uses the controlled enum `"limited" | "confirmed" | "reported" | "disputed" | "contradicted"` (default strictly `"limited"`), distinct from numeric `events.confidence_score` (`0.5` provisional / `0.98` verified).
+> **Confidence Field Distinction**: Qualitative claim/presence confidence uses the controlled `Confidence` enum `"confirmed" | "strong" | "moderate" | "limited" | "disputed"` (default strictly `"limited"`), distinct from numeric `events.confidence_score` (`0.5` provisional / `0.98` verified) and from `ClaimStatus` (`"ESTABLISHED" | "STRONGLY SUPPORTED" | "SUPPORTED" | "PROVISIONAL" | "UNVERIFIED" | "DISPUTED" | "CONTRADICTED" | "DEMONSTRABLY FALSE" | "UNKNOWN"`).
 
 ---
 

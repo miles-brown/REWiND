@@ -1319,7 +1319,7 @@ export const prominentOfficesSeed: ProminentOffice[] = [
         ordinal: 44,
         ordinalLabel: "King of the United Kingdom",
         name: "King Charles III",
-        personSlug: "king-charles-iii",
+        personSlug: "charles-iii",
         startDate: "2022-09-08",
         endDate: null,
         isCurrent: true,

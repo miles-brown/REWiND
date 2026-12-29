@@ -128,6 +128,7 @@ For AI coding assistants and human engineers, [**AGENTS.md**](AGENTS.md) contain
 | [**Source Policy**](docs/policy/SOURCE_POLICY.md) | Reliability hierarchy and archival preservation rules. |
 | [**Accessibility Standards (WCAG 2.1 AA)**](docs/ACCESSIBILITY.md) | WAI-ARIA slider contracts, milestone-only `aria-live="polite"` regions, and keyboard navigation. |
 | [**Getting Started Guide**](docs/guides/getting-started.md) | Environment setup, scripts, and local development workflow. |
+| [**IDE Extensions & MCP Server Setup Guide**](docs/guides/ide-extensions-and-mcp-setup.md) | Workspace IDE recommendations, MCP server configuration, and enrichment audit CLI usage. |
 | [**Keyboard Shortcuts Guide**](docs/guides/keyboard-shortcuts.md) | Complete hotkey reference for timeline scrubbing and search. |
 | [**Contributing Guide**](docs/CONTRIBUTING.md) | Branch isolation, PR lifecycle, and pre-PR verification gates. |
 | [**Technical Backlog**](docs/TECHNICAL_BACKLOG.md) | Tracked engineering enhancements and infrastructure tasks. |

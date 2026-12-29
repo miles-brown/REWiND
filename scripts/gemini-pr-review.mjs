@@ -19,24 +19,39 @@ export const STICKY_COMMENT_MARKER = "<!-- rewind-automated-ai-review -->";
 const GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"];
 export const DEFAULT_MAX_DIFF_CHARS = 300000;
 
+export function redactSecrets(text, env = process.env) {
+  let out = String(text ?? "");
+  for (const key of ["GEMINI_API_KEY", "GOOGLE_API_KEY", "GITHUB_TOKEN"]) {
+    const val = typeof env?.[key] === "string" ? env[key].trim() : "";
+    if (val && val.length >= 6) {
+      out = out.split(val).join("[REDACTED]");
+    }
+  }
+  return out
+    .replace(/AIza[0-9A-Za-z\-_]{20,}/g, "[REDACTED]")
+    .replace(/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{20,}\b/g, "[REDACTED]")
+    .replace(/\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, "[REDACTED]")
+    .replace(/([?&]key=)[^&\s"']+/gi, "$1[REDACTED]")
+    .replace(/(Bearer\s+)[A-Za-z0-9\-._~+/]+=*/gi, "$1[REDACTED]")
+    .replace(/(AUTHORIZATION:\s*basic\s+)[A-Za-z0-9+/=]+/gi, "$1[REDACTED]");
+}
+
 function getGitDiff() {
   try {
-    return execSync("git diff origin/main...HEAD", { encoding: "utf-8", maxBuffer: 10 * 1024 * 1024 });
-  } catch {
-    try {
-      return execSync("git diff HEAD~1", { encoding: "utf-8", maxBuffer: 10 * 1024 * 1024 });
-    } catch {
-      return "";
-    }
+    return execSync("git diff origin/main...HEAD", { encoding: "utf-8", maxBuffer: 50 * 1024 * 1024 });
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new Error(`Failed to compute git diff against origin/main: ${redactSecrets(detail)}`);
   }
 }
 
 function getChangedFiles() {
   try {
-    const output = execSync("git diff --name-status origin/main...HEAD", { encoding: "utf-8" });
+    const output = execSync("git diff --name-status origin/main...HEAD", { encoding: "utf-8", maxBuffer: 10 * 1024 * 1024 });
     return output.trim().split("\n").filter(Boolean);
-  } catch {
-    return [];
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new Error(`Failed to list changed files against origin/main: ${redactSecrets(detail)}`);
   }
 }
 
@@ -124,12 +139,46 @@ const VERDICT_FIELD_RE = new RegExp(
   "gim"
 );
 
+function stripFencedCodeBlocks(markdown) {
+  const lines = String(markdown || "").split("\n");
+  const out = [];
+  let fenceChar = null;
+  let fenceLen = 0;
+
+  for (const line of lines) {
+    if (fenceChar === null) {
+      const openMatch = line.match(/^[ ]{0,3}(`{3,}|~{3,})(.*)$/);
+      if (openMatch) {
+        const marker = openMatch[1];
+        const infoString = openMatch[2] || "";
+        // Per CommonMark, backtick fence info strings cannot contain backticks
+        if (marker[0] === "`" && infoString.includes("`")) {
+          out.push(line);
+        } else {
+          fenceChar = marker[0];
+          fenceLen = marker.length;
+        }
+        continue;
+      }
+      out.push(line);
+    } else {
+      const closeRe = new RegExp(`^[ ]{0,3}${fenceChar}{${fenceLen},}[ \\t]*$`);
+      if (closeRe.test(line)) {
+        fenceChar = null;
+        fenceLen = 0;
+      }
+    }
+  }
+
+  return out.join("\n");
+}
+
 export function parseReviewVerdict(reviewText) {
   if (!reviewText || typeof reviewText !== "string") {
     return { status: "UNKNOWN", blocking: true };
   }
   const normalized = reviewText.replace(/\r/g, "");
-  const verdictSearchText = normalized.replace(/^```[^\n]*\n[\s\S]*?^```[ \t]*$/gm, "");
+  const verdictSearchText = stripFencedCodeBlocks(normalized);
   const verdictMatches = Array.from(verdictSearchText.matchAll(VERDICT_FIELD_RE));
   const lastVerdictMatch = verdictMatches.length > 0 ? verdictMatches[verdictMatches.length - 1] : null;
   const sameLineRaw = lastVerdictMatch ? (lastVerdictMatch[1] ?? lastVerdictMatch[3] ?? "") : "";
@@ -195,7 +244,7 @@ ${fileList}
 
 export function buildFailureDiagnosticComment(errors, changedFiles) {
   const errorLines = errors.length > 0
-    ? errors.map((e) => `- **${e.provider}** (\`${e.model || "n/a"}\`): HTTP ${e.status ?? "ERR"} — ${String(e.message || "Unknown error").slice(0, 400)}`).join("\n")
+    ? errors.map((e) => `- **${e.provider}** (\`${e.model || "n/a"}\`): HTTP ${e.status ?? "ERR"} — ${redactSecrets(String(e.message || "Unknown error")).slice(0, 400)}`).join("\n")
     : "- No AI review provider credentials were configured or all providers failed.";
 
   const has402 = errors.some((e) => e.status === 402 || /RESOURCE_EXHAUSTED|credits are depleted/i.test(String(e.message || "")));
@@ -217,13 +266,17 @@ ${changedFiles.slice(0, 40).map((f) => `- \`${f}\``).join("\n")}${changedFiles.l
 }
 
 async function callGeminiModel({ apiKey, model, prompt, fetchImpl = fetch }) {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
   const maxAttempts = 2;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const res = await fetchImpl(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey,
+      },
+      signal: AbortSignal.timeout(90_000),
       body: JSON.stringify({
         contents: [{ parts: [{ text: prompt }] }],
         generationConfig: {
@@ -310,7 +363,7 @@ export async function runAutomatedReview({
         break;
       } catch (err) {
         const status = err?.status ?? null;
-        const message = err?.message || String(err);
+        const message = redactSecrets(err?.message || String(err), env);
         console.warn(`Gemini (${model}) failed [${status ?? "ERR"}]: ${message.slice(0, 300)}`);
         errors.push({ provider: "Google Gemini", model, status, message });
       }
@@ -383,6 +436,7 @@ export async function resolveDispatchedPullRequest({
       Accept: "application/vnd.github.v3+json",
       "User-Agent": "REWiND-Automated-Review-Agent",
     },
+    signal: AbortSignal.timeout(30_000),
   });
   if (!prRes.ok) {
     throw new Error(`Failed to fetch PR #${normalizedPr} metadata from GitHub (${prRes.status}).`);
@@ -458,7 +512,11 @@ async function upsertGitHubComment(commentBody, { token, repo, eventData, fetchI
     return;
   }
 
-  const fullBody = `${STICKY_COMMENT_MARKER}\n## ♊ Automated AI Code Review\n\n${commentBody}\n\n---\n*Executed by REWiND Automated AI Review Agent (fail-closed)*`;
+  const rawFullBody = `${STICKY_COMMENT_MARKER}\n## ♊ Automated AI Code Review\n\n${commentBody}\n\n---\n*Executed by REWiND Automated AI Review Agent (fail-closed)*`;
+  const MAX_COMMENT_CHARS = 65000;
+  const fullBody = rawFullBody.length > MAX_COMMENT_CHARS
+    ? `${rawFullBody.slice(0, MAX_COMMENT_CHARS - 80)}\n\n... *(truncated to fit GitHub comment size limit)*\n\n---\n*Executed by REWiND Automated AI Review Agent (fail-closed)*`
+    : rawFullBody;
   const headers = {
     Authorization: `Bearer ${token}`,
     Accept: "application/vnd.github.v3+json",
@@ -467,15 +525,23 @@ async function upsertGitHubComment(commentBody, { token, repo, eventData, fetchI
   };
 
   try {
-    const listUrl = `https://api.github.com/repos/${repo}/issues/${prNumber}/comments?per_page=100`;
-    const listRes = await fetchImpl(listUrl, { method: "GET", headers });
+    let nextUrl = `https://api.github.com/repos/${repo}/issues/${prNumber}/comments?per_page=100`;
     let existingId = null;
-    if (listRes.ok) {
+    for (let page = 0; page < 20 && nextUrl && !existingId; page++) {
+      const listRes = await fetchImpl(nextUrl, {
+        method: "GET",
+        headers,
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!listRes.ok) break;
       const comments = await listRes.json();
       if (Array.isArray(comments)) {
         const match = comments.find((c) => typeof c?.body === "string" && c.body.includes(STICKY_COMMENT_MARKER) && c?.user?.login === "github-actions[bot]");
         if (match?.id) existingId = match.id;
       }
+      const linkHeader = listRes.headers?.get?.("link") || "";
+      const nextMatch = linkHeader.match(/<([^>]+)>;\s*rel="next"/i);
+      nextUrl = nextMatch ? nextMatch[1] : null;
     }
 
     const targetUrl = existingId
@@ -486,16 +552,18 @@ async function upsertGitHubComment(commentBody, { token, repo, eventData, fetchI
     const res = await fetchImpl(targetUrl, {
       method,
       headers,
+      signal: AbortSignal.timeout(30_000),
       body: JSON.stringify({ body: fullBody }),
     });
 
     if (!res.ok) {
-      console.warn(`Failed to ${method} GitHub comment (${res.status}):`, await res.text());
+      const errText = redactSecrets(await res.text());
+      console.warn(`Failed to ${method} GitHub comment (${res.status}):`, errText);
     } else {
       console.log(`Successfully ${existingId ? "updated" : "posted"} automated AI review comment on PR #${prNumber}`);
     }
   } catch (err) {
-    console.warn("Error upserting GitHub PR comment:", err);
+    console.warn("Error upserting GitHub PR comment:", redactSecrets(err instanceof Error ? err.message : String(err)));
   }
 }
 
@@ -518,6 +586,11 @@ async function main() {
   let diff;
   let changedFiles;
   const rawDispatchedPr = String(process.env.PR_NUMBER || "").trim();
+  const isCI = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
+  if (!offline && isCI && !rawDispatchedPr && !eventData?.pull_request?.number) {
+    console.error("Fail-closed: CI execution requires PR_NUMBER or pull_request.number in GITHUB_EVENT_PATH.");
+    process.exit(1);
+  }
   if (!offline && rawDispatchedPr && !eventData?.pull_request?.number) {
     try {
       const resolved = await resolveDispatchedPullRequest({
@@ -529,7 +602,7 @@ async function main() {
       changedFiles = resolved.changedFiles;
       eventData = resolved.eventData;
     } catch (err) {
-      const errMsg = err instanceof Error ? err.message : String(err);
+      const errMsg = redactSecrets(err instanceof Error ? err.message : String(err));
       console.error(`Failed to resolve dispatched PR #${rawDispatchedPr}: ${errMsg}`);
       if (process.env.GITHUB_TOKEN && /^[1-9]\d*$/.test(rawDispatchedPr)) {
         await upsertGitHubComment(
@@ -540,8 +613,14 @@ async function main() {
       process.exit(1);
     }
   } else {
-    diff = getGitDiff();
-    changedFiles = getChangedFiles();
+    try {
+      diff = getGitDiff();
+      changedFiles = getChangedFiles();
+    } catch (err) {
+      const errMsg = redactSecrets(err instanceof Error ? err.message : String(err));
+      console.error(`Failed to collect git diff: ${errMsg}`);
+      process.exit(1);
+    }
   }
 
   const outcome = await runAutomatedReview({

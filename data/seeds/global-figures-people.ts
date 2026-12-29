@@ -325,7 +325,7 @@ export const globalFiguresPeopleSeed: CanonicalPersonSeed[] = [
     programmeId: "prog-heads-of-government",
     isLiving: true,
     monitoringPriority: "intensive",
-    publicationStatus: "published",
+    publicationStatus: "merged",
     wikidataId: "Q43274",
     viafId: "84034215",
     avatarUrl: null,

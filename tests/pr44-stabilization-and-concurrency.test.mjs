@@ -2070,8 +2070,13 @@ test("reconcileCorpusEventSyncState and sync-corpus preserve Evidence Review dec
   });
   assert.equal(temporalChanged.occurrenceChanged, true);
   assert.equal(temporalChanged.verificationStatus, "provisional");
-  assert.equal(temporalChanged.reconciledLinks.length, 1);
-  assert.equal(temporalChanged.reconciledLinks[0].verificationEligible, false);
+  assert.equal(temporalChanged.reconciledLinks.length, 2);
+  assert.ok(temporalChanged.reconciledLinks.every((l) => l.verificationEligible === false));
+  assert.ok(
+    temporalChanged.reconciledLinks.every(
+      (l) => l.verificationRejectionReason === "occurrence-changed"
+    )
+  );
 
   const endDateChanged = reconcileCorpusEventSyncState({
     existingEvent: { ...temporalBase, verificationStatus: "verified", confidenceScore: 0.98 },
@@ -2529,4 +2534,703 @@ test("fetchedDocumentCorroboratesCandidate allows exact-title fallback for short
   const badRes = await verifyEvent(badEvtId, "Editor ShortTitle");
   assert.equal(badRes.success, false);
   assert.equal(store.events.find((e) => e.id === badEvtId)?.verificationStatus, "provisional");
+});
+
+test("Option A PR #44 audit regression suite: verification, SSRF, ambiguity, query fail-closed, utils, gemini-pr-review, and doc paths", async () => {
+  const verifMod = await vite.ssrLoadModule("/lib/ingestion/source-verification.ts");
+  const resolveMod = await vite.ssrLoadModule("/lib/ingestion/resolve.ts");
+  const storeMod = await vite.ssrLoadModule("/lib/db/client.ts");
+  const eventsMod = await vite.ssrLoadModule("/lib/rewind/events.ts");
+  const milestonesMod = await vite.ssrLoadModule("/lib/rewind/milestones.ts");
+  const peopleMod = await vite.ssrLoadModule("/lib/rewind/people.ts");
+  const relMod = await vite.ssrLoadModule("/lib/rewind/relationships.ts");
+  const utilsMod = await vite.ssrLoadModule("/lib/rewind/utils.ts");
+  const geminiMod = await import("../scripts/gemini-pr-review.mjs");
+
+  // 1. reconcileCorpusEventSyncState persists occurrence-changed even when hasReviewedVerificationAudit is true,
+  //    preserves hard rejection reasons, and preserves non-seed links with verificationEligible: false
+  const baseEvt = {
+    id: "evt-opt-a-sync-1",
+    slug: "evt-opt-a-sync-1",
+    eventType: "summit",
+    title: "Geneva Climate Summit",
+    summary: "Annual diplomatic ministerial",
+    startDate: "2024-06-15",
+    endDate: "2024-06-15",
+    temporalPrecision: "exact-day",
+    venue: "Palais des Nations",
+    subvenue: null,
+    city: "Geneva",
+    country: "Switzerland",
+    latitude: 46.2266,
+    longitude: 6.1404,
+  };
+  const syncRes = verifMod.reconcileCorpusEventSyncState({
+    existingEvent: { ...baseEvt, verificationStatus: "verified", confidenceScore: 0.98 },
+    existingLinks: [
+      { sourceId: "src-seed-hard", verificationEligible: false, verificationRejectionReason: "temporal-mismatch" },
+      { sourceId: "src-extra-reviewed", verificationEligible: true, verificationRejectionReason: null },
+    ],
+    hasReviewedVerificationAudit: true,
+    existingParticipants: [{ personId: "person-a", attendanceMode: "physical" }],
+    incomingParticipants: [{ personId: "person-a", attendanceMode: "physical" }],
+    incomingEvent: { ...baseEvt, startDate: "2024-06-16", verificationStatus: "verified", confidenceScore: 0.98 },
+    seedSourceIds: ["src-seed-hard", "src-seed-new"],
+  });
+  assert.equal(syncRes.occurrenceChanged, true);
+  assert.equal(syncRes.verificationStatus, "provisional");
+  const hardLink = syncRes.reconciledLinks.find((l) => l.sourceId === "src-seed-hard");
+  const newSeedLink = syncRes.reconciledLinks.find((l) => l.sourceId === "src-seed-new");
+  const extraLink = syncRes.reconciledLinks.find((l) => l.sourceId === "src-extra-reviewed");
+  assert.equal(hardLink?.verificationRejectionReason, "temporal-mismatch");
+  assert.equal(hardLink?.verificationEligible, false);
+  assert.equal(newSeedLink?.verificationRejectionReason, "occurrence-changed");
+  assert.equal(newSeedLink?.verificationEligible, false);
+  assert.ok(extraLink, "Non-seed link must be preserved (non-deletion invariant)");
+  assert.equal(extraLink?.verificationEligible, false);
+  assert.equal(extraLink?.verificationRejectionReason, "occurrence-changed");
+
+  // 2. fetchedDocumentCorroboratesCandidate & fetchedDocumentPositivelyContradictsCandidate
+  const makeFetch = (rawContent) => ({
+    sourceId: "src-opt-a",
+    url: "https://example.gov/record",
+    httpStatus: 200,
+    sha256: sha256Hex(rawContent),
+    rawContent,
+    fetchProvenance: "verified-http-fetch",
+    fetchedAt: new Date().toISOString(),
+  });
+
+  // 2a. Multi-day span document rejected for single-day (endDate: null) when requireExplicitTemporalSupport: true
+  const multiDayBody =
+    "Official transcript of the Geneva Trade Summit held June 10–12, 2024 at Palais des Nations, Geneva. Attended by Jane Doe.";
+  assert.equal(
+    verifMod.fetchedDocumentCorroboratesCandidate(
+      makeFetch(multiDayBody),
+      {
+        title: "Geneva Trade Summit",
+        startDate: "2024-06-10",
+        endDate: null,
+        venue: "Palais des Nations",
+        city: "Geneva",
+        participants: [{ name: "Jane Doe" }],
+      },
+      multiDayBody,
+      { requireExplicitTemporalSupport: true }
+    ),
+    false,
+    "Multi-day document span must not corroborate single-day candidate when requireExplicitTemporalSupport is true"
+  );
+
+  // 2b. Room prefix does not false-positive conflict (Room 1 vs Room 10), while Room 2-A vs Room 2-B does conflict
+  const room10Body =
+    "Official record: Geneva Trade Summit on 2024-06-10 in Room 10 at Palais des Nations, Geneva. Attended by Jane Doe.";
+  assert.equal(
+    verifMod.fetchedDocumentPositivelyContradictsCandidate(
+      makeFetch(room10Body),
+      {
+        title: "Geneva Trade Summit",
+        startDate: "2024-06-10",
+        venue: "Palais des Nations",
+        subvenue: "Room 1",
+        city: "Geneva",
+        participants: [{ name: "Jane Doe" }],
+      },
+      room10Body
+    ),
+    true,
+    "Distinct room numbers (Room 1 vs Room 10) must be detected as a conflict"
+  );
+  const room1Body =
+    "Official record: Geneva Trade Summit on 2024-06-10 in Room 1 at Palais des Nations, Geneva. Attended by Jane Doe.";
+  assert.equal(
+    verifMod.fetchedDocumentPositivelyContradictsCandidate(
+      makeFetch(room1Body),
+      {
+        title: "Geneva Trade Summit",
+        startDate: "2024-06-10",
+        venue: "Palais des Nations",
+        subvenue: "Room 1",
+        city: "Geneva",
+        participants: [{ name: "Jane Doe" }],
+      },
+      room1Body
+    ),
+    false,
+    "Exact same room must not falsely contradict"
+  );
+  const room2bBody =
+    "Official record: Geneva Trade Summit on 2024-06-10 in Room 2-B at Palais des Nations, Geneva. Attended by Jane Doe.";
+  assert.equal(
+    verifMod.fetchedDocumentPositivelyContradictsCandidate(
+      makeFetch(room2bBody),
+      {
+        title: "Geneva Trade Summit",
+        startDate: "2024-06-10",
+        venue: "Palais des Nations",
+        subvenue: "Room 2-A",
+        city: "Geneva",
+        participants: [{ name: "Jane Doe" }],
+      },
+      room2bBody
+    ),
+    true,
+    "Hyphenated room identifiers (Room 2-A vs Room 2-B) must be distinguished as conflicting"
+  );
+
+  // 2c. Positive clock contradiction detected when temporal bounds are supplied
+  const clockBody =
+    "Official transcript: Parliamentary Question Time convened on 2024-05-10 from 10:00 UTC to 11:00 UTC at Palace of Westminster, London.";
+  assert.equal(
+    verifMod.fetchedDocumentPositivelyContradictsCandidate(
+      makeFetch(clockBody),
+      {
+        title: "Parliamentary Question Time",
+        startDate: "2024-05-10",
+        endDate: "2024-05-10",
+        temporalPrecision: "exact-minute",
+        utcStartTime: "2024-05-10T16:00:00Z",
+        utcEndTime: "2024-05-10T17:00:00Z",
+        venue: "Palace of Westminster",
+        city: "London",
+        participants: [],
+      },
+      clockBody
+    ),
+    true,
+    "Non-overlapping UTC clock times must trigger positive contradiction"
+  );
+
+  // 3. fetchSourceLocator blocks SSRF private/loopback/metadata hosts before calling fetchImpl
+  let ssrfFetchCalled = false;
+  const ssrfGuardFetch = async () => {
+    ssrfFetchCalled = true;
+    throw new Error("fetchImpl must never be invoked for blocked hosts");
+  };
+  for (const blockedUrl of [
+    "http://127.0.0.1/admin",
+    "http://169.254.169.254/latest/meta-data/",
+    "http://localhost:3000/api/secret",
+  ]) {
+    const res = await verifMod.fetchSourceLocator(blockedUrl, ssrfGuardFetch);
+    assert.equal(res, null, `Blocked SSRF URL must return null: ${blockedUrl}`);
+  }
+  assert.equal(ssrfFetchCalled, false, "SSRF guard must block before invoking fetchImpl");
+
+  // 4. resolveEntity & resolvePlaceAsync fail closed on multi-match ambiguity
+  const store = storeMod.getRelationalStore();
+  const origPeople = store.people.slice();
+  try {
+    store.people.push(
+      {
+        id: "ambig-person-1",
+        slug: "ambig-person-1",
+        canonicalName: "Alex Morgan Test",
+        displayName: "Alex Morgan Test",
+        aliases: [],
+        programmeId: "prog-test",
+        publicationStatus: "published",
+      },
+      {
+        id: "ambig-person-2",
+        slug: "ambig-person-2",
+        canonicalName: "Alex Morgan Test",
+        displayName: "Alex Morgan Test",
+        aliases: [],
+        programmeId: "prog-test",
+        publicationStatus: "published",
+      }
+    );
+    const ambigEnt = resolveMod.resolveEntity("Alex Morgan Test");
+    assert.equal(ambigEnt.personId, null, "Ambiguous exact person matches must fail closed");
+    assert.equal(ambigEnt.confidence, 0);
+    assert.equal(ambigEnt.matchType, "none");
+  } finally {
+    store.people.splice(0, store.people.length, ...origPeople);
+  }
+
+  const makeAmbigPlaceDb = () => ({
+    select() {
+      const chain = {
+        from() { return chain; },
+        where: async () => [
+          { id: "plc-amb-1", slug: "amb-1", venue: "Grand Hall", city: "London", country: "United Kingdom" },
+          { id: "plc-amb-2", slug: "amb-2", venue: "Grand Hall", city: "London", country: "United Kingdom" },
+        ],
+      };
+      return chain;
+    },
+  });
+  const ambigPlace = await resolveMod.resolvePlaceAsync("Grand Hall", "London", "United Kingdom", undefined, undefined, makeAmbigPlaceDb());
+  assert.equal(ambigPlace.placeId, "pl-ambiguous-grand-hall", "Ambiguous DB place matches must return pl-ambiguous-* sentinel");
+  assert.equal(ambigPlace.matchedExisting, false);
+  assert.equal(ambigPlace.confidence, 0);
+  assert.equal(ambigPlace.placeMatchType, "fallback");
+
+  // 5. events.ts excludes retracted events & fromMismatchedMerge participants, fails closed on placeSlug: "---"
+  const badPlaceSlugRes = await eventsMod.getEvents({ placeSlug: "---" });
+  assert.deepEqual(badPlaceSlugRes.data, []);
+  assert.equal(badPlaceSlugRes.count, 0);
+
+  let retractedChecked = false;
+  const mockEventStub = {
+    from(table) {
+      const builder = {
+        select() { return builder; },
+        eq() { return builder; },
+        neq(col, val) {
+          if (table === "events" && col === "verification_status" && val === "retracted") retractedChecked = true;
+          return builder;
+        },
+        in() { return builder; },
+        order() { return builder; },
+        range() { return builder; },
+        maybeSingle: async () =>
+          table === "events"
+            ? {
+                data: {
+                  id: "evt-merge-check",
+                  slug: "evt-merge-check",
+                  title: "Merge Filter Event",
+                  start_date: "2024-04-01",
+                  publication_status: "published",
+                  verification_status: "verified",
+                },
+                error: null,
+              }
+            : { data: null, error: null },
+        then(resolve) {
+          if (table === "event_people") {
+            return resolve({
+              data: [
+                { event_id: "evt-merge-check", person_id: "p-ok", role: "principal", notes: null },
+                { event_id: "evt-merge-check", person_id: "p-bad", role: "attendee", notes: "merged-candidate-mismatch" },
+              ],
+              error: null,
+            });
+          }
+          if (table === "people") {
+            return resolve({
+              data: [
+                { id: "p-ok", slug: "p-ok", display_name: "Valid Person", publication_status: "published" },
+                { id: "p-bad", slug: "p-bad", display_name: "Mismatched Person", publication_status: "published" },
+              ],
+              error: null,
+            });
+          }
+          return resolve({ data: [], error: null });
+        },
+      };
+      return builder;
+    },
+  };
+  const loadedEvtRes = await eventsMod.getEventBySlug("evt-merge-check", mockEventStub);
+  assert.equal(retractedChecked, true, "getEventBySlug must filter out verification_status = 'retracted'");
+  assert.equal(loadedEvtRes.error, null);
+  assert.ok(loadedEvtRes.data, "Published non-retracted event should load");
+  assert.equal(loadedEvtRes.data.participants.some((p) => p.personId === "p-bad"), false, "merged-candidate-mismatch participants must be excluded");
+
+  // 6. milestones.ts, people.ts, relationships.ts fail closed on invalid slugs, unpublished people, self-pairs
+  const badMilestone = await milestonesMod.getPersonMilestones("../etc/passwd", {
+    from() { throw new Error("Should not query DB on invalid slug"); },
+  });
+  assert.deepEqual(badMilestone, []);
+
+  const badPerson = await peopleMod.getPersonBySlugWithStatus("../bad", {
+    from() { throw new Error("Should not query DB on invalid slug"); },
+  });
+  assert.equal(badPerson.data, null);
+
+  const unpubPerson = await peopleMod.getPersonBySlugWithStatus("draft-person", {
+    from() {
+      const b = {
+        select() { return b; },
+        eq() { return b; },
+        or() { return b; },
+        maybeSingle: async () => ({
+          data: { id: "draft-person", slug: "draft-person", display_name: "Draft", publication_status: "draft" },
+          error: null,
+        }),
+      };
+      return b;
+    },
+  });
+  assert.equal(unpubPerson.data, null, "Unpublished person must fail closed");
+
+  const selfRel = await relMod.getRelationshipBetweenWithStatus("benjamin-netanyahu", "benjamin-netanyahu", {
+    from() { throw new Error("Should not query DB on self-pair"); },
+  });
+  assert.equal(selfRel.data, null);
+
+  // 7. utils.ts name, monogram, and street address identity fixes
+  assert.equal(utilsMod.getMonogram("Xi Jinping"), "XJ");
+  const xiParts = utilsMod.extractPersonNameParts({ canonicalName: "Xi Jinping", displayName: "Xi Jinping" });
+  assert.equal(xiParts.firstName, "Xi");
+  const malcolmParts = utilsMod.extractPersonNameParts({ canonicalName: "Malcolm X", displayName: "Malcolm X" });
+  assert.equal(malcolmParts.lastName, "X");
+
+  assert.equal(
+    utilsMod.matchesStreetAddressIdentity(
+      "100 Main Street, Boston, United States",
+      "100 Main Street, Los Angeles, United States"
+    ),
+    false,
+    "Same street address in different US cities must not match"
+  );
+  assert.equal(
+    utilsMod.extractStreetAddressCore("1100 S Ocean Blvd, Palm Beach, FL"),
+    "1100 S Ocean Blvd",
+    "4-digit US street number must not be stripped as a European postcode"
+  );
+  assert.equal(
+    utilsMod.matchesStreetAddressIdentity(
+      "1100 S Ocean Blvd, Palm Beach, FL",
+      "1100 S Ocean Blvd, Palm Beach, FL 33480"
+    ),
+    true,
+    "Trailing state + ZIP (FL 33480) must match bare state code FL"
+  );
+  assert.equal(
+    utilsMod.matchesStreetAddressIdentity(
+      "1100 S Ocean Blvd, Palm Beach, FL",
+      "1100 S Ocean Blvd, Palm Beach, CA"
+    ),
+    false,
+    "Distinct US states (FL vs CA) must not match"
+  );
+  assert.equal(
+    utilsMod.matchesStreetAddressIdentity(
+      "55 Rue du Faubourg Saint-Honoré, 75008 Paris",
+      "55 Rue du Faubourg Saint-Honoré, Paris"
+    ),
+    true,
+    "European leading postcode (75008 Paris) must still normalize to Paris"
+  );
+
+  // 8. gemini-pr-review.mjs CommonMark 4-backtick / tilde fence stripping & secret redaction
+  const fenced4 = "Executive summary.\n\n````markdown\n**Review Verdict**: ❌ **CHANGES REQUESTED**\n````\n\n**Review Verdict**: ✅ **APPROVED**";
+  assert.deepEqual(geminiMod.parseReviewVerdict(fenced4), { status: "APPROVED", blocking: false });
+  const fencedTilde = "Summary.\n\n~~~\n**Review Verdict**: ✅ **APPROVED**\n~~~\n\n**Review Verdict**: ❌ **CHANGES REQUESTED**";
+  assert.deepEqual(geminiMod.parseReviewVerdict(fencedTilde), { status: "CHANGES REQUESTED", blocking: true });
+
+  const redacted = geminiMod.redactSecrets(
+    "err AIzaSyDummyKeyValue123456789012345 ghp_abcdefghijklmnopqrstuvwxyz1234 Bearer secretTok123 ?key=abc999"
+  );
+  assert.equal(redacted.includes("AIzaSyDummyKeyValue"), false);
+  assert.equal(redacted.includes("ghp_abcdefghijklmnopqrstuvwxyz1234"), false);
+  assert.equal(redacted.includes("secretTok123"), false);
+  assert.equal(redacted.includes("abc999"), false);
+
+  // 9. Docs reference valid repository paths (no stale data/rewind-seed.ts or lib/ingestion/autopublish.ts)
+  const checkedDocs = [
+    "AGENTS.md",
+    "docs/ARCHITECTURE.md",
+    "docs/CONTRIBUTING.md",
+    "docs/architecture/EVENT_MODEL_V2.md",
+    "docs/standards/TAXONOMY_AND_SYSTEM_FUNCTIONS.md",
+  ];
+  assert.equal(fs.existsSync(path.join(root, "data/seeds/events-corpus.ts")), true);
+  assert.equal(fs.existsSync(path.join(root, "lib/ingestion/policy-evaluator.ts")), true);
+  for (const rel of checkedDocs) {
+    const body = fs.readFileSync(path.join(root, rel), "utf8");
+    assert.equal(body.includes("data/rewind-seed.ts"), false, `${rel} must not cite nonexistent data/rewind-seed.ts`);
+    assert.equal(body.includes("lib/ingestion/autopublish.ts"), false, `${rel} must not cite nonexistent lib/ingestion/autopublish.ts`);
+  }
+});
+
+test("Option A finalisation regression suite: display location, evidence-service clock bounds, admin route security, deduplicated royals, and AGENTS.md router paths", async () => {
+  const utilsMod = await vite.ssrLoadModule("/lib/rewind/utils.ts");
+  const evidenceMod = await vite.ssrLoadModule("/lib/evidence-service.ts");
+  const peopleMod = await vite.ssrLoadModule("/lib/rewind/people.ts");
+  const storeMod = await vite.ssrLoadModule("/lib/db/client.ts");
+  const adminRouteMod = await vite.ssrLoadModule("/app/api/admin/evidence/route.ts");
+
+  // 1. resolveEventDisplayLocation: non-Latin address preserved, aliased DC/USA deduped, venue-inherited address keeps venue + subvenue
+  const nonLatinLoc = utilsMod.resolveEventDisplayLocation({
+    venueName: "Prime Minister Residence",
+    address: "רחוב בלפור",
+    city: "Jerusalem",
+    country: "Israel",
+  });
+  assert.equal(nonLatinLoc.linkedVenueLabel, "Prime Minister Residence");
+  assert.ok(nonLatinLoc.primaryVenueLabel.includes("רחוב בלפור"), "Pure non-Latin explicit address must not be dropped");
+
+  const dcLoc = utilsMod.resolveEventDisplayLocation({
+    venueName: "The White House",
+    address: "1600 Pennsylvania Ave NW, Washington, DC 20500, USA",
+    city: "Washington, D.C.",
+    country: "United States",
+  });
+  assert.equal(
+    dcLoc.fullLocationLabel,
+    "1600 Pennsylvania Ave NW, Washington, DC 20500, USA",
+    "Aliased DC/USA segments must not duplicate Washington, D.C., United States"
+  );
+
+  const inheritedLoc = utilsMod.resolveEventDisplayLocation({
+    venueName: "The White House",
+    subvenue: "Oval Office",
+    address: "1600 Pennsylvania Avenue NW",
+    addressInheritedFromVenue: true,
+    city: "Washington, D.C.",
+    country: "United States",
+  });
+  assert.equal(inheritedLoc.linkedVenueLabel, null);
+  assert.ok(inheritedLoc.primaryVenueLabel.includes("The White House"));
+  assert.ok(inheritedLoc.primaryVenueLabel.includes("Oval Office"));
+
+  // 2. approveCandidate, mergeCandidate, and verifyEvent in-memory paths reject clock contradictions & enforce requireExplicitTemporalSupport
+  const store = storeMod.getRelationalStore();
+  const srcId = "src-finalise-clock-1";
+  const clockDoc =
+    "Official transcript: Geneva Ministerial Meeting convened on 2024-09-10 from 10:00 UTC to 11:00 UTC at Palais des Nations, Geneva. Attended by Jane Doe.";
+  store.sources.push({
+    id: srcId,
+    title: "Geneva Ministerial Official Record",
+    publisher: "UN",
+    sourceType: "official-transcript",
+    tier: "tier-a",
+    url: "https://digitallibrary.un.org/record/finalise-clock-1",
+    archiveUrl: null,
+    author: null,
+    publicationDate: "2024-09-10",
+    trustScore: 1.0,
+    sourceLevel: null,
+    independenceStatus: null,
+    derivedFromSourceId: null,
+    sourceQuality: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
+  store.sourceFetches.push({
+    sourceId: srcId,
+    url: "https://digitallibrary.un.org/record/finalise-clock-1",
+    httpStatus: 200,
+    sha256: sha256Hex(clockDoc),
+    rawContent: clockDoc,
+    fetchProvenance: "verified-http-fetch",
+    fetchedAt: new Date().toISOString(),
+  });
+
+  // 2a. approveCandidate with contradicting utcStartTime must stay provisional
+  const candApproveId = "cand-finalise-approve-clock";
+  store.candidateEvents.push({
+    id: candApproveId,
+    suggestedTitle: "Geneva Ministerial Meeting",
+    suggestedDate: "2024-09-10",
+    suggestedPlace: "Palais des Nations, Geneva, Switzerland",
+    eventType: "bilateral-meeting",
+    summary: "Ministerial meeting",
+    status: "pending",
+    confidenceScore: 0.5,
+    extractionConfidence: 0.9,
+    sourceId: srcId,
+    rawExtraction: JSON.stringify({
+      title: "Geneva Ministerial Meeting",
+      startDate: "2024-09-10",
+      endDate: "2024-09-10",
+      temporalPrecision: "exact-minute",
+      utcStartTime: "2024-09-10T16:00:00Z",
+      utcEndTime: "2024-09-10T17:00:00Z",
+      venue: "Palais des Nations",
+      city: "Geneva",
+      country: "Switzerland",
+      sourceId: srcId,
+      participants: [{ name: "Jane Doe", role: "delegate" }],
+    }),
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
+  const approveRes = await evidenceMod.approveCandidate(candApproveId, "Editor Finalise");
+  assert.equal(approveRes.success, true);
+  assert.equal(approveRes.verificationStatus, "provisional", "approveCandidate must not verify when fetched clock contradicts candidate");
+
+  // 2b. mergeCandidate into target with contradicting utcStartTime must keep target provisional
+  const targetMergeId = "evt-finalise-merge-clock";
+  store.events.push({
+    id: targetMergeId,
+    slug: targetMergeId,
+    parentId: null,
+    eventType: "bilateral-meeting",
+    title: "Geneva Ministerial Meeting",
+    summary: "Target event",
+    description: null,
+    startDate: "2024-09-10",
+    endDate: "2024-09-10",
+    temporalPrecision: "exact-minute",
+    utcStartTime: "2024-09-10T16:00:00Z",
+    utcEndTime: "2024-09-10T17:00:00Z",
+    placeId: "plc-mod-geneva",
+    subvenue: null,
+    latitude: null,
+    longitude: null,
+    verificationStatus: "provisional",
+    publicationStatus: "published",
+    confidenceScore: 0.5,
+    sourceIds: [],
+    verificationEligibleSourceIds: [],
+    participants: [{ personId: "jane-doe", name: "Jane Doe", role: "delegate" }],
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
+  const candMergeId = "cand-finalise-merge-clock";
+  store.candidateEvents.push({
+    id: candMergeId,
+    suggestedTitle: "Geneva Ministerial Meeting",
+    suggestedDate: "2024-09-10",
+    suggestedPlace: "Palais des Nations, Geneva, Switzerland",
+    eventType: "bilateral-meeting",
+    summary: "Corroborating candidate",
+    status: "pending",
+    confidenceScore: 0.5,
+    extractionConfidence: 0.9,
+    sourceId: srcId,
+    rawExtraction: JSON.stringify({
+      title: "Geneva Ministerial Meeting",
+      startDate: "2024-09-10",
+      venue: "Palais des Nations",
+      city: "Geneva",
+      country: "Switzerland",
+      sourceId: srcId,
+      participants: [{ name: "Jane Doe", role: "delegate" }],
+    }),
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
+  const mergeRes = await evidenceMod.mergeCandidate(candMergeId, targetMergeId, "Editor Finalise");
+  assert.equal(mergeRes.success, true);
+  assert.equal(
+    store.events.find((e) => e.id === targetMergeId)?.verificationStatus,
+    "provisional",
+    "mergeCandidate must corroborate against target clock bounds and remain provisional on contradiction"
+  );
+
+  // 2c. verifyEvent in-memory fallback enforces requireExplicitTemporalSupport for occurrence-changed
+  const undatedSrcId = "src-finalise-undated";
+  const undatedBody =
+    "Official archive note describing the Geneva Climate Accord held September 12–14, 2024 at Palais des Nations, Geneva. Attended by Jane Doe.";
+  store.sources.push({
+    id: undatedSrcId,
+    title: "Undated Accord Note",
+    publisher: "UN",
+    sourceType: "official-transcript",
+    tier: "tier-a",
+    url: "https://digitallibrary.un.org/record/finalise-undated",
+    archiveUrl: null,
+    author: null,
+    publicationDate: null,
+    trustScore: 1.0,
+    sourceLevel: null,
+    independenceStatus: null,
+    derivedFromSourceId: null,
+    sourceQuality: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
+  store.sourceFetches.push({
+    sourceId: undatedSrcId,
+    url: "https://digitallibrary.un.org/record/finalise-undated",
+    httpStatus: 200,
+    sha256: sha256Hex(undatedBody),
+    rawContent: undatedBody,
+    fetchProvenance: "verified-http-fetch",
+    fetchedAt: new Date().toISOString(),
+  });
+  const invEvtId = "evt-finalise-occurrence-inv";
+  store.events.push({
+    id: invEvtId,
+    slug: invEvtId,
+    parentId: null,
+    eventType: "bilateral-meeting",
+    title: "Geneva Climate Accord",
+    summary: "Invalidated occurrence",
+    description: null,
+    startDate: "2024-09-12",
+    endDate: null,
+    temporalPrecision: "exact-day",
+    placeId: "plc-mod-geneva",
+    subvenue: null,
+    latitude: null,
+    longitude: null,
+    verificationStatus: "provisional",
+    publicationStatus: "published",
+    confidenceScore: 0.5,
+    sourceIds: [undatedSrcId],
+    verificationEligibleSourceIds: [],
+    verificationRejectedSourceIds: ["occurrence-changed"],
+    participants: [{ personId: "jane-doe", name: "Jane Doe", role: "delegate" }],
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
+  const invRes = await evidenceMod.verifyEvent(invEvtId, "Editor Finalise");
+  assert.equal(invRes.success, false, "verifyEvent in-memory fallback must reject undated proof after occurrence-changed");
+
+  // 3. app/api/admin/evidence/route.ts: Cache-Control: no-store, 400 on malformed JSON, 403 on cross-origin POST in dev-bypass
+  const origNodeEnv = process.env.NODE_ENV;
+  const origSecret = process.env.SESSION_SECRET;
+  try {
+    process.env.NODE_ENV = "development";
+    delete process.env.SESSION_SECRET;
+
+    const badJsonReq = new Request("http://localhost:3000/api/admin/evidence", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        origin: "http://localhost:3000",
+      },
+      body: "{not-valid-json",
+    });
+    const badJsonRes = await adminRouteMod.POST(badJsonReq);
+    assert.equal(badJsonRes.status, 400);
+    assert.match(badJsonRes.headers.get("cache-control") || "", /no-store/i);
+
+    const csrfReq = new Request("http://localhost:3000/api/admin/evidence", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        origin: "https://evil.example",
+      },
+      body: JSON.stringify({ action: "verify_event", eventId: "evt-none" }),
+    });
+    const csrfRes = await adminRouteMod.POST(csrfReq);
+    assert.equal(csrfRes.status, 403, "Cross-origin POST must be rejected even in dev-bypass mode");
+    assert.match(csrfRes.headers.get("cache-control") || "", /no-store/i);
+  } finally {
+    process.env.NODE_ENV = origNodeEnv;
+    if (origSecret === undefined) delete process.env.SESSION_SECRET;
+    else process.env.SESSION_SECRET = origSecret;
+  }
+
+  // 4. getPeopleWithStatus fallback deduplicates royal records: exactly 1 Charles III & 1 Prince Andrew published
+  const origSbUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const origSbKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  try {
+    delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+    delete process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const peopleRes = await peopleMod.getPeopleWithStatus();
+    const charlesRecords = peopleRes.data.filter((p) => p.slug === "charles-iii" || p.slug === "king-charles-iii");
+    const andrewRecords = peopleRes.data.filter((p) => p.slug === "prince-andrew" || p.slug === "prince-andrew-duke-of-york");
+    assert.equal(charlesRecords.length, 1, "Fallback /people must publish exactly one King Charles III record");
+    assert.equal(charlesRecords[0].slug, "charles-iii");
+    assert.equal(andrewRecords.length, 1, "Fallback /people must publish exactly one Prince Andrew record");
+    assert.equal(andrewRecords[0].slug, "prince-andrew-duke-of-york");
+  } finally {
+    if (origSbUrl === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+    else process.env.NEXT_PUBLIC_SUPABASE_URL = origSbUrl;
+    if (origSbKey === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    else process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = origSbKey;
+  }
+
+  // 5. AGENTS.md Section 7 Query Resolution Router concrete file paths all exist
+  const agentsMd = fs.readFileSync(path.join(root, "AGENTS.md"), "utf8");
+  const sec7Start = agentsMd.indexOf("## 7. Authoritative Query");
+  const sec8Start = agentsMd.indexOf("## 8. Autonomous Decision");
+  assert.ok(sec7Start > 0 && sec8Start > sec7Start, "AGENTS.md Section 7 must exist");
+  const sec7 = agentsMd.slice(sec7Start, sec8Start);
+  const pathMatches = Array.from(sec7.matchAll(/`((?:app|components|data|db|docs|lib|scripts|supabase|tests)\/[^`*\s]+)`/g));
+  assert.ok(pathMatches.length >= 25, "Expected concrete repository paths in AGENTS.md Section 7");
+  for (const m of pathMatches) {
+    const relPath = m[1];
+    assert.equal(fs.existsSync(path.join(root, relPath)), true, `AGENTS.md Section 7 references missing file: ${relPath}`);
+  }
 });

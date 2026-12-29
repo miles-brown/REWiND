@@ -43,7 +43,9 @@ export async function GET(
   const displayLocation = resolveEventDisplayLocation(event);
   const location = event.locationIsFallback
     ? `${displayLocation.fullLocationLabel} (Fallback location — explicit address unavailable)`
-    : displayLocation.fullLocationLabel;
+    : event.supplementalLocationUnavailable
+      ? `${displayLocation.fullLocationLabel} (Supplemental venue/address details unavailable)`
+      : displayLocation.fullLocationLabel;
 
   const url = new URL(request.url);
   const autoPrint = url.searchParams.get("print") === "true" || url.searchParams.get("auto") === "true";
@@ -196,7 +198,7 @@ export async function GET(
     </div>
   </div>
 
-  <div class="section-title">Verified Participants (${event.participants?.length || 0})</div>
+  <div class="section-title">Verified Participants (${(event.participants || []).filter((p) => !p.fromMismatchedMerge).length})</div>
   <table>
     <thead>
       <tr>
@@ -207,12 +209,12 @@ export async function GET(
       </tr>
     </thead>
     <tbody>
-      ${(event.participants || []).map((p) => `
+      ${(event.participants || []).filter((p) => !p.fromMismatchedMerge).map((p) => `
         <tr>
           <td><b>${escapeHtml(p.name)}</b></td>
           <td>${escapeHtml(p.capacityTitle || p.role || "Participant")}</td>
           <td>${escapeHtml(p.attendanceMode || "physical")}</td>
-          <td><span class="badge">${escapeHtml(p.presenceConfidence || "confirmed")}</span></td>
+          <td><span class="badge">${escapeHtml(p.presenceConfidence || "limited")}</span></td>
         </tr>
       `).join("")}
     </tbody>

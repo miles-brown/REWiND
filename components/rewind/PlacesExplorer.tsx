@@ -154,7 +154,7 @@ function VenueTargetButton({
           ? isSelected
             ? `${visibleLabel}: ${venue.name} (active)`
             : `${visibleLabel}: ${venue.name}`
-          : `${venue.name} map location unavailable (no coordinates)`
+          : `${visibleLabel}: ${venue.name} (no coordinates)`
       }
       onClick={() => {
         if (hasCoords) {
@@ -426,27 +426,40 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
               if (!q) return true;
               return matchesVenueSearch(v, q);
             });
-            const addresses = city.addresses.filter((a) => {
-              if (!q) return true;
-              return (
-                a.formattedAddress.toLowerCase().includes(q) ||
-                a.city.toLowerCase().includes(q) ||
-                a.country.toLowerCase().includes(q) ||
-                a.venuesLocatedHere.some((v) => v.toLowerCase().includes(q))
-              );
-            });
+            const addresses = selectedVenueType !== "all"
+              ? []
+              : city.addresses.filter((a) => {
+                  if (!q) return true;
+                  return (
+                    a.formattedAddress.toLowerCase().includes(q) ||
+                    a.city.toLowerCase().includes(q) ||
+                    a.country.toLowerCase().includes(q) ||
+                    a.venuesLocatedHere.some((v) => v.toLowerCase().includes(q))
+                  );
+                });
             return {
               ...city,
               venues,
               addresses,
+              venueCount: venues.length,
+              addressCount: addresses.length,
             };
+          })
+          .filter((city) => {
+            if (selectedVenueType !== "all") return city.venues.length > 0;
+            return true;
           });
         return {
           ...c,
           cities,
+          venueCount: cities.reduce((acc, city) => acc + city.venues.length, 0),
+          addressCount: cities.reduce((acc, city) => acc + city.addresses.length, 0),
         };
       })
-      .filter((c) => c.cities.length > 0 || (q && c.name.toLowerCase().includes(q)));
+      .filter((c) => {
+        if (selectedVenueType !== "all") return c.cities.length > 0;
+        return c.cities.length > 0 || (q && c.name.toLowerCase().includes(q));
+      });
   }, [hierarchy.countries, selectedCountry, selectedCity, selectedVenueType, q]);
 
   const summary = hierarchy.summary;
@@ -625,10 +638,40 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
         {/* Tier Tabs & Map Layout Controls */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
           {mapLayout !== "map" ? (
-            <div className="tier-tab-group border-b-0 pb-0" role="tablist" aria-label="Geographic Levels">
+            <div
+              className="tier-tab-group border-b-0 pb-0"
+              role="tablist"
+              aria-label="Geographic Levels"
+              onKeyDown={(e) => {
+                const order: HierarchyTab[] = ["tree", "countries", "cities", "venues", "addresses"];
+                const idx = order.indexOf(activeTab);
+                if (e.key === "ArrowRight") {
+                  e.preventDefault();
+                  const next = order[(idx + 1) % order.length];
+                  setActiveTab(next);
+                  document.getElementById(`places-tab-${next}`)?.focus();
+                } else if (e.key === "ArrowLeft") {
+                  e.preventDefault();
+                  const prev = order[(idx - 1 + order.length) % order.length];
+                  setActiveTab(prev);
+                  document.getElementById(`places-tab-${prev}`)?.focus();
+                } else if (e.key === "Home") {
+                  e.preventDefault();
+                  setActiveTab(order[0]);
+                  document.getElementById(`places-tab-${order[0]}`)?.focus();
+                } else if (e.key === "End") {
+                  e.preventDefault();
+                  setActiveTab(order[order.length - 1]);
+                  document.getElementById(`places-tab-${order[order.length - 1]}`)?.focus();
+                }
+              }}
+            >
               <button
                 type="button"
+                id="places-tab-tree"
                 role="tab"
+                tabIndex={activeTab === "tree" ? 0 : -1}
+                aria-controls="places-panel-tree"
                 aria-selected={activeTab === "tree"}
                 className={`tier-tab ${activeTab === "tree" ? "active" : ""}`}
                 onClick={() => setActiveTab("tree")}
@@ -638,7 +681,10 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
               </button>
               <button
                 type="button"
+                id="places-tab-countries"
                 role="tab"
+                tabIndex={activeTab === "countries" ? 0 : -1}
+                aria-controls="places-panel-countries"
                 aria-selected={activeTab === "countries"}
                 className={`tier-tab ${activeTab === "countries" ? "active" : ""}`}
                 onClick={() => setActiveTab("countries")}
@@ -648,7 +694,10 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
               </button>
               <button
                 type="button"
+                id="places-tab-cities"
                 role="tab"
+                tabIndex={activeTab === "cities" ? 0 : -1}
+                aria-controls="places-panel-cities"
                 aria-selected={activeTab === "cities"}
                 className={`tier-tab ${activeTab === "cities" ? "active" : ""}`}
                 onClick={() => setActiveTab("cities")}
@@ -658,7 +707,10 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
               </button>
               <button
                 type="button"
+                id="places-tab-venues"
                 role="tab"
+                tabIndex={activeTab === "venues" ? 0 : -1}
+                aria-controls="places-panel-venues"
                 aria-selected={activeTab === "venues"}
                 className={`tier-tab ${activeTab === "venues" ? "active" : ""}`}
                 onClick={() => setActiveTab("venues")}
@@ -668,7 +720,10 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
               </button>
               <button
                 type="button"
+                id="places-tab-addresses"
                 role="tab"
+                tabIndex={activeTab === "addresses" ? 0 : -1}
+                aria-controls="places-panel-addresses"
                 aria-selected={activeTab === "addresses"}
                 className={`tier-tab ${activeTab === "addresses" ? "active" : ""}`}
                 onClick={() => setActiveTab("addresses")}
@@ -729,14 +784,20 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
               type="text"
               placeholder="Search by venue name, address, city, or country..."
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setSelectedMapVenueId(null);
+              }}
               aria-label="Search geographic gazetteer"
             />
             {query && (
               <button
                 type="button"
                 className="clear-search-btn"
-                onClick={() => setQuery("")}
+                onClick={() => {
+                  setQuery("");
+                  setSelectedMapVenueId(null);
+                }}
                 aria-label="Clear search input"
               >
                 ✕
@@ -754,6 +815,7 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
                 onChange={(e) => {
                   setSelectedCountry(e.target.value);
                   setSelectedCity("all");
+                  setSelectedMapVenueId(null);
                 }}
                 aria-label="Filter by Country"
               >
@@ -772,7 +834,10 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
               <select
                 id={cityFilterId}
                 value={selectedCity}
-                onChange={(e) => setSelectedCity(e.target.value)}
+                onChange={(e) => {
+                  setSelectedCity(e.target.value);
+                  setSelectedMapVenueId(null);
+                }}
                 aria-label="Filter by City"
               >
                 <option value="all">All Cities ({availableCities.length})</option>
@@ -791,7 +856,10 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
                 <select
                   id={venueTypeFilterId}
                   value={selectedVenueType}
-                  onChange={(e) => setSelectedVenueType(e.target.value)}
+                  onChange={(e) => {
+                  setSelectedVenueType(e.target.value);
+                  setSelectedMapVenueId(null);
+                }}
                   aria-label="Filter by Venue Type"
                 >
                   <option value="all">All Venue Types</option>
@@ -865,7 +933,7 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
       {/* Error state if database error or incomplete fallback scan */}
       {activeRegistryError && (
         <div className="hierarchy-error-banner" role="alert">
-          <p>⚠️ Notice: Geographic registry data is incomplete ({activeRegistryError}). Showing available location records and partial event counts.</p>
+          <p>⚠️ Notice: Geographic registry data is incomplete. Showing available location records and partial event counts.</p>
         </div>
       )}
 
@@ -1212,7 +1280,7 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
 
             {/* VIEW 2: COUNTRIES (TIER 1) */}
             {activeTab === "countries" && (
-              <div className="hierarchy-tab-panel" role="tabpanel" aria-label="Countries Tier 1">
+              <div id="places-panel-countries" className="hierarchy-tab-panel" role="tabpanel" aria-labelledby="places-tab-countries">
                 <div className="tier-intro-banner">
                   <Globe2 size={24} />
                   <div>
@@ -1268,7 +1336,7 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
 
             {/* VIEW 3: CITIES (TIER 2) */}
             {activeTab === "cities" && (
-              <div className="hierarchy-tab-panel" role="tabpanel" aria-label="Cities Tier 2">
+              <div id="places-panel-cities" className="hierarchy-tab-panel" role="tabpanel" aria-labelledby="places-tab-cities">
                 <div className="tier-intro-banner">
                   <Building2 size={24} />
                   <div>
@@ -1330,7 +1398,7 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
 
             {/* VIEW 4: VENUES (TIER 3) */}
             {activeTab === "venues" && (
-              <div className="hierarchy-tab-panel" role="tabpanel" aria-label="Venues Tier 3">
+              <div id="places-panel-venues" className="hierarchy-tab-panel" role="tabpanel" aria-labelledby="places-tab-venues">
                 <div className="tier-intro-banner">
                   <Building size={24} />
                   <div>

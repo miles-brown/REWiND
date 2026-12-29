@@ -80,11 +80,15 @@ export function createSourceFetchCoordinator(
         }
         requestsAttempted++;
         const refetched = await fetchFn(url);
-        failureAttemptsByLocator.set(locatorKey, priorRecoveryAttempts + 1);
-        if (refetched && refetched.httpStatus >= 200 && refetched.httpStatus < 300 && typeof refetched.rawContent === "string") {
-          succeededCount++;
+        if (refetched && refetched.httpStatus >= 200 && refetched.httpStatus < 300) {
+          if (typeof refetched.rawContent === "string") {
+            succeededCount++;
+            return refetched;
+          }
+          // Successful 2xx large-body response does not consume failure retry budget
           return refetched;
         }
+        failureAttemptsByLocator.set(locatorKey, priorRecoveryAttempts + 1);
         failedCount++;
         const recoveryReason = refetched
           ? `HTTP ${refetched.httpStatus} (body-recovery refetch)`
@@ -110,7 +114,6 @@ export function createSourceFetchCoordinator(
 
     requestsAttempted++;
     const result = await fetchFn(url);
-    failureAttemptsByLocator.set(locatorKey, priorAttempts + 1);
 
     if (result && result.httpStatus >= 200 && result.httpStatus < 300) {
       succeededCount++;
@@ -120,6 +123,7 @@ export function createSourceFetchCoordinator(
       return result;
     }
 
+    failureAttemptsByLocator.set(locatorKey, priorAttempts + 1);
     failedCount++;
     const reason = result ? `HTTP ${result.httpStatus}` : "connection or read failure / timeout";
     const reportKey = `${sourceId}::${locatorKey}::${reason}`;
@@ -385,7 +389,9 @@ async function runIngestion() {
     const candidate = {
       title: rawEvt.eventName,
       summary: rawEvt.summary,
-      startDate: rawEvt.startDate.slice(0, 10),
+      startDate: rawEvt.startDate,
+      endDate: (rawEvt as { endDate?: string | null }).endDate || undefined,
+      subvenue: (rawEvt as { subvenue?: string | null }).subvenue || undefined,
       temporalPrecision: rawEvt.datePrecision === "month" ? ("month" as const) : rawEvt.datePrecision === "year" ? ("year" as const) : ("exact-day" as const),
       eventType,
       venue: rawEvt.venueName || rawEvt.city,

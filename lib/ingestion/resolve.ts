@@ -309,6 +309,13 @@ export async function resolveEntityAsync(
           };
         }
         hadLiveAmbiguity = true;
+        return {
+          personId: null,
+          canonicalName: null,
+          confidence: 0.0,
+          isApprovedSubject: false,
+          matchType: "none",
+        };
       }
 
       // 2. Alias match in live DB (must resolve unambiguously to a single person)
@@ -434,6 +441,16 @@ export function resolveEntity(rawName: string, options?: ResolveEntityOptions): 
       confidence: 1.0,
       isApprovedSubject: p.publicationStatus === "published",
       matchType: "exact",
+    };
+  }
+
+  if (exactMatches.length > 1) {
+    return {
+      personId: null,
+      canonicalName: null,
+      confidence: 0.0,
+      isApprovedSubject: false,
+      matchType: "none",
     };
   }
 
@@ -835,6 +852,20 @@ export async function resolvePlaceAsync(
             placeMatchType: "exact",
           };
         }
+        if (distinctPlaceIds.length > 1) {
+          const slugPart = (safeVenue || safeCity || "unknown").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "unknown";
+          return {
+            placeId: `pl-ambiguous-${slugPart}`,
+            venue: safeVenue || "Ambiguous Location",
+            city: safeCity || "Unknown",
+            country: safeCountry || "Unknown",
+            latitude: coords.latitude,
+            longitude: coords.longitude,
+            confidence: 0.0,
+            matchedExisting: false,
+            placeMatchType: "fallback",
+          };
+        }
       }
 
       // 2. Place alias match (venue alias lookup)
@@ -880,6 +911,20 @@ export async function resolvePlaceAsync(
             confidence: 0.95,
             matchedExisting: true,
             placeMatchType: "alias",
+          };
+        }
+        if (distinctAliasPlaceIds.length > 1) {
+          const slugPart = (safeVenue || safeCity || "unknown").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "unknown";
+          return {
+            placeId: `pl-ambiguous-${slugPart}`,
+            venue: safeVenue || "Ambiguous Location",
+            city: safeCity || "Unknown",
+            country: safeCountry || "Unknown",
+            latitude: coords.latitude,
+            longitude: coords.longitude,
+            confidence: 0.0,
+            matchedExisting: false,
+            placeMatchType: "fallback",
           };
         }
       }

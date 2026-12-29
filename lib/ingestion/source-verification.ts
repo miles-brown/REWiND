@@ -242,6 +242,45 @@ async function runWithAbortDeadline<T>(signal: AbortSignal, fn: () => Promise<T>
   }
 }
 
+function isPrivateOrBlockedHostname(hostnameRaw: string): boolean {
+  const host = hostnameRaw.replace(/^\[|\]$/g, "").toLowerCase().trim();
+  if (!host) return true;
+  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host === "0.0.0.0" || host === "::" || host === "::1") {
+    return true;
+  }
+  const ipv4MappedMatch = host.match(/^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/);
+  const ipv4 = ipv4MappedMatch ? ipv4MappedMatch[1] : host;
+  const v4 = ipv4.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (v4) {
+    const a = Number(v4[1]);
+    const b = Number(v4[2]);
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+  }
+  // IPv6 private/link-local/ULA/mapped ranges
+  if (host.includes(":")) {
+    if (host.startsWith("fe80:") || host.startsWith("fc") || host.startsWith("fd") || host.startsWith("::ffff:")) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function assertSafePublicHttpUrl(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    if (parsed.username || parsed.password) return null;
+    if (isPrivateOrBlockedHostname(parsed.hostname)) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Performs a deadline-bounded HTTP GET against a locator and builds a verifiable
  * SourceFetchResult with actual status, requested & final locator URLs, raw-byte
@@ -256,19 +295,42 @@ export async function fetchSourceLocator(
   const normalizedUrl = normalizeHttpLocator(url);
   const resourceUrl = normalizeHttpResourceLocator(url);
   if (!normalizedUrl || !resourceUrl) return null;
+  if (!assertSafePublicHttpUrl(resourceUrl)) return null;
   const controller = new AbortController();
   const timeoutHandle = setTimeout(() => controller.abort(), timeoutMs);
   if (typeof (timeoutHandle as { unref?: () => void }).unref === "function") {
     (timeoutHandle as { unref: () => void }).unref();
   }
   try {
-    const res = await runWithAbortDeadline(controller.signal, () =>
-      fetchImpl(resourceUrl, {
-        method: "GET",
-        redirect: "follow",
-        signal: controller.signal,
-      })
-    );
+    const MAX_REDIRECTS = 5;
+    let currentUrl = resourceUrl;
+    let res!: Response;
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      if (!assertSafePublicHttpUrl(currentUrl)) return null;
+      res = await runWithAbortDeadline(controller.signal, () =>
+        fetchImpl(currentUrl, {
+          method: "GET",
+          redirect: "manual",
+          signal: controller.signal,
+        })
+      );
+      if (res.status >= 300 && res.status < 400) {
+        const locationHeader = res.headers?.get?.("location");
+        if (!locationHeader || hop === MAX_REDIRECTS) break;
+        let nextUrl: string;
+        try {
+          nextUrl = new URL(locationHeader, currentUrl).toString();
+        } catch {
+          return null;
+        }
+        const safeNext = assertSafePublicHttpUrl(nextUrl);
+        if (!safeNext) return null;
+        await res.body?.cancel?.().catch(() => {});
+        currentUrl = normalizeHttpResourceLocator(safeNext) || safeNext;
+        continue;
+      }
+      break;
+    }
     const bodyBuf = await runWithAbortDeadline(controller.signal, async () => {
       const contentLengthHeader = res.headers?.get?.("content-length");
       if (contentLengthHeader) {
@@ -1321,9 +1383,11 @@ function evaluateFetchedDocumentTemporalBounds(
       }
     } else if (
       requireExplicit &&
-      typeof bounds.endDate === "string" &&
-      /^\d{4}-\d{2}-\d{2}/.test(bounds.endDate.trim()) &&
-      bounds.endDate.trim().slice(0, 10) === span.startDay &&
+      (bounds.endDate == null ||
+        (typeof bounds.endDate === "string" &&
+          (!bounds.endDate.trim() ||
+            (/^\d{4}-\d{2}-\d{2}/.test(bounds.endDate.trim()) &&
+              bounds.endDate.trim().slice(0, 10) === span.startDay)))) &&
       rangesFromStart.length > 0 &&
       rangesFromStart.every((r) => r.endDay > span.startDay)
     ) {
@@ -1429,10 +1493,18 @@ function evaluateFetchedDocumentTemporalBounds(
 function hasSubvenueRoomConflict(rawBody: string, normalizedBody: string, subvenue?: string | null): boolean {
   const candSubNorm = (subvenue || "")
     .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/[^a-z0-9\s-]/g, " ")
+    .replace(/\s*-\s*/g, "-")
+    .replace(/-+/g, "-")
     .replace(/\s+/g, " ")
+    .replace(/^-|-$/g, "")
     .trim();
-  if (!candSubNorm || normalizedBody.includes(candSubNorm)) {
+  if (!candSubNorm) {
+    return false;
+  }
+  const candSubEscaped = candSubNorm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const candSubBoundaryRe = new RegExp(`(?<![a-z0-9-])${candSubEscaped}(?![a-z0-9-])`, "i");
+  if (candSubBoundaryRe.test(normalizedBody)) {
     return false;
   }
   const candRoomMatch = candSubNorm.match(
@@ -1660,6 +1732,13 @@ export function fetchedDocumentPositivelyContradictsCandidate(
   candidate: {
     title?: string | null;
     startDate?: string | null;
+    endDate?: string | null;
+    temporalPrecision?: string | null;
+    localStartTime?: string | null;
+    localEndTime?: string | null;
+    utcStartTime?: string | null;
+    utcEndTime?: string | null;
+    utcOffsetSeconds?: number | null;
     venue?: string | null;
     subvenue?: string | null;
     city?: string | null;
@@ -1704,6 +1783,14 @@ export function fetchedDocumentPositivelyContradictsCandidate(
         return true;
       }
     }
+  }
+
+  if (
+    !evaluateFetchedDocumentTemporalBounds(fetchRec.rawContent, normalizedBody, candidate, {
+      requireExplicitTemporalSupport: false,
+    })
+  ) {
+    return true;
   }
 
   if (hasSubvenueRoomConflict(fetchRec.rawContent, normalizedBody, candidate.subvenue)) {
@@ -2315,7 +2402,6 @@ export function reconcileCorpusEventSyncState(params: {
     (existingEvent?.verificationStatus === "verified" && incomingEvent.verificationStatus === "provisional");
   const persistOccurrenceInvalidationMarker = Boolean(
     occurrenceChanged &&
-      !hasReviewedVerificationAudit &&
       existingEvent &&
       existingEvent.verificationStatus !== "disputed" &&
       shouldDemoteOnOccurrenceChange
@@ -2323,14 +2409,17 @@ export function reconcileCorpusEventSyncState(params: {
 
   const reconciledLinks: CorpusSyncReconciledSourceLink[] = dedupedSeedIds.map((sourceId, idx) => {
     const prevLink = existingLinkBySourceId.get(sourceId);
+    const prevIsHardRejection = isHardVerificationRejectionReason(prevLink?.verificationRejectionReason);
     if (occurrenceChanged) {
       return {
         sourceId,
         isPrimary: idx === 0,
         verificationEligible: false,
-        verificationRejectionReason: persistOccurrenceInvalidationMarker
-          ? CORPUS_OCCURRENCE_INVALIDATED_REASON
-          : null,
+        verificationRejectionReason: prevIsHardRejection
+          ? prevLink!.verificationRejectionReason!
+          : persistOccurrenceInvalidationMarker
+            ? CORPUS_OCCURRENCE_INVALIDATED_REASON
+            : prevLink?.verificationRejectionReason ?? null,
       };
     }
     return {
@@ -2344,34 +2433,30 @@ export function reconcileCorpusEventSyncState(params: {
     };
   });
 
-  if (persistOccurrenceInvalidationMarker && reconciledLinks.length === 0) {
-    for (const link of existingLinks) {
-      if (
-        (link.verificationEligible && link.verificationRejectionReason == null) ||
-        link.verificationRejectionReason === CORPUS_OCCURRENCE_INVALIDATED_REASON
-      ) {
-        reconciledLinks.push({
-          sourceId: link.sourceId,
-          isPrimary: false,
-          verificationEligible: false,
-          verificationRejectionReason: CORPUS_OCCURRENCE_INVALIDATED_REASON,
-        });
-      }
-    }
-  }
-
-  if (!occurrenceChanged) {
-    for (const link of existingLinks) {
-      if (seedIdSet.has(link.sourceId)) continue;
-      if (link.verificationEligible || link.verificationRejectionReason != null) {
-        reconciledLinks.push({
-          sourceId: link.sourceId,
-          isPrimary: false,
-          verificationEligible:
-            link.verificationRejectionReason != null ? false : Boolean(link.verificationEligible),
-          verificationRejectionReason: link.verificationRejectionReason ?? null,
-        });
-      }
+  for (const link of existingLinks) {
+    if (seedIdSet.has(link.sourceId)) continue;
+    const isHardRejection = isHardVerificationRejectionReason(link.verificationRejectionReason);
+    if (occurrenceChanged) {
+      reconciledLinks.push({
+        sourceId: link.sourceId,
+        isPrimary: false,
+        verificationEligible: false,
+        verificationRejectionReason: isHardRejection
+          ? link.verificationRejectionReason!
+          : persistOccurrenceInvalidationMarker &&
+              ((link.verificationEligible && link.verificationRejectionReason == null) ||
+                link.verificationRejectionReason === CORPUS_OCCURRENCE_INVALIDATED_REASON)
+            ? CORPUS_OCCURRENCE_INVALIDATED_REASON
+            : link.verificationRejectionReason ?? null,
+      });
+    } else {
+      reconciledLinks.push({
+        sourceId: link.sourceId,
+        isPrimary: false,
+        verificationEligible:
+          link.verificationRejectionReason != null ? false : Boolean(link.verificationEligible),
+        verificationRejectionReason: link.verificationRejectionReason ?? null,
+      });
     }
   }
 

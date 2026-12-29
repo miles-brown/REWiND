@@ -139,14 +139,14 @@ export default async function Home() {
         </div>
 
         {isDbUnavailable ? (
-          <div className="empty-state-banner" style={{ padding: "2rem", border: "1px dashed var(--border-subtle, #333)", borderRadius: "8px", textAlign: "center", color: "var(--text-muted, #888)" }}>
+          <div className="empty-state-banner" role="alert" style={{ padding: "2rem", border: "1px dashed var(--border-subtle, #333)", borderRadius: "8px", textAlign: "center", color: "var(--text-muted, #888)" }}>
             <p style={{ margin: 0, fontWeight: 500 }}>Canonical Database Configuration Unavailable</p>
             <small style={{ display: "block", marginTop: "0.5rem" }}>
               The canonical Supabase database is unreachable or unconfigured in this environment.
             </small>
           </div>
         ) : people.length === 0 ? (
-          <div className="empty-state-banner" style={{ padding: "2rem", border: "1px dashed var(--border-subtle, #333)", borderRadius: "8px", textAlign: "center", color: "var(--text-muted, #888)" }}>
+          <div className="empty-state-banner" role="status" style={{ padding: "2rem", border: "1px dashed var(--border-subtle, #333)", borderRadius: "8px", textAlign: "center", color: "var(--text-muted, #888)" }}>
             <p style={{ margin: 0, fontWeight: 500 }}>Canonical Supabase Evidence Database Connected</p>
             <small style={{ display: "block", marginTop: "0.5rem" }}>
               Milestone A cutover complete. No legacy records have been seeded. Records will be entered afresh during Milestone B research.

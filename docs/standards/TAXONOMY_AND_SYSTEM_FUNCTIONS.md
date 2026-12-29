@@ -22,38 +22,39 @@ Every event record (`EventRecord` / `EventV2`) is classified using two complemen
 | **`Judicial & Investigative`** | `investigative-deposition`, `court-appearance`, `tribunal-testimony`, `indictment-filing`, `commission-inquiry` | Must cite docket/protocol identifier, presiding body, and sworn transcript or court registry. |
 | **`Media & Public Address`** | `press-conference`, `broadcast-interview`, `keynote-address`, `panel-discussion`, `op-ed-publication` | Must distinguish host/moderator (`association: "host"` / `"moderator"`) from subject (`association: "interviewee"` / `"speaker"`). |
 | **`Cultural, Academic & Arts`** | `live-performance`, `festival-set`, `award-ceremony`, `academic-lecture`, `book-launch`, `exhibition-opening` | Multi-stage festivals must use `event_series` + stage-level `venue_areas` (see [EVENT_AND_VENUE_STANDARD.md](./EVENT_AND_VENUE_STANDARD.md)). |
-| **`Royalty & State Ceremonial`** | `coronation`, `royal-wedding`, `state-funeral`, `investiture`, `trooping-the-colour`, `jubilee-service` | Personal names must remain free of regnal ordinals; numbered titles belong strictly in `roles-seed.ts`. |
+| **`Royalty & State Ceremonial`** | `coronation`, `royal-wedding`, `state-funeral`, `investiture`, `trooping-the-colour`, `jubilee-service` | Follow the Universal Royal Naming Standard: comma-free `[Single Primary Title] [Given Name (+ Regnal Numeral if Monarch)]` (e.g. `King Charles III`, `Prince William`); subsidiary titles and full birth names belong in `aliases`, `fullBirthName`, and `roles-seed.ts`. |
 | **`Transit & Movement`** | `transit-journey`, `presidential-flight`, `diplomatic-convoy`, `maritime-voyage`, `emergency-diversion` | Origin and destination must be separate sovereign `places`; mobile vessels modeled with `is_mobile_vessel: true`. |
 
 ---
 
 ### 1.2 Person Classification, Official Role vs. Event Capacity Taxonomy
 
-#### A. Person Primary Classification (`PersonRecord.classification`)
+#### A. Person Primary Classification (`FigureClassification` in `data/seeds/types.ts`)
 Each person in `data/seeds/index.ts` and `db/schema-v2.ts` is assigned a primary classification from the controlled set:
 - `head-of-state`
-- `head-of-government`
-- `monarch-royal`
-- `legislator`
-- `cabinet-minister`
+- `politician`
 - `diplomat`
 - `judicial-official`
-- `military-commander`
 - `intelligence-official`
+- `military-leader`
 - `religious-leader`
-- `journalist-broadcaster`
-- `cultural-figure`
-- `academic-expert`
-- `business-executive`
-- `civil-society-leader`
+- `media-journalist`
+- `academic-historian`
+- `corporate-executive`
+- `monarch-royal`
+- `public-figure`
 
 #### B. Strict Separation: Personal Name vs. Official Role vs. Event Capacity
 ```
 ┌─────────────────────────────────────────────────────────────────────────┐
 │ 1. PERSONAL IDENTITY (PersonRecord.canonicalName / displayName)         │
-│    • Strictly the person's human name: "Tenzin Gyatso",                 │
-│      "Charles Philip Arthur George", "Benjamin Netanyahu"               │
-│    • NEVER embed numbered offices ("14th Dalai Lama", "42nd President") │
+│    • Standard figures: human name only ("Tenzin Gyatso",                │
+│      "Benjamin Netanyahu") — NEVER embed numbered offices               │
+│      ("14th Dalai Lama", "42nd President").                             │
+│    • Royals (`monarch-royal`): comma-free "[Single Primary Title]       │
+│      [Given Name (+ Regnal Numeral if Monarch)]" (e.g. "King Charles    │
+│      III", "Prince William"); birth names ("Charles Philip Arthur       │
+│      George") belong in `fullBirthName`.                                │
 ├─────────────────────────────────────────────────────────────────────────┤
 │ 2. OFFICIAL ROLE / TENURE (OfficialRoleSeed in data/seeds/roles-seed.ts) │
 │    • Time-bounded public office, title, or mandate with startDate/end   │
@@ -90,9 +91,9 @@ All spatial records resolve through a strict 4-tier hierarchy (`lib/rewind/place
 | Dimension | Controlled Values | Default Value | Promotion Criteria |
 | :--- | :--- | :--- | :--- |
 | **`verificationStatus`** | `"verified"` \| `"provisional"` \| `"disputed"` | `"provisional"` | Promoted to `"verified"` only when linked to $\ge 1$ Tier-1 primary source (`official-record`, `transcript`, `archive-video`, `archive-audio`) with verified locator. |
-| **`confidence`** | `"confirmed"` \| `"strong"` \| `"moderate"` \| `"limited"` | **`"limited"`** *(Mandatory Invariant)* | `"confirmed"` requires direct primary record; `"strong"` requires corroborated contemporary press/photo; `"moderate"` requires official diary/manifest. |
-| **`datePrecision`** | `"exact"` \| `"day"` \| `"month"` \| `"year"` \| `"range"` \| `"unknown"` | `"day"` | Must match the granularity proven by the source (never invent `"01-01"` for year-only dates). |
-| **`locationPrecision`** | `"exact-position"` \| `"building"` \| `"venue"` \| `"city"` \| `"country"` \| `"unknown"` | `"city"` | Must never claim finer precision than the primary source establishes. |
+| **`confidence`** | `"confirmed"` \| `"strong"` \| `"moderate"` \| `"limited"` \| `"disputed"` | **`"limited"`** *(Mandatory Invariant)* | `"confirmed"` requires direct primary record with corroborating `verified-http-fetch`; `"strong"` requires corroborated contemporary press/photo; `"moderate"` requires official diary/manifest. |
+| **`datePrecision`** (`Precision`) | `"exact"` \| `"exact-day"` \| `"exact-minute"` \| `"day"` \| `"month"` \| `"year"` \| `"decade"` \| `"range"` \| `"unknown"` | `"exact-day"` | Must match the granularity proven by the source (never invent `"01-01"` for year-only dates). |
+| **`locationPrecision`** | v1 `LocationPrecision`: `"venue"` \| `"city"` \| `"country"` \| `"unknown"`; v2 `LocationPrecisionV2`: `"exact-position"` \| `"room"` \| `"stage"` \| `"venue-section"` \| `"building"` \| `"venue"` \| `"complex"` \| `"street-address"` \| `"neighbourhood"` \| `"city"` \| `"region"` \| `"country"` \| `"route"` \| `"unknown"` | `"city"` | Must never claim finer precision than the primary source establishes. |
 
 ---
 
@@ -157,7 +158,7 @@ Every functional subsystem in the REWiND Evidence Atlas is governed by a determi
   - Surfaces competing primary/secondary claims side-by-side when `verificationStatus === "disputed"` or `conflictingClaims` are present, preserving all provenance without deleting disputed records.
 
 ### Function 10: Autonomous Multi-Source Ingestion, Deduplication & Policy Pipeline
-- **Modules**: `lib/ingestion/pipeline.ts`, `lib/ingestion/resolve.ts`, `lib/ingestion/autopublish.ts`, `app/admin/evidence/page.tsx`, `app/api/admin/evidence/route.ts`
+- **Modules**: `lib/ingestion/pipeline.ts`, `lib/ingestion/resolve.ts`, `lib/ingestion/policy-evaluator.ts`, `app/admin/evidence/page.tsx`, `app/api/admin/evidence/route.ts`
 - **Logic Contract**:
   - Validates raw candidate payloads via Zod schemas (`CandidateEventSchema`).
   - Resolves people and gazetteer venues without surname-only false positives.
@@ -178,7 +179,7 @@ Every functional subsystem in the REWiND Evidence Atlas is governed by a determi
 
 ## 3. New System Function & Logic Ideas (Planned Architectural Roadmap)
 
-> The module paths below are **planned target modules** not yet implemented; current active implementations live in `lib/rewind/travel.ts`, `lib/rewind/relationships.ts`, and `lib/ingestion/autopublish.ts`.
+> The module paths below are **planned target modules** not yet implemented; current active implementations live in `lib/rewind/travel.ts`, `lib/rewind/relationships.ts`, and `lib/ingestion/policy-evaluator.ts`.
 
 1. **Physical Plausibility & Velocity Auditor (planned: `lib/rewind/plausibility.ts`; current helper: `lib/rewind/travel.ts`)**:
    - Automatically calculates the Haversine distance and elapsed time between consecutive events on a person's timeline ($\Delta d / \Delta t$). If two physical appearances require supersonic ground travel or impossible turnaround times without an intervening flight record or `remote-live` flag, automatically flags the pair for editorial geocoding/timezone review.
@@ -186,6 +187,6 @@ Every functional subsystem in the REWiND Evidence Atlas is governed by a determi
    - Computes weighted co-attendance edges across all figures in the corpus, distinguishing direct bilateral meetings (weight `1.0`), small-group panels (`0.6`), and large plenary sessions (`0.2`), powering an interactive network graph filterable by year range and topic.
 3. **Historical Timezone & Daylight Saving Reconciler (`lib/rewind/temporal.ts`)**:
    - Normalizes local event start/end clock times against historical IANA timezone rules to display synchronized dual clocks (`Local Venue Time` + `UTC Universal Time`), crucial for reconstructing international crisis timelines and overnight summits.
-4. **Automated Golden Record Completeness Scorer (planned: `lib/rewind/scoring.ts`; current scoring: `lib/ingestion/autopublish.ts`)**:
+4. **Automated Golden Record Completeness Scorer (planned: `lib/rewind/scoring.ts`; current scoring: `lib/ingestion/policy-evaluator.ts`)**:
    - Computes a deterministic `0–100` completeness score for every event and person dossier based on primary source presence, coordinate precision, participant role/capacity completeness, and verbatim quote coverage, surfacing the highest-priority enrichment targets in `/admin/evidence`.
 

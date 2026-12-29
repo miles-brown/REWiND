@@ -762,7 +762,7 @@ export const reigningRoyaltyPeopleSeed: CanonicalPersonSeed[] = [
     isLiving: true,
     monitoringPriority: "intensive",
     publicationStatus: "published",
-    wikidataId: "Q312480",
+    wikidataId: null,
     viafId: "84034260",
     avatarUrl: "/avatars/princess-elisabeth.jpg",
     summary: "Princess Elisabeth, Duchess of Brabant is the heir apparent to the Belgian throne as the eldest child of King Philippe and Queen Mathilde.",

@@ -136,12 +136,15 @@ export function EventExplorer({
 
   const types = useMemo(() => {
     const set = new Set<string>(serverPagination?.availableTypes ?? []);
+    if (type && type !== "All") {
+      set.add(type);
+    }
     initialEvents.forEach((e) => {
       const tags = e.eventTypes?.length ? e.eventTypes : (e.categories ?? []);
       tags.forEach((t) => set.add(t));
     });
     return Array.from(set).sort();
-  }, [initialEvents, serverPagination?.availableTypes]);
+  }, [initialEvents, serverPagination?.availableTypes, type]);
 
   const result = useMemo(() => {
     if (serverPagination) {
@@ -171,14 +174,16 @@ export function EventExplorer({
   const totalMatchingCount = serverPagination ? serverPagination.totalCount : result.length;
   const currentPage = serverPagination?.page ?? 1;
   const totalPages = Math.max(1, serverPagination?.totalPages ?? 1);
+  const isPageOutOfRange = Boolean(serverPagination && totalMatchingCount > 0 && currentPage > totalPages);
   const rangeStart =
-    serverPagination && totalMatchingCount > 0
+    serverPagination && totalMatchingCount > 0 && !isPageOutOfRange && result.length > 0
       ? (currentPage - 1) * serverPagination.pageSize + 1
       : 0;
   const rangeEnd =
-    serverPagination && totalMatchingCount > 0
+    serverPagination && totalMatchingCount > 0 && !isPageOutOfRange && result.length > 0
       ? Math.min(totalMatchingCount, rangeStart + result.length - 1)
       : 0;
+  const committedQuery = serverPagination?.initialQuery ?? query;
 
   return (
     <div className="event-explorer" aria-busy={isPending}>
@@ -245,7 +250,9 @@ export function EventExplorer({
         )}
         {serverPagination && totalMatchingCount > 0 && (
           <span className="text-slate-400">
-            (showing {rangeStart}–{rangeEnd}, page {currentPage} of {totalPages})
+            {isPageOutOfRange
+              ? `(page ${currentPage} exceeds ${totalPages} available pages)`
+              : `(showing ${rangeStart}–${rangeEnd}, page ${currentPage} of ${totalPages})`}
           </span>
         )}
       </div>
@@ -266,7 +273,7 @@ export function EventExplorer({
               <button
                 type="button"
                 disabled={currentPage <= 1 || isPending}
-                onClick={() => navigateServerEvents({ page: currentPage - 1 })}
+                onClick={() => navigateServerEvents({ q: committedQuery, page: currentPage - 1 })}
                 aria-label={`Go to previous page, page ${Math.max(1, currentPage - 1)}`}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/70 px-4 py-2 text-sm font-medium text-slate-100 transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
               >
@@ -281,7 +288,7 @@ export function EventExplorer({
               <button
                 type="button"
                 disabled={currentPage >= totalPages || isPending}
-                onClick={() => navigateServerEvents({ page: currentPage + 1 })}
+                onClick={() => navigateServerEvents({ q: committedQuery, page: currentPage + 1 })}
                 aria-label={`Go to next page, page ${Math.min(totalPages, currentPage + 1)}`}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/70 px-4 py-2 text-sm font-medium text-slate-100 transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
               >
@@ -291,6 +298,30 @@ export function EventExplorer({
             </nav>
           )}
         </>
+      ) : isPageOutOfRange && serverPagination ? (
+        <div className="zero-state" style={{ padding: "3rem 1.5rem", textAlign: "center", border: "1px dashed var(--border-subtle, #333)", borderRadius: "8px" }}>
+          <Search size={32} style={{ margin: "0 auto 1rem", opacity: 0.5 }} />
+          <h2>Page {currentPage} is out of range</h2>
+          <p style={{ color: "var(--text-muted, #888)", maxWidth: "480px", margin: "0.5rem auto 1rem" }}>
+            There are {totalMatchingCount} matching records across {totalPages} {totalPages === 1 ? "page" : "pages"}.
+          </p>
+          <nav aria-label="Events pagination" className="flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => navigateServerEvents({ q: committedQuery, page: 1 })}
+              className="rounded-lg border border-slate-700/80 bg-slate-900/70 px-4 py-2 text-sm font-medium text-slate-100 transition hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
+            >
+              Return to page 1
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateServerEvents({ q: committedQuery, page: totalPages })}
+              className="rounded-lg border border-slate-700/80 bg-slate-900/70 px-4 py-2 text-sm font-medium text-slate-100 transition hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
+            >
+              Go to last page ({totalPages})
+            </button>
+          </nav>
+        </div>
       ) : (
         <div className="zero-state" style={{ padding: "3rem 1.5rem", textAlign: "center", border: "1px dashed var(--border-subtle, #333)", borderRadius: "8px" }}>
           <Search size={32} style={{ margin: "0 auto 1rem", opacity: 0.5 }} />

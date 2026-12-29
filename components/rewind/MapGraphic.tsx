@@ -817,9 +817,10 @@ export function MapGraphic({
     [disableJourneys, points]
   );
 
+  const fallbackAttemptedRef = useRef(false);
   const selectedEvent = useMemo(() => {
     if (selected) {
-      const found = points.find((p) => p.id === selected);
+      const found = points.find((p) => p.id === selected || p.slug === selected);
       if (found) return found;
     }
     if (isCatalogMode && points.length > 1) {
@@ -1080,7 +1081,7 @@ export function MapGraphic({
     let isCancelled = false;
     let localMap: MapLibreMap | null = null;
     const markerEntries = markerEntriesRef.current;
-    let fallbackAttempted = false;
+    fallbackAttemptedRef.current = false;
 
     async function initMap() {
       try {
@@ -1149,10 +1150,10 @@ export function MapGraphic({
 
         map.on("error", (e) => {
           if (
-            !fallbackAttempted &&
+            !fallbackAttemptedRef.current &&
             (e.error?.message?.includes("style") || e.error?.message?.includes("fetch"))
           ) {
-            fallbackAttempted = true;
+            fallbackAttemptedRef.current = true;
             console.warn(
               `Switching map to resilient fallback raster style for theme '${mapThemeRef.current}' due to style loading notice:`,
               e.error
@@ -1245,6 +1246,7 @@ export function MapGraphic({
   // Switch map themes with distinct cinematic camera angles & positions
   const handleThemeChange = (nextTheme: "geopolitical" | "dark" | "satellite") => {
     if (!mapInstanceRef.current) return;
+    fallbackAttemptedRef.current = false;
     setMapTheme(nextTheme);
 
     const targetStyle =
@@ -1785,7 +1787,6 @@ export function MapGraphic({
     mapLoaded,
     mapMode,
     mapTheme,
-    onSelect,
     activeJourney,
     prevEvent,
     currEvent,
@@ -1842,7 +1843,7 @@ export function MapGraphic({
     >
       {/* Live Region for Screen Readers */}
       <div className="sr-only" role="status" aria-live="polite">
-        {selected && selectedEvent && selectedEvent.id === selected
+        {selected && selectedEvent && (selectedEvent.id === selected || selectedEvent.slug === selected)
           ? disableJourneys || selectedEvent.pointType === "catalog-venue" || !selectedEvent.startDate
             ? `Selected venue: ${selectedEvent.venueName || selectedEvent.eventName}${selectedEvent.city ? `, ${selectedEvent.city}` : ""}${selectedEvent.country ? `, ${selectedEvent.country}` : ""}`
             : `Selected event: ${selectedEvent.eventName}, ${selectedEvent.city}, ${selectedEvent.startDate}`
@@ -1977,7 +1978,7 @@ export function MapGraphic({
             onClick={() => setMapMode(mapMode === "webgl" ? "svg" : "webgl")}
             aria-pressed={mapMode === "svg"}
             title={mapMode === "webgl" ? "Switch to Schematic Tactical Wireframe" : "Switch to Interactive Map View"}
-            aria-label="Schematic vector map mode"
+            aria-label={mapMode === "svg" ? "Live Map mode" : "Schematic vector map mode"}
           >
             <MapPin size={13} />
             <span>{mapMode === "svg" ? "Live Map" : "Schematic"}</span>
@@ -2026,16 +2027,14 @@ export function MapGraphic({
               className="map-float-btn"
               onClick={() => {
                 if (!mapInstanceRef.current) return;
-                const isAir = isAirTransport(activeJourney.mode);
-                const cam = getThemeCameraSettings(mapTheme, isAir, 0);
                 const flyOptions: {
                   pitch: number;
                   bearing: number;
                   center?: [number, number];
                   zoom?: number;
                 } = {
-                  pitch: cam.pitch,
-                  bearing: cam.bearing,
+                  pitch: 0,
+                  bearing: 0,
                 };
                 if (
                   selectedEvent &&

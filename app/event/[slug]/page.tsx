@@ -19,7 +19,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
     notFound();
   }
 
-  const { data: event, error, isUnavailable, isNotFound } = evaluateQueryResult(
+  const { data: event, isUnavailable, isNotFound } = evaluateQueryResult(
     await getEventBySlug(slug)
   );
   if (isUnavailable) {
@@ -42,7 +42,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
         >
           <h2>Event record temporarily unavailable</h2>
           <p style={{ color: "var(--text-muted, #94a3b8)", marginTop: "0.5rem" }}>
-            {error}
+            We are unable to load this event record right now. Please try again later.
           </p>
           <div style={{ marginTop: "1.5rem" }}>
             <Link href="/events" style={{ display: "inline-flex", alignItems: "center", gap: "0.5rem", color: "var(--accent, #60a5fa)", textDecoration: "underline" }}>
@@ -71,7 +71,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
     ? (validSources.find((s) => s.id === sourceIds[0]) ?? validSources[0])
     : undefined;
 
-  const participants = event.participants || [];
+  const participants = (event.participants || []).filter((p) => !p.fromMismatchedMerge);
   const displayLocation = resolveEventDisplayLocation(event);
 
   return (
@@ -137,6 +137,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
             <small>
               {event.country}
               {event.locationIsFallback ? " (fallback location — explicit address unavailable)" : ""}
+              {!event.locationIsFallback && event.supplementalLocationUnavailable ? " (supplemental venue/address details unavailable)" : ""}
               {displayLocation.linkedVenueLabel ? ` · Linked venue: ${displayLocation.linkedVenueLabel}` : ""}
             </small>
           </div>
@@ -185,7 +186,9 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
                 <p className="precision-note">
                   {event.locationIsFallback
                     ? `Coordinates represent the fallback ${event.locationPrecision || "venue"} (${displayLocation.primaryVenueLabel}) because the explicit address record could not be loaded.`
-                    : `Coordinates represent the ${event.locationPrecision || "venue"} supported by the evidence.`}
+                    : event.supplementalLocationUnavailable
+                      ? `Supplemental venue or address metadata could not be loaded; coordinates represent the available ${event.locationPrecision || "location"} (${displayLocation.primaryVenueLabel}).`
+                      : `Coordinates represent the ${event.locationPrecision || "venue"} supported by the evidence.`}
                   {" "}They are not a claim of exact movement within the surrounding period.
                 </p>
               </>
@@ -291,7 +294,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
                   <dd>{source.accessedDate || "Archived"}</dd>
                 </div>
               </dl>
-              {source.url && (
+              {source.url && /^https?:\/\//i.test(source.url) && (
                 <a href={source.url} target="_blank" rel="noreferrer">
                   Open original record <ExternalLink />
                 </a>

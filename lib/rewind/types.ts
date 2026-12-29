@@ -450,6 +450,7 @@ export interface EventRecord {
   eventCount?: number;
   supplementalLocationUnavailable?: boolean;
   locationIsFallback?: boolean;
+  addressInheritedFromVenue?: boolean;
 }
 
 export type TravelInferenceType =
@@ -762,6 +763,7 @@ export interface PersonCareer {
   predecessor?: string;
   successor?: string;
   notes?: string;
+  isCurrent?: boolean;
   sourceId?: string;
 }
 

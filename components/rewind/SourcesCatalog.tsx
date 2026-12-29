@@ -414,7 +414,7 @@ export function SourcesCatalog({
               ? "The canonical Supabase source register is ready. Primary sources will appear here as research is added in Milestone B."
               : "No documentary sources match your current search and filter parameters."}
           </p>
-          {!loaderError && (
+          {!loaderError && isFiltered && (
             <button type="button" className="action-btn reset" onClick={resetFilters}>
               Clear all filters
             </button>

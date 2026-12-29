@@ -610,6 +610,13 @@ export function approveCandidate(candidateId: string, editorName = "Senior Histo
           const approvalCorroborationTarget = {
             title: candidate.suggestedTitle,
             startDate: candidate.suggestedDate,
+            endDate: typeof data?.endDate === "string" ? data.endDate : null,
+            temporalPrecision: typeof data?.temporalPrecision === "string" ? data.temporalPrecision : null,
+            localStartTime: typeof data?.localStartTime === "string" ? data.localStartTime : null,
+            localEndTime: typeof data?.localEndTime === "string" ? data.localEndTime : null,
+            utcStartTime: typeof data?.utcStartTime === "string" ? data.utcStartTime : null,
+            utcEndTime: typeof data?.utcEndTime === "string" ? data.utcEndTime : null,
+            utcOffsetSeconds: typeof data?.utcOffsetSeconds === "number" ? data.utcOffsetSeconds : null,
             venue: extractedVenue,
             subvenue: typeof data?.subvenue === "string" ? data.subvenue : null,
             city: extractedCity,
@@ -896,6 +903,13 @@ export function approveCandidate(candidateId: string, editorName = "Senior Histo
       const memApprovalCorroborationTarget = {
         title: candidate.suggestedTitle,
         startDate: candidate.suggestedDate,
+        endDate: typeof data?.endDate === "string" ? data.endDate : null,
+        temporalPrecision: typeof data?.temporalPrecision === "string" ? data.temporalPrecision : null,
+        localStartTime: typeof data?.localStartTime === "string" ? data.localStartTime : null,
+        localEndTime: typeof data?.localEndTime === "string" ? data.localEndTime : null,
+        utcStartTime: typeof data?.utcStartTime === "string" ? data.utcStartTime : null,
+        utcEndTime: typeof data?.utcEndTime === "string" ? data.utcEndTime : null,
+        utcOffsetSeconds: typeof data?.utcOffsetSeconds === "number" ? data.utcOffsetSeconds : null,
         venue: extractedVenue,
         subvenue: typeof data?.subvenue === "string" ? data.subvenue : null,
         city: extractedCity,
@@ -1294,9 +1308,11 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
               subvenue: schema.events.subvenue,
               verificationStatus: schema.events.verificationStatus,
               confidenceScore: schema.events.confidenceScore,
+              updatedAt: schema.events.updatedAt,
             })
             .from(schema.events)
-            .where(eq(schema.events.id, targetEventId));
+            .where(eq(schema.events.id, targetEventId))
+            .for("update");
 
           const dbParticipantInputs = Array.isArray(data.participants)
             ? (data.participants as Array<{ name?: string }>).filter((p) => p && typeof p.name === "string" && p.name.trim())
@@ -1314,10 +1330,11 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
           );
 
           let describesTargetForDbMerge = false;
+          let targetCity: string | null = null;
+          let targetCountry: string | null = null;
+          let targetVenue: string | null = null;
+          let establishedTargetParticipants: Array<{ personId: string; names: string[] }> = [];
           if (lockedTarget) {
-            let targetCity: string | null = null;
-            let targetCountry: string | null = null;
-            let targetVenue: string | null = null;
             if (lockedTarget.placeId) {
               const [targetPlace] = await tx
                 .select({
@@ -1348,7 +1365,7 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
               .from(schema.eventPeople)
               .leftJoin(schema.people, eq(schema.eventPeople.personId, schema.people.id))
               .where(eq(schema.eventPeople.eventId, targetEventId));
-            const establishedTargetParticipants = targetParticipantRows
+            establishedTargetParticipants = targetParticipantRows
               .filter((row) => row.notes !== "merged-candidate-mismatch")
               .map((row) => ({
                 personId: row.personId,
@@ -1395,23 +1412,7 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
             })
             .from(schema.sourceFetches)
             .where(eq(schema.sourceFetches.sourceId, sourceId));
-          const mergeCorroborationTarget = {
-            title: lockedTarget?.title || candidate.suggestedTitle,
-            startDate: lockedTarget?.startDate || candidate.suggestedDate,
-            venue: typeof data?.venue === "string" ? data.venue : null,
-            subvenue: lockedTarget?.subvenue || (typeof data?.subvenue === "string" ? data.subvenue : null),
-            city: typeof data?.city === "string" ? data.city : null,
-            participants: dbParticipantInputs,
-          };
-          const dbMergeRawExcerpt = typeof data?.rawText === "string" ? data.rawText : null;
-          const hasCorroboratingDbMergeFetch = mergedFetchRows.some(
-            (f) =>
-              isQualifyingPrimaryVerificationSource(mergedSourceRow, [f]) &&
-              fetchedDocumentCorroboratesCandidate(f, mergeCorroborationTarget, dbMergeRawExcerpt)
-          );
-          const dbLinkEligible = describesTargetForDbMerge && hasCorroboratingDbMergeFetch;
-
-          // 2. Link Source to Event (keep mismatched/uncorroborated evidence linked for review, ineligible until corroborated)
+          // 2. Link Source to Event (read existingLink first so occurrence-changed markers enforce explicit temporal support)
           const [existingLink] = await tx
             .select({
               eventId: schema.eventSources.eventId,
@@ -1425,6 +1426,38 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
                 eq(schema.eventSources.sourceId, sourceId)
               )
             );
+          const mergeCorroborationTarget = {
+            title: lockedTarget?.title || candidate.suggestedTitle,
+            startDate: lockedTarget?.startDate || candidate.suggestedDate,
+            endDate: lockedTarget ? lockedTarget.endDate ?? null : (typeof data?.endDate === "string" ? data.endDate : null),
+            temporalPrecision: lockedTarget
+              ? lockedTarget.temporalPrecision ?? null
+              : (typeof data?.temporalPrecision === "string" ? data.temporalPrecision : null),
+            localStartTime: lockedTarget?.localStartTime ?? null,
+            localEndTime: lockedTarget?.localEndTime ?? null,
+            utcStartTime: lockedTarget?.utcStartTime ?? null,
+            utcEndTime: lockedTarget?.utcEndTime ?? null,
+            utcOffsetSeconds: lockedTarget?.utcOffsetSeconds ?? null,
+            venue: targetVenue || (typeof data?.venue === "string" ? data.venue : null),
+            subvenue: lockedTarget?.subvenue || (typeof data?.subvenue === "string" ? data.subvenue : null),
+            city: targetCity || (typeof data?.city === "string" ? data.city : null),
+            participants:
+              establishedTargetParticipants.length > 0
+                ? establishedTargetParticipants.map((ep) => ({ name: ep.names[0] || null }))
+                : dbParticipantInputs,
+          };
+          const dbMergeRawExcerpt = typeof data?.rawText === "string" ? data.rawText : null;
+          const requireExplicitForDbMerge =
+            existingLink?.verificationRejectionReason === CORPUS_OCCURRENCE_INVALIDATED_REASON;
+          const hasCorroboratingDbMergeFetch = mergedFetchRows.some(
+            (f) =>
+              isQualifyingPrimaryVerificationSource(mergedSourceRow, [f]) &&
+              fetchedDocumentCorroboratesCandidate(f, mergeCorroborationTarget, dbMergeRawExcerpt, {
+                requireExplicitTemporalSupport: requireExplicitForDbMerge,
+              })
+          );
+          const dbLinkEligible = describesTargetForDbMerge && hasCorroboratingDbMergeFetch;
+
           if (!existingLink) {
             await tx.insert(schema.eventSources).values({
               eventId: targetEventId,
@@ -1463,6 +1496,13 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
           if (lockedTarget?.verificationStatus === "provisional") {
             if (dbLinkEligible) {
               const promotedConfidence = Math.max(lockedTarget.confidenceScore ?? 0, 0.98);
+              const updatePredicates = [
+                eq(schema.events.id, targetEventId),
+                eq(schema.events.verificationStatus, "provisional"),
+                lockedTarget.updatedAt
+                  ? eq(schema.events.updatedAt, lockedTarget.updatedAt)
+                  : isNull(schema.events.updatedAt),
+              ];
               const updatedRows = await tx
                 .update(schema.events)
                 .set({
@@ -1470,12 +1510,7 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
                   confidenceScore: promotedConfidence,
                   updatedAt: new Date(),
                 })
-                .where(
-                  and(
-                    eq(schema.events.id, targetEventId),
-                    eq(schema.events.verificationStatus, "provisional")
-                  )
-                )
+                .where(and(...updatePredicates))
                 .returning({ id: schema.events.id });
               if (updatedRows.length > 0) {
                 dbResult.promotedVerification = {
@@ -1490,7 +1525,7 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
 
           // 3. Upsert participants from merged candidate into schema.eventPeople
           if (Array.isArray(data.participants)) {
-            const participantConfidence = candidate.primarySourceTier === "tier-a" ? "confirmed" : "limited";
+            const participantConfidence = dbLinkEligible ? "confirmed" : "limited";
             for (let i = 0; i < data.participants.length; i++) {
               const p = data.participants[i];
               if (!p || !p.name) continue;
@@ -1822,21 +1857,42 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
       const memFetchesForMerge = (store.sourceFetches || []).filter(
         (f) => f.sourceId === sourceId || f.sourceId === existingSource?.id
       );
+      const memTargetPlace = memTargetEvent.placeId
+        ? store.places.find((p) => p.id === memTargetEvent.placeId)
+        : undefined;
+      const memEstablishedParticipants = (memTargetEvent.participants || []).filter(
+        (ep) => !ep.fromMismatchedMerge
+      );
       const memMergeCorroborationTarget = {
         title: memTargetEvent.title || candidate.suggestedTitle,
         startDate: memTargetEvent.startDate || candidate.suggestedDate,
-        venue: typeof data?.venue === "string" ? data.venue : null,
+        endDate: memTargetEvent.endDate ?? null,
+        temporalPrecision: memTargetEvent.temporalPrecision ?? null,
+        localStartTime: memTargetEvent.localStartTime ?? null,
+        localEndTime: memTargetEvent.localEndTime ?? null,
+        utcStartTime: memTargetEvent.utcStartTime ?? null,
+        utcEndTime: memTargetEvent.utcEndTime ?? null,
+        utcOffsetSeconds: memTargetEvent.utcOffsetSeconds ?? null,
+        venue: memTargetPlace?.venue || (typeof data?.venue === "string" ? data.venue : null),
         subvenue: memTargetEvent.subvenue || (typeof data?.subvenue === "string" ? data.subvenue : null),
-        city: typeof data?.city === "string" ? data.city : null,
-        participants: Array.isArray(data?.participants)
-          ? (data.participants as Array<{ name?: string }>)
-          : [],
+        city: memTargetPlace?.city || (typeof data?.city === "string" ? data.city : null),
+        participants:
+          memEstablishedParticipants.length > 0
+            ? memEstablishedParticipants.map((ep) => ({ name: ep.name || null }))
+            : Array.isArray(data?.participants)
+              ? (data.participants as Array<{ name?: string }>)
+              : [],
       };
       const memMergeRawExcerpt = typeof data?.rawText === "string" ? data.rawText : null;
+      const memMergeRequireExplicit = (memTargetEvent.verificationRejectedSourceIds || []).includes(
+        CORPUS_OCCURRENCE_INVALIDATED_REASON
+      );
       const hasCorroboratingMemMergeFetch = memFetchesForMerge.some(
         (f) =>
           isQualifyingPrimaryVerificationSource(existingSource, [f]) &&
-          fetchedDocumentCorroboratesCandidate(f, memMergeCorroborationTarget, memMergeRawExcerpt)
+          fetchedDocumentCorroboratesCandidate(f, memMergeCorroborationTarget, memMergeRawExcerpt, {
+            requireExplicitTemporalSupport: memMergeRequireExplicit,
+          })
       );
       if (dbResult.promotedVerification) {
         memTargetEvent.verificationStatus = dbResult.promotedVerification.verificationStatus;
@@ -2587,9 +2643,10 @@ export async function verifyEvent(
       .map((ep) => ({ name: ep.name || null })),
   };
   const rejectedSourceIds = new Set(memEvt.verificationRejectedSourceIds || []);
+  const memRequireExplicitTemporalSupport = rejectedSourceIds.has(CORPUS_OCCURRENCE_INVALIDATED_REASON);
   const candidateSourceIds = Array.from(
     new Set([...(memEvt.sourceIds || []), ...(memEvt.verificationEligibleSourceIds || [])])
-  ).filter((sid) => !rejectedSourceIds.has(sid));
+  ).filter((sid) => !rejectedSourceIds.has(sid) && sid !== CORPUS_OCCURRENCE_INVALIDATED_REASON);
 
   const qualifyingSource = candidateSourceIds
     .map((sid) => store.sources.find((s) => s.id === sid))
@@ -2599,7 +2656,9 @@ export async function verifyEvent(
       return fetches.some(
         (f) =>
           isQualifyingPrimaryVerificationSource(src, [f]) &&
-          fetchedDocumentCorroboratesCandidate(f, memCorroborationTarget)
+          fetchedDocumentCorroboratesCandidate(f, memCorroborationTarget, null, {
+            requireExplicitTemporalSupport: memRequireExplicitTemporalSupport,
+          })
       );
     });
 

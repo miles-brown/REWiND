@@ -130,27 +130,30 @@ function authenticateAdminRequest(req: Request): {
   const authHeader = req.headers.get("authorization");
   const sessionSecret = process.env.SESSION_SECRET;
 
-  let token = "";
-  let authMethod: "bearer" | "cookie" | "dev-bypass" | "none" = "none";
+  let bearerToken = "";
   if (authHeader) {
     const match = authHeader.match(/^Bearer\s+(.+)$/i);
     if (match) {
-      token = match[1].trim();
-      authMethod = "bearer";
+      bearerToken = match[1].trim();
     }
   }
-  if (!token) {
-    const cookieHeader = req.headers.get("cookie") || "";
-    const matchCookie = cookieHeader.match(/(?:^|;\s*)admin_session=([^;]+)/);
-    if (matchCookie) {
-      try {
-        token = decodeURIComponent(matchCookie[1].trim());
-        if (token) authMethod = "cookie";
-      } catch {
-        token = "";
-      }
+  let cookieToken = "";
+  const cookieHeader = req.headers.get("cookie") || "";
+  const matchCookie = cookieHeader.match(/(?:^|;\s*)admin_session=([^;]+)/);
+  if (matchCookie) {
+    try {
+      cookieToken = decodeURIComponent(matchCookie[1].trim());
+    } catch {
+      cookieToken = "";
     }
   }
+
+  let token = bearerToken || cookieToken;
+  let authMethod: "bearer" | "cookie" | "dev-bypass" | "none" = bearerToken
+    ? "bearer"
+    : cookieToken
+      ? "cookie"
+      : "none";
 
   // Fail closed in production, hosted/preview runtimes (Vercel), whenever SESSION_SECRET is set, or whenever connected to a remote live database
   if (requiresAdminAuthentication(sessionSecret)) {
@@ -158,14 +161,17 @@ function authenticateAdminRequest(req: Request): {
       return { isAuthorized: false, editorActor: "Unauthorized: Admin access not configured", authMethod: "none" };
     }
 
-    if (!token) {
-      return { isAuthorized: false, editorActor: "Unauthorized", authMethod: "none" };
-    }
+    const isTokenValid = (candidate: string) =>
+      Boolean(candidate && (timingSafeCompare(candidate, sessionSecret) || verifySignedActor(candidate, sessionSecret)));
 
-    const isDirectMatch = timingSafeCompare(token, sessionSecret);
-    const signedActor = verifySignedActor(token, sessionSecret);
-
-    if (!isDirectMatch && !signedActor) {
+    if (bearerToken && isTokenValid(bearerToken)) {
+      token = bearerToken;
+      authMethod = "bearer";
+    } else if (cookieToken && isTokenValid(cookieToken)) {
+      // Match middleware.ts parity: a valid admin_session cookie still authorizes when a stale Bearer header is present
+      token = cookieToken;
+      authMethod = "cookie";
+    } else {
       return { isAuthorized: false, editorActor: "Unauthorized", authMethod: "none" };
     }
   } else if (authMethod === "none") {
@@ -252,17 +258,21 @@ export async function GET(req: Request) {
       }
     );
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal Server Error";
+    console.error("[admin/evidence GET] Internal error:", err);
     const errorBody: ApiErrorResponse = {
       success: false,
-      error: message,
+      error: "Internal Server Error",
       code: "INTERNAL_SERVER_ERROR",
     };
-    return NextResponse.json(errorBody, { status: 500 });
+    return NextResponse.json(errorBody, {
+      status: 500,
+      headers: { "Cache-Control": "no-store, max-age=0" },
+    });
   }
 }
 
 export async function POST(req: Request) {
+  const noStoreHeaders = { "Cache-Control": "no-store, max-age=0" };
   try {
     const auth = authenticateAdminRequest(req);
     if (!auth.isAuthorized) {
@@ -271,19 +281,39 @@ export async function POST(req: Request) {
         error: "Unauthorized: Valid admin credentials required for review actions",
         code: "UNAUTHORIZED",
       };
-      return NextResponse.json(errorBody, { status: 401 });
+      return NextResponse.json(errorBody, { status: 401, headers: noStoreHeaders });
     }
 
-    if (auth.authMethod === "cookie" && !verifySameOriginCookiePost(req)) {
+    if ((auth.authMethod === "cookie" || auth.authMethod === "dev-bypass") && !verifySameOriginCookiePost(req)) {
       const errorBody: ApiErrorResponse = {
         success: false,
-        error: "Forbidden: Cross-origin cookie-authenticated review request rejected",
+        error: "Forbidden: Cross-origin review request rejected",
         code: "FORBIDDEN",
       };
-      return NextResponse.json(errorBody, { status: 403 });
+      return NextResponse.json(errorBody, { status: 403, headers: noStoreHeaders });
     }
 
-    const body = await req.json();
+    const contentType = (req.headers.get("content-type") || "").toLowerCase();
+    if (contentType && !contentType.includes("application/json")) {
+      const errorBody: ApiErrorResponse = {
+        success: false,
+        error: "Unsupported Content-Type: expected application/json",
+        code: "BAD_REQUEST",
+      };
+      return NextResponse.json(errorBody, { status: 400, headers: noStoreHeaders });
+    }
+
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      const errorBody: ApiErrorResponse = {
+        success: false,
+        error: "Malformed JSON request body",
+        code: "BAD_REQUEST",
+      };
+      return NextResponse.json(errorBody, { status: 400, headers: noStoreHeaders });
+    }
     const parsed = AdminReviewActionSchema.safeParse(body);
     if (!parsed.success) {
       const errorBody: ApiErrorResponse = {
@@ -292,7 +322,7 @@ export async function POST(req: Request) {
         code: "BAD_REQUEST",
         details: parsed.error.format(),
       };
-      return NextResponse.json(errorBody, { status: 400 });
+      return NextResponse.json(errorBody, { status: 400, headers: noStoreHeaders });
     }
 
     const data = parsed.data;
@@ -300,26 +330,17 @@ export async function POST(req: Request) {
 
     if (data.action === "approve") {
       const res = await approveCandidate(data.candidateId, editorActor);
-      if (!res.success) {
-        return NextResponse.json(res, { status: 400 });
-      }
-      return NextResponse.json(res, { status: 200 });
+      return NextResponse.json(res, { status: res.success ? 200 : 400, headers: noStoreHeaders });
     }
 
     if (data.action === "merge") {
       const res = await mergeCandidate(data.candidateId, data.targetEventId, editorActor);
-      if (!res.success) {
-        return NextResponse.json(res, { status: 400 });
-      }
-      return NextResponse.json(res, { status: 200 });
+      return NextResponse.json(res, { status: res.success ? 200 : 400, headers: noStoreHeaders });
     }
 
     if (data.action === "reject") {
       const res = await rejectCandidate(data.candidateId, data.reason || "Editorial rejection", editorActor);
-      if (!res.success) {
-        return NextResponse.json(res, { status: 400 });
-      }
-      return NextResponse.json(res, { status: 200 });
+      return NextResponse.json(res, { status: res.success ? 200 : 400, headers: noStoreHeaders });
     }
 
     if (data.action === "verify_event") {
@@ -331,19 +352,16 @@ export async function POST(req: Request) {
             error: "Internal Server Error",
             code: "INTERNAL_SERVER_ERROR",
           };
-          return NextResponse.json(errorBody, { status: 500 });
+          return NextResponse.json(errorBody, { status: 500, headers: noStoreHeaders });
         }
-        return NextResponse.json(res, { status: 400 });
+        return NextResponse.json(res, { status: 400, headers: noStoreHeaders });
       }
-      return NextResponse.json(res, { status: 200 });
+      return NextResponse.json(res, { status: 200, headers: noStoreHeaders });
     }
 
     if (data.action === "ingest_sample") {
       const res = await ingestSampleCandidateStream(editorActor);
-      if (!res.success) {
-        return NextResponse.json(res, { status: 400 });
-      }
-      return NextResponse.json(res, { status: 200 });
+      return NextResponse.json(res, { status: res.success ? 200 : 400, headers: noStoreHeaders });
     }
 
     const errorBody: ApiErrorResponse = {
@@ -351,15 +369,15 @@ export async function POST(req: Request) {
       error: "Invalid action",
       code: "BAD_ACTION",
     };
-    return NextResponse.json(errorBody, { status: 400 });
+    return NextResponse.json(errorBody, { status: 400, headers: noStoreHeaders });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal Server Error";
+    console.error("[admin/evidence POST] Internal error:", err);
     const errorBody: ApiErrorResponse = {
       success: false,
-      error: message,
+      error: "Internal Server Error",
       code: "INTERNAL_SERVER_ERROR",
     };
-    return NextResponse.json(errorBody, { status: 500 });
+    return NextResponse.json(errorBody, { status: 500, headers: noStoreHeaders });
   }
 }
 

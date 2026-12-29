@@ -546,7 +546,7 @@ export function TimelineComparison({
                     {/* Fast Filter Bar */}
                     {intersections.length > 3 && (
                       <div className="filter-bar" style={{ position: "static", marginBottom: "16px" }}>
-                        <label className="query-box" style={{ background: "#ffffff" }}>
+                        <label className="query-box" style={{ background: "rgba(15, 23, 42, 0.9)", color: "#f8fafc" }}>
                           <Search size={16} />
                           <span className="sr-only">Filter shared encounters</span>
                           <input

@@ -133,7 +133,7 @@ export const extendedRoyaltyPeopleSeed: CanonicalPersonSeed[] = [
     isLiving: true,
     monitoringPriority: "normal",
     publicationStatus: "published",
-    wikidataId: "Q151754",
+    wikidataId: "Q153406",
     viafId: "25828470",
     avatarUrl: null,
     summary: "Prince Andrew, Duke of York, is the third child and second son of Queen Elizabeth II and Prince Philip, Duke of Edinburgh, and eighth in line to the British throne.",

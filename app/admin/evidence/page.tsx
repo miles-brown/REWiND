@@ -905,7 +905,7 @@ export default function EvidenceControlConsole() {
           >
             <AlertTriangle size={15} />
             <span>Provisional Events</span>
-            <span className="tab-pill warning">{provisionalEvents.length}</span>
+            <span className="tab-pill warning">{provisionalPagination.totalCount || provisionalEvents.length}</span>
           </button>
 
           <button

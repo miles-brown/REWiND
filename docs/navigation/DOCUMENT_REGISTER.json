@@ -45,6 +45,8 @@
       "implemented_by": [
         "scripts/verify-git-workflow.mjs",
         "scripts/safe-branch-merge.mjs",
+        "scripts/gemini-pr-review.mjs",
+        ".github/workflows/gemini-pr-review.yml",
         ".coderabbit.yaml",
         ".github/workflows/ai-code-review.yml"
       ],
@@ -1105,7 +1107,8 @@
         "lib/supabase/client.ts",
         "lib/supabase/server.ts",
         "scripts/apply-all-migrations.mjs",
-        "scripts/sync-corpus-to-supabase.ts"
+        "scripts/sync-corpus-to-supabase.ts",
+        "supabase/migrations/20260904200000_reconcile_bio_tables_and_verification_cleanup.sql"
       ],
       "verified_by": [
         "tests/data-integrity.test.mjs",
@@ -1691,6 +1694,7 @@
       "implemented_by": [
         "lib/ingestion/pipeline.ts",
         "lib/ingestion/policy-evaluator.ts",
+        "lib/ingestion/source-verification.ts",
         "lib/ingestion/deduplicate.ts",
         "lib/ingestion/resolve.ts",
         "lib/ingestion/audit.ts",
@@ -1701,7 +1705,8 @@
       ],
       "verified_by": [
         "tests/evidence-engine.test.mjs",
-        "tests/temporal-evidence-standards.test.mjs"
+        "tests/temporal-evidence-standards.test.mjs",
+        "tests/pr44-stabilization-and-concurrency.test.mjs"
       ],
       "tables": [
         "candidate_events",
@@ -2456,6 +2461,7 @@
         "EVD-COR-001"
       ],
       "implemented_by": [
+        "lib/ingestion/source-verification.ts",
         "lib/rewind/claims.ts",
         "lib/rewind/quotes.ts",
         "components/rewind/ClaimInspector.tsx",
@@ -2834,7 +2840,8 @@
         ".vscode/extensions.json",
         ".vscode/settings.json",
         "scripts/audit-database-gaps.ts",
-        "scripts/enrich-database-records.ts"
+        "scripts/enrich-database-records.ts",
+        ".agents/skills/rewind-continuous-enrichment/SKILL.md"
       ],
       "verified_by": [
         "tests/docs-integrity.test.mjs"
@@ -2856,6 +2863,76 @@
           "anchor": "3-continuous-database-gap-auditing--enrichment",
           "title": "3. Continuous Database Gap Auditing & Enrichment",
           "summary": "CLI scripts for database gap detection and enrichment"
+        }
+      ],
+      "requirements": []
+    },
+    {
+      "id": "PLN-REV-001",
+      "title": "PR #44 Option A Review Coverage Register",
+      "path": "docs/planning/reviews/PR44_REVIEW_COVERAGE_REGISTER.md",
+      "domain": "planning",
+      "authority": "reference",
+      "status": "accepted",
+      "implementation_status": "verified",
+      "scope": "Dependency-aware subsystem audit coverage register (136 PR #44 files + sibling callers + forward migration 20260904200000), P0/P1 reconciliation matrix, non-production migration rehearsal results, and verification evidence",
+      "reviewed_at": "2026-12-29",
+      "keywords": [
+        "pr44",
+        "review coverage register",
+        "audit",
+        "reconciliation",
+        "migration rehearsal",
+        "option a"
+      ],
+      "governed_by": [
+        "GOV-CTX-001"
+      ],
+      "depends_on": [],
+      "related_to": [
+        "PLN-IDX-001",
+        "GOV-AGT-001",
+        "DB-SCH-001"
+      ],
+      "implemented_by": [
+        "supabase/migrations/20260904200000_reconcile_bio_tables_and_verification_cleanup.sql",
+        "lib/ingestion/source-verification.ts",
+        "lib/ingestion/pipeline.ts",
+        "lib/evidence-service.ts",
+        "lib/rewind/utils.ts",
+        "scripts/gemini-pr-review.mjs"
+      ],
+      "verified_by": [
+        "tests/pr44-stabilization-and-concurrency.test.mjs",
+        "tests/docs-integrity.test.mjs"
+      ],
+      "tables": [],
+      "routes": [],
+      "sections": [
+        {
+          "anchor": "1-systemic-recurring-defect-classes-dc-1dc-10",
+          "title": "1. Systemic Recurring Defect Classes (DC-1–DC-10)",
+          "summary": "Recurring defect classes across S1–S6 and remediation patterns"
+        },
+        {
+          "anchor": "2-p0p1-reconciliation-matrix-across-subsystems-s1s6",
+          "title": "2. P0/P1 Reconciliation Matrix Across Subsystems S1–S6",
+          "summary": "Reconciliation status, evidentiary restraint, and test assertion integrity check"
+        },
+        {
+          "anchor": "3-non-production-rehearsal-of-migration-20260904200000",
+          "title": "3. Non-Production Rehearsal of Migration 20260904200000",
+          "summary": "Ephemeral local PostgreSQL Rehearsal A and B results"
+        },
+        {
+          "anchor": "4-complete-file-by-file-review-coverage-matrix-136-pr-44-files--3-additional-files",
+          "title": "4. Complete File-by-File Review Coverage Matrix",
+          "summary": "Audit status for all 136 PR #44 files plus sibling callers and forward migration"
+        },
+        {
+          "anchor": "5-final-verification-pipeline-summary",
+          "title": "5. Final Verification Pipeline Summary",
+          "summary": "Exact results of all 6 pre-PR verification gates"
         }
       ],
       "requirements": []

@@ -18,6 +18,7 @@ jobs:
   gemini-review:
     name: Gemini 2.5 Forensic Code Review
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4

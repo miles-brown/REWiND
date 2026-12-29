@@ -16,7 +16,9 @@ export default async function QuotesPage() {
   ]);
 
   const quotes = quotesResult.data;
-  const loaderError = quotesResult.error || speechEventsResult.error;
+  const quotesError = quotesResult.error;
+  const speechEventsError = speechEventsResult.error;
+  const bothFailed = Boolean(quotesError && speechEventsError);
   const speechEvents = speechEventsResult.data;
 
   return (
@@ -40,7 +42,7 @@ export default async function QuotesPage() {
         </div>
       </div>
 
-      {loaderError ? (
+      {bothFailed ? (
         <div
           className="zero-state"
           role="alert"
@@ -59,7 +61,7 @@ export default async function QuotesPage() {
             The speech and quotation database is currently unreachable. Please verify database connectivity or try again later.
           </p>
         </div>
-      ) : quotes.length === 0 && speechEvents.length === 0 ? (
+      ) : quotes.length === 0 && speechEvents.length === 0 && !quotesError && !speechEventsError ? (
         <div
           className="zero-state"
           style={{
@@ -80,6 +82,12 @@ export default async function QuotesPage() {
         </div>
       ) : (
         <div className="quote-event-list">
+          {(quotesError || speechEventsError) && (
+            <div role="alert" style={{ padding: "0.85rem 1rem", marginBottom: "1rem", borderRadius: "8px", border: "1px solid rgba(234, 179, 8, 0.35)", background: "rgba(234, 179, 8, 0.08)", color: "#fef08a", fontSize: "0.85rem" }}>
+              {quotesError ? "Verbatim quotations are temporarily unavailable. " : ""}
+              {speechEventsError ? "Speech events are temporarily unavailable." : ""}
+            </div>
+          )}
           {quotes.length > 0 && (
             <section aria-label="Verbatim Quotations" style={{ marginBottom: speechEvents.length > 0 ? "2rem" : "0" }}>
               <h2 style={{ fontSize: "0.85rem", textTransform: "uppercase", letterSpacing: "0.05em", color: "var(--text-muted, #94a3b8)", marginBottom: "1rem" }}>
@@ -89,7 +97,10 @@ export default async function QuotesPage() {
                 <article key={q.id} className="quote-item-card" style={{ padding: "1.5rem", border: "1px solid var(--border-subtle, #333)", borderRadius: "8px", marginBottom: "1rem" }}>
                   <blockquote style={{ fontSize: "1.1rem", fontStyle: "italic", margin: "0 0 0.75rem" }}>“{q.quote}”</blockquote>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "0.85rem", color: "var(--text-muted, #888)" }}>
-                    <span><b>{q.speakerName || "Documented Speaker"}</b> · {q.language?.toUpperCase()}</span>
+                    <span>
+                      <b>{q.speakerName || "Documented Speaker"}</b>
+                      {q.language ? ` · ${q.language.toUpperCase()}` : ""}
+                    </span>
                     {q.eventSlug && <Link href={`/event/${q.eventSlug}`}>View Event <ArrowRight size={12} /></Link>}
                   </div>
                 </article>

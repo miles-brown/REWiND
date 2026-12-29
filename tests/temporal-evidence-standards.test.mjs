@@ -242,11 +242,11 @@ test("verifies PR #13 follow-up review fixes: event_sources constraint, biograph
   // Fix 4 & 5: Pipeline provisional confidence & alias-aware subject resolution
   const pipelineContent = fs.readFileSync(path.join(root, "lib/ingestion/pipeline.ts"), "utf-8");
   assert.ok(
-    pipelineContent.includes('livePolicy.lane === "provisional"') &&
-      (pipelineContent.includes('source.sourceTier === "tier-c"') || pipelineContent.includes('finalLiveSourceTier === "tier-c"')),
-    "Pipeline must check provisional lane or tier-c source for limited confidence"
+    pipelineContent.includes("liveNewEventVerified") &&
+      pipelineContent.includes("const participantConfidence = liveNewEventVerified ? \"confirmed\" : \"limited\";"),
+    "Pipeline must gate verified vs limited confidence on liveNewEventVerified fetch corroboration"
   );
-  assert.ok(pipelineContent.includes('? "limited"'), "Provisional/tier-c participants must receive limited confidence");
+  assert.ok(pipelineContent.includes(': "limited"'), "Provisional/uncorroborated participants must receive limited confidence");
   assert.ok(pipelineContent.includes("resolveParticipantOrMentionSync"), "Pipeline must support alias-aware sync subject resolution");
   assert.ok(pipelineContent.includes("resolveParticipantOrMentionLive"), "Pipeline must support alias-aware live subject resolution");
 
@@ -776,7 +776,7 @@ test("verifies PR #13 round-6 review fixes: polymorphic claims, merge participan
   );
   assert.ok(
     pipelineTs.includes('subjectEntityType: subjectId ? "person" : "event"') &&
-    pipelineTs.includes('claimStatus: livePolicy.lane === "auto-publish" ? "ESTABLISHED" : "PROVISIONAL"'),
+    pipelineTs.includes('claimStatus: liveNewEventVerified ? "ESTABLISHED" : "PROVISIONAL"'),
     "pipeline.ts must populate polymorphic subject and epistemic status on claim inserts"
   );
 
@@ -1282,8 +1282,9 @@ test("verifies round-18 Codex review fixes: claims FK matching by ID only, polym
 
   // 3. Fallback event mapping defaults unverified events to 'limited' confidence unless explicit
   assert.ok(
-    eventsTs.includes('e.verificationStatus === "verified" ? "confirmed" : "limited"'),
-    "mapFallbackEvent must default non-verified fallback events to limited confidence"
+    eventsTs.includes('isConfidence(explicitConfidence)') &&
+      eventsTs.includes(': "limited";'),
+    "mapFallbackEvent must default unannotated fallback events to limited confidence"
   );
 
   // Dynamic test of getFallbackEventsResult confidence mapping
