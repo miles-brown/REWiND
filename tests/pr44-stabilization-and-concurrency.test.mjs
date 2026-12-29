@@ -1063,10 +1063,12 @@ test("round-3 regressions: PR_NUMBER dispatch binding, room prose vs designator,
   const baseSha = "1111111111111111111111111111111111111111";
   const headSha = "2222222222222222222222222222222222222222";
   const gitCalls = [];
+  const gitOpts = [];
   const dispatched = await resolveDispatchedPullRequest({
     prNumber: "44",
     repo: "miles-brown/REWiND",
     token: "tok",
+    env: {},
     fetchImpl: async () => ({
       ok: true,
       status: 200,
@@ -1077,8 +1079,9 @@ test("round-3 regressions: PR_NUMBER dispatch binding, room prose vs designator,
         head: { ref: "feature/test", sha: headSha },
       }),
     }),
-    execFileImpl: (cmd, args) => {
+    execFileImpl: (cmd, args, opts) => {
       gitCalls.push([cmd, ...args]);
+      gitOpts.push({ args, opts });
       if (args[0] === "diff" && args[1] === "--name-status") return "M\tapp/page.tsx\n";
       if (args[0] === "diff") return "+ const ok = true;\n";
       return "";
@@ -1088,6 +1091,21 @@ test("round-3 regressions: PR_NUMBER dispatch binding, room prose vs designator,
   assert.equal(dispatched.diff, "+ const ok = true;\n");
   assert.deepEqual(dispatched.changedFiles, ["M\tapp/page.tsx"]);
   assert.ok(gitCalls.some((c) => c[1] === "diff" && c[2] === `${baseSha}...${headSha}`));
+  const fetchCall = gitOpts.find((c) => c.args[0] === "fetch");
+  assert.ok(fetchCall, "Must invoke git fetch");
+  assert.equal(fetchCall.opts?.env?.GIT_TERMINAL_PROMPT, "0");
+  assert.equal(fetchCall.opts?.env?.GIT_CONFIG_COUNT, "2");
+  assert.equal(fetchCall.opts?.env?.GIT_CONFIG_KEY_0, "http.https://github.com/.extraheader");
+  assert.equal(fetchCall.opts?.env?.GIT_CONFIG_VALUE_0, "");
+  assert.equal(fetchCall.opts?.env?.GIT_CONFIG_KEY_1, "http.https://github.com/.extraheader");
+  assert.equal(
+    fetchCall.opts?.env?.GIT_CONFIG_VALUE_1,
+    `AUTHORIZATION: basic ${Buffer.from("x-access-token:tok").toString("base64")}`
+  );
+  assert.ok(!fetchCall.args.some((a) => String(a).includes("tok")), "Token must not appear in git argv");
+  for (const diffCall of gitOpts.filter((c) => c.args[0] === "diff")) {
+    assert.equal(diffCall.opts?.env, undefined, "git diff calls must not receive fetch auth env");
+  }
 
   await assert.rejects(
     () =>
@@ -1675,11 +1693,12 @@ test("verifyEvent and sync-corpus serialize revisions and prevent stale event_so
   const sourceId = "src-pr44-rev-check";
   const body = "2024-07-04 Geneva Peace Verification Forum formal transcript in Geneva by Benjamin Netanyahu.";
 
-  const createMockDb = ({ returningRows }) => {
+  const createMockDb = ({ returningRows, verificationRejectionReason = null }) => {
     const calls = {
       advisoryLock: false,
       forUpdate: false,
       eventSourcesUpdates: 0,
+      eventSourcesSets: [],
       auditInserts: [],
     };
     const tx = {
@@ -1721,7 +1740,7 @@ test("verifyEvent and sync-corpus serialize revisions and prevent stale event_so
                 url: "https://digitallibrary.un.org/record/rev-check",
                 archiveUrl: null,
                 verificationEligible: false,
-                verificationRejectionReason: null,
+                verificationRejectionReason,
               }];
             }
             if (table === schema.sourceFetches) {
@@ -1755,10 +1774,11 @@ test("verifyEvent and sync-corpus serialize revisions and prevent stale event_so
         },
       }),
       update: (table) => ({
-        set: () => ({
+        set: (setValues) => ({
           where: () => {
             if (table === schema.eventSources) {
               calls.eventSourcesUpdates++;
+              calls.eventSourcesSets.push(setValues);
               return Promise.resolve([]);
             }
             return {
@@ -1803,10 +1823,35 @@ test("verifyEvent and sync-corpus serialize revisions and prevent stale event_so
   assert.equal(okDb.calls.eventSourcesUpdates, 1, "Must mark event_sources eligible after revision-guarded event update succeeds");
   assert.equal(okDb.calls.auditInserts.length, 1, "Must write reviewed-verified audit record");
   assert.equal(okDb.calls.auditInserts[0].action, "reviewed-verified");
+
+  // Case C: soft occurrence-changed marker can be cleared and verified by corroborating Tier-A fetch
+  const invalidatedDb = createMockDb({
+    returningRows: [{ id: eventId }],
+    verificationRejectionReason: "occurrence-changed",
+  });
+  const invalidatedRes = await verifyEvent(eventId, "Editor Rev", invalidatedDb);
+  assert.equal(invalidatedRes.success, true);
+  assert.equal(invalidatedRes.verificationStatus, "verified");
+  assert.equal(invalidatedDb.calls.eventSourcesUpdates, 1);
+  assert.deepEqual(invalidatedDb.calls.eventSourcesSets[0], {
+    verificationEligible: true,
+    verificationRejectionReason: null,
+  });
+
+  // Case D: hard candidate-target-mismatch rejection remains blocked
+  const hardRejectedDb = createMockDb({
+    returningRows: [{ id: eventId }],
+    verificationRejectionReason: "candidate-target-mismatch",
+  });
+  const hardRejectedRes = await verifyEvent(eventId, "Editor Rev", hardRejectedDb);
+  assert.equal(hardRejectedRes.success, false);
+  assert.equal(hardRejectedDb.calls.eventSourcesUpdates, 0);
+  assert.equal(hardRejectedDb.calls.auditInserts.length, 0);
 });
 
 test("reconcileCorpusEventSyncState and sync-corpus preserve Evidence Review decisions and retry personRoles ID conflicts", async () => {
-  const { reconcileCorpusEventSyncState } = await vite.ssrLoadModule("/lib/ingestion/source-verification.ts");
+  const { reconcileCorpusEventSyncState, CORPUS_OCCURRENCE_INVALIDATED_REASON } =
+    await vite.ssrLoadModule("/lib/ingestion/source-verification.ts");
 
   const baseEvent = {
     title: "Geneva Climate Accord",
@@ -1980,6 +2025,143 @@ test("reconcileCorpusEventSyncState and sync-corpus preserve Evidence Review dec
   assert.ok(syncSrc.includes("from(schema.eventPeople)"));
   assert.ok(syncSrc.includes("existingParticipants: existingEventPeople"));
   assert.ok(syncSrc.includes("incomingParticipants: resolvedIncomingParticipants"));
+
+  // 6. Occurrence change without reviewed audit persists invalidation marker and keeps subsequent identical syncs provisional
+  const changedWithoutAudit = reconcileCorpusEventSyncState({
+    existingEvent: { ...temporalBase, verificationStatus: "verified", confidenceScore: 0.98 },
+    existingLinks: [
+      { sourceId: "src-seed-1", verificationEligible: true, verificationRejectionReason: null },
+    ],
+    hasReviewedVerificationAudit: false,
+    existingParticipants: baseParticipants,
+    incomingParticipants: baseParticipants,
+    incomingEvent: {
+      ...temporalBase,
+      title: "Geneva Climate Accord Updated Without Audit",
+      verificationStatus: "verified",
+      confidenceScore: 1.0,
+    },
+    seedSourceIds: ["src-seed-1"],
+  });
+  assert.equal(changedWithoutAudit.occurrenceChanged, true);
+  assert.equal(changedWithoutAudit.verificationStatus, "provisional");
+  assert.equal(changedWithoutAudit.confidenceScore, 0.7);
+  assert.equal(changedWithoutAudit.reconciledLinks[0].verificationEligible, false);
+  assert.equal(
+    changedWithoutAudit.reconciledLinks[0].verificationRejectionReason,
+    CORPUS_OCCURRENCE_INVALIDATED_REASON
+  );
+
+  // Feed first reconciliation result directly into a second identical sync
+  const secondIdenticalSync = reconcileCorpusEventSyncState({
+    existingEvent: {
+      ...temporalBase,
+      title: "Geneva Climate Accord Updated Without Audit",
+      verificationStatus: changedWithoutAudit.verificationStatus,
+      confidenceScore: changedWithoutAudit.confidenceScore,
+    },
+    existingLinks: changedWithoutAudit.reconciledLinks.map((l) => ({
+      sourceId: l.sourceId,
+      verificationEligible: l.verificationEligible,
+      verificationRejectionReason: l.verificationRejectionReason,
+    })),
+    hasReviewedVerificationAudit: false,
+    existingParticipants: baseParticipants,
+    incomingParticipants: baseParticipants,
+    incomingEvent: {
+      ...temporalBase,
+      title: "Geneva Climate Accord Updated Without Audit",
+      verificationStatus: "verified",
+      confidenceScore: 1.0,
+    },
+    seedSourceIds: ["src-seed-1"],
+  });
+  assert.equal(secondIdenticalSync.occurrenceChanged, false);
+  assert.equal(secondIdenticalSync.verificationStatus, "provisional");
+  assert.equal(secondIdenticalSync.confidenceScore, 0.7);
+  assert.equal(secondIdenticalSync.reconciledLinks[0].verificationEligible, false);
+  assert.equal(
+    secondIdenticalSync.reconciledLinks[0].verificationRejectionReason,
+    CORPUS_OCCURRENCE_INVALIDATED_REASON
+  );
+
+  // Adding an unverified seed source while invalidated must still keep the event provisional
+  const secondSyncWithExtraSeed = reconcileCorpusEventSyncState({
+    existingEvent: {
+      ...temporalBase,
+      title: "Geneva Climate Accord Updated Without Audit",
+      verificationStatus: changedWithoutAudit.verificationStatus,
+      confidenceScore: changedWithoutAudit.confidenceScore,
+    },
+    existingLinks: changedWithoutAudit.reconciledLinks.map((l) => ({
+      sourceId: l.sourceId,
+      verificationEligible: l.verificationEligible,
+      verificationRejectionReason: l.verificationRejectionReason,
+    })),
+    hasReviewedVerificationAudit: false,
+    existingParticipants: baseParticipants,
+    incomingParticipants: baseParticipants,
+    incomingEvent: {
+      ...temporalBase,
+      title: "Geneva Climate Accord Updated Without Audit",
+      verificationStatus: "verified",
+      confidenceScore: 1.0,
+    },
+    seedSourceIds: ["src-seed-1", "src-seed-2"],
+  });
+  assert.equal(secondSyncWithExtraSeed.occurrenceChanged, false);
+  assert.equal(secondSyncWithExtraSeed.verificationStatus, "provisional");
+  assert.equal(secondSyncWithExtraSeed.confidenceScore, 0.7);
+
+  // Empty seedSourceIds must carry forward the invalidation marker so it cannot be dropped
+  const changedEmptySeed = reconcileCorpusEventSyncState({
+    existingEvent: { ...temporalBase, verificationStatus: "verified", confidenceScore: 0.98 },
+    existingLinks: [
+      { sourceId: "src-existing-1", verificationEligible: true, verificationRejectionReason: null },
+    ],
+    hasReviewedVerificationAudit: false,
+    existingParticipants: baseParticipants,
+    incomingParticipants: baseParticipants,
+    incomingEvent: {
+      ...temporalBase,
+      title: "Geneva Climate Accord Empty Seed Update",
+      verificationStatus: "verified",
+      confidenceScore: 1.0,
+    },
+    seedSourceIds: [],
+  });
+  assert.equal(changedEmptySeed.verificationStatus, "provisional");
+  assert.equal(changedEmptySeed.reconciledLinks.length, 1);
+  assert.equal(
+    changedEmptySeed.reconciledLinks[0].verificationRejectionReason,
+    CORPUS_OCCURRENCE_INVALIDATED_REASON
+  );
+
+  // Once evidence verifies a source, a subsequent sync promotes/keeps verified
+  const afterEvidenceVerified = reconcileCorpusEventSyncState({
+    existingEvent: {
+      ...temporalBase,
+      title: "Geneva Climate Accord Updated Without Audit",
+      verificationStatus: "provisional",
+      confidenceScore: 0.7,
+    },
+    existingLinks: [
+      { sourceId: "src-seed-1", verificationEligible: true, verificationRejectionReason: null },
+    ],
+    hasReviewedVerificationAudit: false,
+    existingParticipants: baseParticipants,
+    incomingParticipants: baseParticipants,
+    incomingEvent: {
+      ...temporalBase,
+      title: "Geneva Climate Accord Updated Without Audit",
+      verificationStatus: "verified",
+      confidenceScore: 1.0,
+    },
+    seedSourceIds: ["src-seed-1"],
+  });
+  assert.equal(afterEvidenceVerified.occurrenceChanged, false);
+  assert.equal(afterEvidenceVerified.verificationStatus, "verified");
+  assert.equal(afterEvidenceVerified.confidenceScore, 1.0);
 });
 
 test("verifyEvent requires title binding and rejects same-day different-occurrence fetches", async () => {
@@ -2131,6 +2313,34 @@ test("fetchedDocumentCorroboratesCandidate allows exact-title fallback for short
     fetchedDocumentCorroboratesCandidate(mkFetch("src-short-no-speaker", missingSpeakerBody), shortTitleCandidate),
     false,
     "Short exact title without matching speaker must stay rejected"
+  );
+  assert.equal(
+    fetchedDocumentCorroboratesCandidate(
+      mkFetch("src-short-no-speaker-aligned", missingSpeakerBody),
+      shortTitleCandidate,
+      missingSpeakerBody
+    ),
+    false,
+    "Aligned excerpt must not bypass speaker corroboration for short titles"
+  );
+  assert.equal(
+    fetchedDocumentCorroboratesCandidate(
+      mkFetch("src-short-ok-aligned", exactMatchBody),
+      shortTitleCandidate,
+      exactMatchBody
+    ),
+    true,
+    "Aligned excerpt with exact short title, date, and speaker must still corroborate"
+  );
+  const noDateBody = "G7 Aid briefing by Benjamin Netanyahu in Geneva.";
+  assert.equal(
+    fetchedDocumentCorroboratesCandidate(
+      mkFetch("src-short-no-date-aligned", noDateBody),
+      shortTitleCandidate,
+      noDateBody
+    ),
+    false,
+    "Aligned excerpt must not bypass exact date check for short titles"
   );
 
   // Verify through verifyEvent

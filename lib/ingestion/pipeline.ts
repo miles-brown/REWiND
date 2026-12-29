@@ -34,6 +34,7 @@ import {
   fetchedDocumentPositivelyContradictsCandidate,
   FETCH_PROVENANCE_VERIFIED_HTTP,
   hasHardEventIdentityConflict,
+  isHardVerificationRejectionReason,
   isQualifyingPrimaryVerificationSource,
   isValidatedLocatorRedirect,
   normalizeHttpLocator,
@@ -1103,7 +1104,7 @@ export function processCandidateEvent(
           } else if (
             !describesTargetForLiveMerge &&
             !existingLink.verificationEligible &&
-            !existingLink.verificationRejectionReason
+            !isHardVerificationRejectionReason(existingLink.verificationRejectionReason)
           ) {
             await tx
               .update(schema.eventSources)

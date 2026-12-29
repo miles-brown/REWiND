@@ -977,11 +977,10 @@ export function fetchedDocumentCorroboratesCandidate(
     titleTokens.length === 0 &&
     normalizedTitle.length >= 2 &&
     ` ${normalizedBodyAlphaNum} `.includes(` ${normalizedTitle} `) &&
-    (hasAlignedRawText ||
-      (hasExactDateMatch &&
-        (participantTokens.length > 0
-          ? hasParticipantMatch
-          : matchedLocationTokens.length >= 1)));
+    hasExactDateMatch &&
+    (participantTokens.length > 0
+      ? hasParticipantMatch
+      : matchedLocationTokens.length >= 1);
 
   const requiredDistinctiveTitleMatches =
     distinctiveTitleTokens.length >= 2 ? 2 : distinctiveTitleTokens.length;
@@ -1579,6 +1578,12 @@ export interface CorpusSyncReconciledSourceLink {
   verificationRejectionReason: string | null;
 }
 
+export const CORPUS_OCCURRENCE_INVALIDATED_REASON = "occurrence-changed";
+
+export function isHardVerificationRejectionReason(reason: string | null | undefined): boolean {
+  return Boolean(reason && reason !== CORPUS_OCCURRENCE_INVALIDATED_REASON);
+}
+
 export function reconcileCorpusEventSyncState(params: {
   existingEvent: CorpusSyncExistingEventSnapshot | null;
   existingLinks: CorpusSyncExistingSourceLink[];
@@ -1668,6 +1673,25 @@ export function reconcileCorpusEventSyncState(params: {
 
   const occurrenceChanged = Boolean(existingEvent && (eventFieldsChanged || participantsChanged));
 
+  const hasEligibleExistingLink = existingLinks.some(
+    (link) => link.verificationEligible && link.verificationRejectionReason == null
+  );
+  const hasExistingOccurrenceInvalidationMarker = existingLinks.some(
+    (link) => link.verificationRejectionReason === CORPUS_OCCURRENCE_INVALIDATED_REASON
+  );
+  const shouldDemoteOnOccurrenceChange =
+    hasReviewedVerificationAudit ||
+    hasEligibleExistingLink ||
+    hasExistingOccurrenceInvalidationMarker ||
+    (existingEvent?.verificationStatus === "verified" && incomingEvent.verificationStatus === "provisional");
+  const persistOccurrenceInvalidationMarker = Boolean(
+    occurrenceChanged &&
+      !hasReviewedVerificationAudit &&
+      existingEvent &&
+      existingEvent.verificationStatus !== "disputed" &&
+      shouldDemoteOnOccurrenceChange
+  );
+
   const reconciledLinks: CorpusSyncReconciledSourceLink[] = dedupedSeedIds.map((sourceId, idx) => {
     const prevLink = existingLinkBySourceId.get(sourceId);
     if (occurrenceChanged) {
@@ -1675,7 +1699,9 @@ export function reconcileCorpusEventSyncState(params: {
         sourceId,
         isPrimary: idx === 0,
         verificationEligible: false,
-        verificationRejectionReason: null,
+        verificationRejectionReason: persistOccurrenceInvalidationMarker
+          ? CORPUS_OCCURRENCE_INVALIDATED_REASON
+          : null,
       };
     }
     return {
@@ -1688,6 +1714,22 @@ export function reconcileCorpusEventSyncState(params: {
       verificationRejectionReason: prevLink?.verificationRejectionReason ?? null,
     };
   });
+
+  if (persistOccurrenceInvalidationMarker && reconciledLinks.length === 0) {
+    for (const link of existingLinks) {
+      if (
+        (link.verificationEligible && link.verificationRejectionReason == null) ||
+        link.verificationRejectionReason === CORPUS_OCCURRENCE_INVALIDATED_REASON
+      ) {
+        reconciledLinks.push({
+          sourceId: link.sourceId,
+          isPrimary: false,
+          verificationEligible: false,
+          verificationRejectionReason: CORPUS_OCCURRENCE_INVALIDATED_REASON,
+        });
+      }
+    }
+  }
 
   if (!occurrenceChanged) {
     for (const link of existingLinks) {
@@ -1723,14 +1765,7 @@ export function reconcileCorpusEventSyncState(params: {
   }
 
   if (occurrenceChanged) {
-    const hasEligibleExistingLink = existingLinks.some(
-      (link) => link.verificationEligible && link.verificationRejectionReason == null
-    );
-    if (
-      hasReviewedVerificationAudit ||
-      hasEligibleExistingLink ||
-      (existingEvent.verificationStatus === "verified" && incomingEvent.verificationStatus === "provisional")
-    ) {
+    if (shouldDemoteOnOccurrenceChange) {
       return {
         occurrenceChanged,
         verificationStatus: "provisional",
@@ -1752,6 +1787,9 @@ export function reconcileCorpusEventSyncState(params: {
   const allSourcesRejected =
     reconciledLinks.length > 0 &&
     reconciledLinks.every((link) => link.verificationRejectionReason != null);
+  const hasOccurrenceInvalidationMarker = reconciledLinks.some(
+    (link) => link.verificationRejectionReason === CORPUS_OCCURRENCE_INVALIDATED_REASON
+  );
 
   if (hasReviewedVerificationAudit) {
     if (hasActiveEligibleReviewedSource) {
@@ -1786,7 +1824,7 @@ export function reconcileCorpusEventSyncState(params: {
     };
   }
 
-  if (allSourcesRejected) {
+  if (allSourcesRejected || (hasOccurrenceInvalidationMarker && !hasActiveEligibleReviewedSource)) {
     return {
       occurrenceChanged,
       verificationStatus: "provisional",

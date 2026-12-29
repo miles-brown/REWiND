@@ -7,7 +7,9 @@ import { resolveEntity, resolveEntityAsync, createParticipantStubId, resolvePers
 import { deriveEventSlug } from "@/lib/ingestion/pipeline";
 import {
   candidateDescribesTargetEvent,
+  CORPUS_OCCURRENCE_INVALIDATED_REASON,
   fetchedDocumentCorroboratesCandidate,
+  isHardVerificationRejectionReason,
   isQualifyingPrimaryVerificationSource,
   normalizeHttpLocator,
   QUALIFYING_PRIMARY_SOURCE_TYPES,
@@ -1444,7 +1446,7 @@ export function mergeCandidate(candidateId: string, targetEventId: string, edito
           } else if (
             !describesTargetForDbMerge &&
             !existingLink.verificationEligible &&
-            !existingLink.verificationRejectionReason
+            !isHardVerificationRejectionReason(existingLink.verificationRejectionReason)
           ) {
             await tx
               .update(schema.eventSources)
@@ -2375,7 +2377,7 @@ export async function verifyEvent(
 
         const qualifyingSource = linkedSources.find((src) => {
           // Never allow recheck to override an explicit event-identity conflict rejection
-          if (src.verificationRejectionReason) return false;
+          if (isHardVerificationRejectionReason(src.verificationRejectionReason)) return false;
           return fetchRows
             .filter((f) => f.sourceId === src.id)
             .some(
@@ -2415,21 +2417,27 @@ export async function verifyEvent(
               evt.updatedAtText == null
                 ? isNull(schema.events.updatedAt)
                 : sql`${schema.events.updatedAt}::text = ${evt.updatedAtText}`,
-              sql`EXISTS (SELECT 1 FROM public.event_sources es WHERE es.event_id = ${eventId} AND es.source_id = ${qualifyingSource.id} AND es.verification_rejection_reason IS NULL)`
+              sql`EXISTS (SELECT 1 FROM public.event_sources es WHERE es.event_id = ${eventId} AND es.source_id = ${qualifyingSource.id} AND (es.verification_rejection_reason IS NULL OR es.verification_rejection_reason = ${CORPUS_OCCURRENCE_INVALIDATED_REASON}))`
             )
           )
           .returning({ id: schema.events.id });
 
         if (updated.length > 0) {
-          if (!qualifyingSource.verificationEligible) {
+          if (
+            !qualifyingSource.verificationEligible ||
+            qualifyingSource.verificationRejectionReason === CORPUS_OCCURRENCE_INVALIDATED_REASON
+          ) {
             await tx
               .update(schema.eventSources)
-              .set({ verificationEligible: true })
+              .set({ verificationEligible: true, verificationRejectionReason: null })
               .where(
                 and(
                   eq(schema.eventSources.eventId, eventId),
                   eq(schema.eventSources.sourceId, qualifyingSource.id),
-                  isNull(schema.eventSources.verificationRejectionReason)
+                  or(
+                    isNull(schema.eventSources.verificationRejectionReason),
+                    eq(schema.eventSources.verificationRejectionReason, CORPUS_OCCURRENCE_INVALIDATED_REASON)
+                  )
                 )
               );
           }

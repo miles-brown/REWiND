@@ -363,6 +363,7 @@ export async function resolveDispatchedPullRequest({
   prNumber,
   repo,
   token,
+  env = process.env,
   fetchImpl = fetch,
   execFileImpl = execFileSync,
 }) {
@@ -398,9 +399,29 @@ export async function resolveDispatchedPullRequest({
   if (baseRef && /^[\w./-]+$/.test(baseRef)) {
     fetchRefs.push(`+refs/heads/${baseRef}:refs/remotes/origin/${baseRef}`);
   }
+  const baseEnv = { ...env };
+  const parsedConfigCount = Number.parseInt(String(baseEnv.GIT_CONFIG_COUNT ?? ""), 10);
+  const existingConfigCount =
+    Number.isInteger(parsedConfigCount) && parsedConfigCount > 0 ? parsedConfigCount : 0;
+  const rawServerUrl = String(baseEnv.GITHUB_SERVER_URL || "").trim();
+  const serverUrl = /^https?:\/\/[^/\s]+(?:\/[^\s]*)?$/i.test(rawServerUrl)
+    ? rawServerUrl.replace(/\/+$/, "")
+    : "https://github.com";
+  const basicAuth = Buffer.from(`x-access-token:${token}`).toString("base64");
+  const extraHeaderKey = `http.${serverUrl}/.extraheader`;
+  const fetchEnv = {
+    ...baseEnv,
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_CONFIG_COUNT: String(existingConfigCount + 2),
+    [`GIT_CONFIG_KEY_${existingConfigCount}`]: extraHeaderKey,
+    [`GIT_CONFIG_VALUE_${existingConfigCount}`]: "",
+    [`GIT_CONFIG_KEY_${existingConfigCount + 1}`]: extraHeaderKey,
+    [`GIT_CONFIG_VALUE_${existingConfigCount + 1}`]: `AUTHORIZATION: basic ${basicAuth}`,
+  };
   execFileImpl("git", ["fetch", "--no-tags", "origin", ...fetchRefs], {
     encoding: "utf-8",
     maxBuffer: 10 * 1024 * 1024,
+    env: fetchEnv,
   });
 
   const diff = execFileImpl("git", ["diff", `${baseSha}...${headSha}`], {
