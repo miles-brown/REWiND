@@ -76,6 +76,8 @@ export function PersonTimeline({
   const [showHelp, setShowHelp] = useState(false);
   const [consoleCollapsed, setConsoleCollapsed] = useState(false);
   const [mapCollapsed, setMapCollapsed] = useState(false);
+  const [shortcutsEnabled, setShortcutsEnabled] = useState(true);
+  const timelineRef = useRef<HTMLElement | null>(null);
   const expandConsoleBtnRef = useRef<HTMLButtonElement | null>(null);
   const minimizeConsoleBtnRef = useRef<HTMLButtonElement | null>(null);
   const pendingConsoleFocusRef = useRef<"expand" | "minimize" | null>(null);
@@ -91,31 +93,6 @@ export function PersonTimeline({
       pendingConsoleFocusRef.current = null;
     }
   }, [consoleCollapsed]);
-
-  // Global hotkey: 't' toggles bottom console ('m' is handled solely by CollapsibleMapRail)
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement ||
-        e.target instanceof HTMLSelectElement ||
-        (e.target as HTMLElement | null)?.isContentEditable
-      ) {
-        return;
-      }
-      if ((e.key === "t" || e.key === "T") && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        e.preventDefault();
-        if (document.activeElement === expandConsoleBtnRef.current) {
-          pendingConsoleFocusRef.current = "minimize";
-        } else if (document.activeElement === minimizeConsoleBtnRef.current) {
-          pendingConsoleFocusRef.current = "expand";
-        }
-        setConsoleCollapsed((prev) => !prev);
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
 
   // Milestone epochs (earliest event in each distinct decade)
   const epochs = useMemo(() => {
@@ -178,17 +155,38 @@ export function PersonTimeline({
     }
   }, [ordered]);
 
-  // Keyboard shortcut listener
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (!ordered.length) return;
-      // Don't trigger if user is typing in an input or interacting with a button/link
+  // Component-scoped keyboard shortcut handler (WCAG 2.1.4: active only when focused & single-key shortcuts are switchable)
+  const handleTimelineKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLElement>) => {
       const targetEl = e.target as HTMLElement | null;
       if (
         targetEl instanceof HTMLInputElement ||
         targetEl instanceof HTMLTextAreaElement ||
         targetEl instanceof HTMLSelectElement ||
-        targetEl?.isContentEditable ||
+        targetEl?.isContentEditable
+      ) {
+        return;
+      }
+
+      const hasModifier = e.ctrlKey || e.metaKey || e.altKey;
+      const lowerKey = e.key.toLowerCase();
+
+      // Switchable single-key shortcut: 't' / 'T' toggles bottom console
+      if (shortcutsEnabled && lowerKey === "t" && !hasModifier) {
+        e.preventDefault();
+        if (document.activeElement === expandConsoleBtnRef.current) {
+          pendingConsoleFocusRef.current = "minimize";
+        } else if (document.activeElement === minimizeConsoleBtnRef.current) {
+          pendingConsoleFocusRef.current = "expand";
+        }
+        setConsoleCollapsed((prev) => !prev);
+        return;
+      }
+
+      if (!ordered.length) return;
+
+      // Preserve native activation on interactive buttons and links (e.g. Space)
+      if (
         targetEl instanceof HTMLButtonElement ||
         targetEl instanceof HTMLAnchorElement ||
         Boolean(targetEl?.closest?.("button, a, [role='button'], [role='link']"))
@@ -216,10 +214,10 @@ export function PersonTimeline({
       } else if (e.key === "End") {
         e.preventDefault();
         moveTo(ordered.length - 1);
-      } else if (e.key.toLowerCase() === "r") {
+      } else if (shortcutsEnabled && !hasModifier && lowerKey === "r") {
         e.preventDefault();
         setDirection((prev) => (prev === "forward" ? "backward" : "forward"));
-      } else if (e.key.toLowerCase() === "v") {
+      } else if (shortcutsEnabled && !hasModifier && lowerKey === "v") {
         const ev = ordered[safeIndex];
         const vCount = (ev?.media || []).filter(
           (m) => m.kind === "video" || m.kind.toLowerCase().includes("video") || Boolean((m as { embedUrl?: string }).embedUrl)
@@ -229,22 +227,20 @@ export function PersonTimeline({
           setMediaInitialMode("video");
           setMediaOpen(true);
         }
-      } else if (e.key.toLowerCase() === "q") {
+      } else if (shortcutsEnabled && !hasModifier && lowerKey === "q") {
         const ev = ordered[safeIndex];
         if (ev?.quotes && ev.quotes.length > 0) {
           e.preventDefault();
           setMediaInitialMode("quotes");
           setMediaOpen(true);
         }
-      } else if (e.key === "?") {
+      } else if (shortcutsEnabled && !hasModifier && e.key === "?") {
         e.preventDefault();
         setShowHelp((prev) => !prev);
       }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [ordered, safeIndex, direction, moveTo]);
+    },
+    [ordered, safeIndex, direction, moveTo, shortcutsEnabled]
+  );
 
   const event = ordered[safeIndex];
 
@@ -334,6 +330,9 @@ export function PersonTimeline({
 
   return (
     <section
+      ref={timelineRef}
+      tabIndex={-1}
+      onKeyDown={handleTimelineKeyDown}
       className="person-time-machine"
       aria-label={`${person.name} chronological timeline`}
     >
@@ -351,6 +350,16 @@ export function PersonTimeline({
           <b>{person.name}</b>
         </div>
         <div className="status-right-tools">
+          <button
+            type="button"
+            className="keyboard-help-btn"
+            onClick={() => setShortcutsEnabled((prev) => !prev)}
+            aria-pressed={shortcutsEnabled}
+            aria-label={shortcutsEnabled ? "Disable single-key shortcuts" : "Enable single-key shortcuts"}
+            title="Toggle single-key keyboard shortcuts (T, M, R, V, Q)"
+          >
+            <span>Shortcuts: {shortcutsEnabled ? "On" : "Off"}</span>
+          </button>
           <button
             type="button"
             className="keyboard-help-btn"
@@ -393,6 +402,7 @@ export function PersonTimeline({
           progress={progress}
           collapsed={mapCollapsed}
           onCollapseChange={setMapCollapsed}
+          enableHotkey={shortcutsEnabled}
         />
 
         {/* Scrollable Right Chronology Column */}

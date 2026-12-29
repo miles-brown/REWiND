@@ -96,10 +96,10 @@ export function CollapsibleMapRail({
     }
   }, [isCollapsed]);
 
-  // Global keyboard shortcut: 'm' or 'M' toggles map rail
-  useEffect(() => {
-    if (!enableHotkey) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
+  // Component-scoped keyboard shortcut: 'm' or 'M' toggles map rail when focused inside rail (WCAG 2.1.4)
+  const handleRailKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLElement>) => {
+      if (!enableHotkey) return;
       if (
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement ||
@@ -108,19 +108,16 @@ export function CollapsibleMapRail({
       ) {
         return;
       }
-      if (e.key === "m" || e.key === "M") {
-        if (!e.ctrlKey && !e.metaKey && !e.altKey) {
-          e.preventDefault();
-          if (railRef.current?.contains(document.activeElement)) {
-            pendingFocusRef.current = isCollapsed ? "collapse" : "expand";
-          }
-          toggleCollapse();
+      if ((e.key === "m" || e.key === "M") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        if (railRef.current?.contains(document.activeElement)) {
+          pendingFocusRef.current = isCollapsed ? "collapse" : "expand";
         }
+        toggleCollapse();
       }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [enableHotkey, isCollapsed, toggleCollapse]);
+    },
+    [enableHotkey, isCollapsed, toggleCollapse]
+  );
 
   const activePoint = isVenueMode ? currentVenue : currentEvent;
   const activeCity = activePoint?.city || "Worldwide";
@@ -132,6 +129,8 @@ export function CollapsibleMapRail({
     <aside
       ref={railRef}
       id="geospatial-workstation-rail"
+      tabIndex={-1}
+      onKeyDown={handleRailKeyDown}
       className={`workstation-map-rail transition-all duration-300 ease-in-out ${
         isCollapsed ? "is-collapsed" : "is-expanded"
       } ${isMapFullscreen ? "has-expanded-map" : ""} ${className}`}
@@ -153,8 +152,8 @@ export function CollapsibleMapRail({
             <span className="sr-only">Expand Map</span>
           </button>
 
-          <div className="rail-minimized-indicators" aria-hidden="true">
-            <Compass size={16} className="compass-icon text-sky-400" />
+          <div className="rail-minimized-indicators">
+            <Compass size={16} className="compass-icon text-sky-400" aria-hidden="true" />
             <div className="vertical-label">
               <span>{activeCity}</span>
               {activeLat && activeLng && (

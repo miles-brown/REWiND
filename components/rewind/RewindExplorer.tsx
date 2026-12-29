@@ -54,6 +54,8 @@ export function RewindExplorer({
   const [direction, setDirection] = useState<"forward" | "backward">("forward");
   const [citeOpen, setCiteOpen] = useState(false);
   const [consoleCollapsed, setConsoleCollapsed] = useState(false);
+  const [shortcutsEnabled, setShortcutsEnabled] = useState(true);
+  const workspaceRef = useRef<HTMLElement | null>(null);
   const expandConsoleBtnRef = useRef<HTMLButtonElement | null>(null);
   const minimizeConsoleBtnRef = useRef<HTMLButtonElement | null>(null);
   const pendingConsoleFocusRef = useRef<"expand" | "minimize" | null>(null);
@@ -70,30 +72,27 @@ export function RewindExplorer({
     }
   }, [consoleCollapsed]);
 
-  // Global hotkey: 't' toggles bottom console
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement ||
-        e.target instanceof HTMLSelectElement ||
-        (e.target as HTMLElement | null)?.isContentEditable
-      ) {
-        return;
+  // Component-scoped keyboard shortcut: 't' / 'T' toggles bottom console when focused & enabled (WCAG 2.1.4)
+  const handleWorkspaceKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (!shortcutsEnabled) return;
+    if (
+      e.target instanceof HTMLInputElement ||
+      e.target instanceof HTMLTextAreaElement ||
+      e.target instanceof HTMLSelectElement ||
+      (e.target as HTMLElement | null)?.isContentEditable
+    ) {
+      return;
+    }
+    if ((e.key === "t" || e.key === "T") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      if (document.activeElement === expandConsoleBtnRef.current) {
+        pendingConsoleFocusRef.current = "minimize";
+      } else if (document.activeElement === minimizeConsoleBtnRef.current) {
+        pendingConsoleFocusRef.current = "expand";
       }
-      if ((e.key === "t" || e.key === "T") && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        e.preventDefault();
-        if (document.activeElement === expandConsoleBtnRef.current) {
-          pendingConsoleFocusRef.current = "minimize";
-        } else if (document.activeElement === minimizeConsoleBtnRef.current) {
-          pendingConsoleFocusRef.current = "expand";
-        }
-        setConsoleCollapsed((prev) => !prev);
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
+      setConsoleCollapsed((prev) => !prev);
+    }
+  };
 
   const resetFilters = () => {
     setType(DEFAULT_EXPLORER_TYPE);
@@ -194,7 +193,13 @@ export function RewindExplorer({
   };
 
   return (
-    <section className="rewind-workspace" aria-label="Interactive Rewind explorer">
+    <section
+      ref={workspaceRef}
+      tabIndex={-1}
+      onKeyDown={handleWorkspaceKeyDown}
+      className="rewind-workspace"
+      aria-label="Interactive Rewind explorer"
+    >
       {/* Live Region for Screen Readers: announces filter updates and timeline playback status */}
       <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
         {hasEvents && event
@@ -255,6 +260,15 @@ export function RewindExplorer({
             title="Reset filters"
           >
             <RotateCcw size={15} />
+          </button>
+          <button
+            type="button"
+            onClick={() => setShortcutsEnabled((prev) => !prev)}
+            aria-pressed={shortcutsEnabled}
+            aria-label={shortcutsEnabled ? "Disable single-key shortcuts" : "Enable single-key shortcuts"}
+            title="Toggle single-key keyboard shortcut (T)"
+          >
+            Shortcuts: {shortcutsEnabled ? "On" : "Off"}
           </button>
         </div>
         <div className="record-count">

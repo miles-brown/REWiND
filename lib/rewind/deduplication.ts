@@ -33,6 +33,9 @@ export interface CandidateEventInput {
   country: string;
   eventType?: string;
   timeOfDay?: "morning" | "afternoon" | "evening" | "night" | "all-day";
+  localStartTime?: string | null;
+  utcStartTime?: string | null;
+  utcOffsetSeconds?: number | null;
   sourceIds?: string[];
   participants?: Array<{
     personId: string;
@@ -85,8 +88,9 @@ const CLASSIFICATION_PRIORITY: Record<DeduplicationClassification, number> = {
 
 function normalizeText(value?: string | null): string {
   return (value || "")
+    .normalize("NFKC")
     .toLowerCase()
-    .replace(/[^\w\s]/g, " ")
+    .replace(/[^\p{L}\p{M}\p{N}\s]+/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -130,27 +134,191 @@ function hasConflictingVenues(existingVenue?: string | null, candidateVenue?: st
 }
 
 const EXPLICIT_TZ_RE = /(?:Z|[+-]\d{2}:?\d{2})$/i;
+const TIME_ONLY_RE = /^(\d{2}):(\d{2})(?::(\d{2}))?(?:Z)?$/i;
+const CLOCK_IN_STR_RE = /(?:^|T)(\d{2}):(\d{2})(?::(\d{2}))?/;
+const CALENDAR_DAY_RE = /^(\d{4})-(\d{2})-(\d{2})/;
 
-function hasConflictingStartTimes(existingStartDate: string, candidateStartDate: string): boolean {
-  const existingHasTime = existingStartDate.includes("T");
-  const candidateHasTime = candidateStartDate.includes("T");
-  if (!existingHasTime || !candidateHasTime) {
-    return false;
-  }
+type TimePeriod = "morning" | "afternoon" | "evening" | "night";
 
-  const existingHasTz = EXPLICIT_TZ_RE.test(existingStartDate.trim());
-  const candidateHasTz = EXPLICIT_TZ_RE.test(candidateStartDate.trim());
-  if (existingHasTz && candidateHasTz) {
-    const existingMs = Date.parse(existingStartDate);
-    const candidateMs = Date.parse(candidateStartDate);
-    if (Number.isFinite(existingMs) && Number.isFinite(candidateMs)) {
-      return existingMs !== candidateMs;
+interface ResolvedEventTime {
+  calendarDay: string;
+  utcMs: number | null;
+  localClockMinutes: number | null;
+  timePeriod: TimePeriod | null;
+  rawLabel: string;
+}
+
+function clockMinutesToTimePeriod(minutes: number): TimePeriod {
+  if (minutes >= 300 && minutes < 720) return "morning";
+  if (minutes >= 720 && minutes < 1020) return "afternoon";
+  if (minutes >= 1020 && minutes < 1260) return "evening";
+  return "night";
+}
+
+function extractClockMinutes(raw?: string | null): number | null {
+  if (!raw || typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  const match = trimmed.match(CLOCK_IN_STR_RE);
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours > 23 || minutes > 59) return null;
+  return hours * 60 + minutes;
+}
+
+function parseUtcInstantMs(
+  calendarDay: string,
+  utcStartTime?: string | null,
+  startDate?: string | null,
+  localStartTime?: string | null,
+  utcOffsetSeconds?: number | null
+): number | null {
+  if (utcStartTime && typeof utcStartTime === "string") {
+    const trimmed = utcStartTime.trim();
+    if (trimmed) {
+      if (trimmed.includes("T")) {
+        const candidateIso = EXPLICIT_TZ_RE.test(trimmed) ? trimmed : `${trimmed}Z`;
+        const ms = Date.parse(candidateIso);
+        if (Number.isFinite(ms)) return ms;
+      } else {
+        const tMatch = trimmed.match(TIME_ONLY_RE);
+        if (tMatch && CALENDAR_DAY_RE.test(calendarDay)) {
+          const hh = tMatch[1];
+          const mm = tMatch[2];
+          const ss = tMatch[3] || "00";
+          const ms = Date.parse(`${calendarDay}T${hh}:${mm}:${ss}Z`);
+          if (Number.isFinite(ms)) return ms;
+        }
+      }
     }
   }
 
-  const existingClock = existingStartDate.slice(11, 16);
-  const candidateClock = candidateStartDate.slice(11, 16);
-  return Boolean(existingClock && candidateClock && existingClock !== candidateClock);
+  if (startDate && typeof startDate === "string") {
+    const trimmed = startDate.trim();
+    if (trimmed.includes("T") && EXPLICIT_TZ_RE.test(trimmed)) {
+      const ms = Date.parse(trimmed);
+      if (Number.isFinite(ms)) return ms;
+    }
+  }
+
+  if (
+    typeof utcOffsetSeconds === "number" &&
+    Number.isFinite(utcOffsetSeconds) &&
+    CALENDAR_DAY_RE.test(calendarDay)
+  ) {
+    const timeSource = localStartTime || (startDate?.includes("T") ? startDate : null);
+    const tMatch = timeSource?.trim().match(CLOCK_IN_STR_RE);
+    const dayMatch = calendarDay.match(CALENDAR_DAY_RE);
+    if (tMatch && dayMatch) {
+      const hours = Number(tMatch[1]);
+      const minutes = Number(tMatch[2]);
+      const seconds = tMatch[3] ? Number(tMatch[3]) : 0;
+      if (hours <= 23 && minutes <= 59 && seconds <= 59) {
+        const utcGuess = Date.UTC(
+          Number(dayMatch[1]),
+          Number(dayMatch[2]) - 1,
+          Number(dayMatch[3]),
+          hours,
+          minutes,
+          seconds
+        );
+        return utcGuess - utcOffsetSeconds * 1000;
+      }
+    }
+  }
+
+  return null;
+}
+
+function resolveLocalClockMinutes(
+  utcMs: number | null,
+  startDate?: string | null,
+  localStartTime?: string | null,
+  utcOffsetSeconds?: number | null
+): number | null {
+  if (localStartTime && typeof localStartTime === "string") {
+    const trimmed = localStartTime.trim();
+    if (trimmed && !/Z$/i.test(trimmed)) {
+      const mins = extractClockMinutes(trimmed);
+      if (mins !== null) return mins;
+    }
+  }
+
+  if (startDate && typeof startDate === "string") {
+    const trimmed = startDate.trim();
+    if (trimmed.includes("T") && !/Z$/i.test(trimmed)) {
+      const mins = extractClockMinutes(trimmed);
+      if (mins !== null) return mins;
+    }
+  }
+
+  if (utcMs !== null && typeof utcOffsetSeconds === "number" && Number.isFinite(utcOffsetSeconds)) {
+    const localDate = new Date(utcMs + utcOffsetSeconds * 1000);
+    return localDate.getUTCHours() * 60 + localDate.getUTCMinutes();
+  }
+
+  return null;
+}
+
+function resolveEventTime(input: {
+  startDate: string;
+  localStartTime?: string | null;
+  utcStartTime?: string | null;
+  utcOffsetSeconds?: number | null;
+  timeOfDay?: "morning" | "afternoon" | "evening" | "night" | "all-day";
+}): ResolvedEventTime {
+  const calendarDay = (input.startDate || "").trim().slice(0, 10);
+  const utcMs = parseUtcInstantMs(
+    calendarDay,
+    input.utcStartTime,
+    input.startDate,
+    input.localStartTime,
+    input.utcOffsetSeconds
+  );
+  const localClockMinutes = resolveLocalClockMinutes(
+    utcMs,
+    input.startDate,
+    input.localStartTime,
+    input.utcOffsetSeconds
+  );
+  const timePeriod: TimePeriod | null =
+    localClockMinutes !== null
+      ? clockMinutesToTimePeriod(localClockMinutes)
+      : input.timeOfDay && input.timeOfDay !== "all-day"
+        ? input.timeOfDay
+        : null;
+
+  const rawLabel =
+    input.utcStartTime?.trim() ||
+    input.localStartTime?.trim() ||
+    (input.timeOfDay && input.timeOfDay !== "all-day" ? input.timeOfDay : input.startDate);
+
+  return {
+    calendarDay,
+    utcMs,
+    localClockMinutes,
+    timePeriod,
+    rawLabel,
+  };
+}
+
+function hasConflictingStartTimes(
+  existingTime: ResolvedEventTime,
+  candidateTime: ResolvedEventTime
+): boolean {
+  if (existingTime.utcMs !== null && candidateTime.utcMs !== null) {
+    return existingTime.utcMs !== candidateTime.utcMs;
+  }
+
+  if (existingTime.localClockMinutes !== null && candidateTime.localClockMinutes !== null) {
+    return existingTime.localClockMinutes !== candidateTime.localClockMinutes;
+  }
+
+  if (existingTime.timePeriod !== null && candidateTime.timePeriod !== null) {
+    return existingTime.timePeriod !== candidateTime.timePeriod;
+  }
+
+  return false;
 }
 
 function candidateHasParticipantIdentifiers(candidate: CandidateEventInput): boolean {
@@ -207,8 +375,16 @@ function isBetterAssessment(candidate: VerificationAssessment, current: Verifica
  * Token similarity using Jaccard coefficient over alphanumeric word tokens.
  */
 export function calculateTokenSimilarity(strA: string, strB: string): number {
-  const setA = new Set(strA.toLowerCase().split(/\W+/).filter(Boolean));
-  const setB = new Set(strB.toLowerCase().split(/\W+/).filter(Boolean));
+  const tokenize = (value: string) =>
+    new Set(
+      value
+        .normalize("NFKC")
+        .toLowerCase()
+        .split(/[^\p{L}\p{M}\p{N}]+/u)
+        .filter(Boolean)
+    );
+  const setA = tokenize(strA);
+  const setB = tokenize(strB);
 
   if (setA.size === 0 || setB.size === 0) return 0;
 
@@ -289,16 +465,27 @@ export function evaluateCandidateDuplicateOrStub(
   candidate: CandidateEventInput,
   existingEvents: EventRecord[]
 ): VerificationAssessment {
-  const candidateDay = candidate.startDate.slice(0, 10);
+  const candidateTime = resolveEventTime(candidate);
+  const candidateDay = candidateTime.calendarDay;
   const candCityNorm = normalizeText(candidate.city);
   const filterByParticipant = candidateHasParticipantIdentifiers(candidate);
 
-  // Scope date-collision check to the candidate's participant(s) when identifiers are supplied
-  const sameDayEvents = existingEvents.filter(
-    (e) =>
-      e.startDate.slice(0, 10) === candidateDay &&
-      (!filterByParticipant || hasParticipantOverlap(candidate, e))
-  );
+  // Scope date-collision check to the candidate's participant(s) and include same UTC instants across midnight/timezone boundaries
+  const sameDayEvents = existingEvents.filter((e) => {
+    if (filterByParticipant && !hasParticipantOverlap(candidate, e)) {
+      return false;
+    }
+    const existingTime = resolveEventTime(e);
+    const sameCalendarDay =
+      existingTime.calendarDay.length === 10 &&
+      candidateDay.length === 10 &&
+      existingTime.calendarDay === candidateDay;
+    const sameUtcInstant =
+      existingTime.utcMs !== null &&
+      candidateTime.utcMs !== null &&
+      existingTime.utcMs === candidateTime.utcMs;
+    return sameCalendarDay || sameUtcInstant;
+  });
 
   if (sameDayEvents.length === 0) {
     return {
@@ -388,8 +575,9 @@ export function evaluateCandidateDuplicateOrStub(
         : "Participant rosters appear distinct on this date.",
     });
 
-    // 5. Temporal Session Disambiguation (timezone-aware instant comparison for full timestamps)
-    const hasDifferentTimes = hasConflictingStartTimes(existing.startDate, candidate.startDate);
+    // 5. Temporal Session Disambiguation (UTC instants, separate local/UTC time fields, and timeOfDay fallback)
+    const existingTime = resolveEventTime(existing);
+    const hasDifferentTimes = hasConflictingStartTimes(existingTime, candidateTime);
     const sessionScore = !hasDifferentTimes && !hasDifferentVenues ? 0.15 : 0;
 
     signals.push({
@@ -398,7 +586,7 @@ export function evaluateCandidateDuplicateOrStub(
       score: sessionScore,
       passed: !hasDifferentTimes,
       rationale: hasDifferentTimes
-        ? `Start times indicate distinct sessions (${existing.startDate} vs ${candidate.startDate}).`
+        ? `Start times or session periods indicate distinct sessions (${existingTime.rawLabel} vs ${candidateTime.rawLabel}).`
         : "No conflicting session start times detected.",
     });
 

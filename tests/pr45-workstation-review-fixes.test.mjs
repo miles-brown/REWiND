@@ -67,6 +67,13 @@ test("CollapsibleMapRail keeps MapGraphic mounted, preserves focus, and elevates
   assert.match(rail, /collapseBtnRef/);
   assert.match(rail, /pendingFocusRef/);
   assert.doesNotMatch(rail, /radar-pulse-dot/);
+  // Finding 1: Collapsed city/latitude exposed to screen readers; only decorative Compass is aria-hidden
+  assert.match(rail, /<div className="rail-minimized-indicators">/);
+  assert.doesNotMatch(rail, /className="rail-minimized-indicators"\s+aria-hidden="true"/);
+  assert.match(rail, /<Compass[^>]*aria-hidden="true"/);
+  // Finding 2: Component-scoped shortcut handler (WCAG 2.1.4)
+  assert.doesNotMatch(rail, /window\.addEventListener\("keydown"/);
+  assert.match(rail, /onKeyDown=\{handleRailKeyDown\}/);
 
   // onCollapseChange must not be invoked inside a setState updater callback
   const toggleFnMatch = rail.match(/const toggleCollapse = useCallback\(([\s\S]*?)\n  \},/);
@@ -78,7 +85,7 @@ test("PersonTimeline delegates M to CollapsibleMapRail, lets Space activate butt
   const timeline = read("components/rewind/PersonTimeline.tsx");
 
   assert.doesNotMatch(timeline, /e\.key === "m" \|\| e\.key === "M"/);
-  assert.match(timeline, /e\.key === "t" \|\| e\.key === "T"/);
+  assert.match(timeline, /lowerKey === "t"/);
   assert.match(timeline, /isContentEditable/);
   assert.match(timeline, /targetEl instanceof HTMLButtonElement/);
   assert.match(timeline, /closest\?\.\("button, a, \[role='button'\], \[role='link'\]"\)/);
@@ -87,6 +94,11 @@ test("PersonTimeline delegates M to CollapsibleMapRail, lets Space activate butt
   assert.match(timeline, /expandConsoleBtnRef/);
   assert.match(timeline, /minimizeConsoleBtnRef/);
   assert.match(timeline, /pendingConsoleFocusRef/);
+  // Finding 2: Component-scoped & switchable single-key shortcuts (WCAG 2.1.4)
+  assert.doesNotMatch(timeline, /window\.addEventListener\("keydown"/);
+  assert.match(timeline, /onKeyDown=\{handleTimelineKeyDown\}/);
+  assert.match(timeline, /aria-pressed=\{shortcutsEnabled\}/);
+  assert.match(timeline, /enableHotkey=\{shortcutsEnabled\}/);
 });
 
 test("RewindExplorer shows 0 / 0 when empty, supports Hotkey T, and preserves console toggle focus", () => {
@@ -100,6 +112,10 @@ test("RewindExplorer shows 0 / 0 when empty, supports Hotkey T, and preserves co
   assert.match(src, /expandConsoleBtnRef/);
   assert.match(src, /minimizeConsoleBtnRef/);
   assert.match(src, /pendingConsoleFocusRef/);
+  // Finding 2: Component-scoped & switchable single-key shortcuts (WCAG 2.1.4)
+  assert.doesNotMatch(src, /window\.addEventListener\("keydown"/);
+  assert.match(src, /onKeyDown=\{handleWorkspaceKeyDown\}/);
+  assert.match(src, /aria-pressed=\{shortcutsEnabled\}/);
 });
 
 test("globals.css preserves Forensic Obsidian contrast, tablet workstation grid override, and fullscreen stacking escape", () => {
@@ -427,4 +443,186 @@ test("deduplication engine enforces stub completeness bounds, geographic/venue/t
   assert.equal(resB.classification, "exact-duplicate");
   assert.equal(resA.matchedEventId, "evt-morning");
   assert.equal(resB.matchedEventId, "evt-morning");
+});
+
+test("deduplication engine preserves Unicode scripts, resolves cross-date UTC instants, separate time fields, and candidate timeOfDay", async () => {
+  const {
+    calculateTokenSimilarity,
+    evaluateCandidateDuplicateOrStub,
+  } = await vite.ssrLoadModule("/lib/rewind/deduplication.ts");
+
+  const makeEvent = (overrides = {}) => ({
+    id: "evt-base",
+    slug: "evt-base",
+    eventName: "Bilateral Summit Talks",
+    startDate: "2026-06-01",
+    city: "London",
+    country: "United Kingdom",
+    venueName: "Lancaster House",
+    latitude: 51.504,
+    longitude: -0.139,
+    summary: "A".repeat(90),
+    verificationStatus: "verified",
+    confidence: "strong",
+    sourceIds: ["src-1"],
+    participants: [
+      { personId: "p-1", slug: "alice-smith", name: "Alice Smith", association: "head-of-state" },
+    ],
+    ...overrides,
+  });
+
+  // Finding 3: Unicode letters and numbers preserved in titles, cities, and countries
+  assert.equal(calculateTokenSimilarity("東京サミット会議", "東京サミット会議"), 1);
+  assert.equal(calculateTokenSimilarity("פסגת ירושלים 2026", "פסגת ירושלים 2026"), 1);
+  const tokyoEvent = makeEvent({
+    id: "evt-tokyo",
+    eventName: "東京サミット会議",
+    city: "東京",
+    country: "日本",
+    venueName: "官邸",
+    summary: "",
+  });
+  assert.equal(
+    evaluateCandidateDuplicateOrStub(
+      {
+        personSlug: "alice-smith",
+        startDate: "2026-06-01",
+        title: "東京サミット会議",
+        city: "東京",
+        country: "日本",
+        venueName: "官邸",
+      },
+      [tokyoEvent]
+    ).classification,
+    "exact-duplicate"
+  );
+  // Different non-Latin countries must NOT normalize to empty/unknown and falsely match
+  assert.equal(
+    evaluateCandidateDuplicateOrStub(
+      {
+        personSlug: "alice-smith",
+        startDate: "2026-06-01",
+        title: "東京サミット会議",
+        city: "東京",
+        country: "ישראל",
+        venueName: "官邸",
+      },
+      [tokyoEvent]
+    ).classification,
+    "distinct-same-day"
+  );
+
+  // Finding 4: Cross-calendar-date same UTC instant enters collision set
+  const lateUtcEvent = makeEvent({
+    id: "evt-midnight",
+    startDate: "2026-06-01T23:30:00Z",
+  });
+  assert.equal(
+    evaluateCandidateDuplicateOrStub(
+      {
+        personSlug: "alice-smith",
+        startDate: "2026-06-02T01:30:00+02:00",
+        title: "Bilateral Summit Talks",
+        city: "London",
+        country: "United Kingdom",
+        venueName: "Lancaster House",
+      },
+      [lateUtcEvent]
+    ).classification,
+    "exact-duplicate"
+  );
+  // Date-only entries on adjacent calendar days remain independent
+  assert.equal(
+    evaluateCandidateDuplicateOrStub(
+      {
+        personSlug: "alice-smith",
+        startDate: "2026-06-02",
+        title: "Bilateral Summit Talks",
+        city: "London",
+        country: "United Kingdom",
+        venueName: "Lancaster House",
+      },
+      [makeEvent({ startDate: "2026-06-01" })]
+    ).classification,
+    "new-independent-record"
+  );
+
+  // Finding 5: Separate utcStartTime and localStartTime fields disambiguate same-day sessions
+  const utcFieldEvent = makeEvent({
+    id: "evt-utc-field",
+    startDate: "2026-06-01",
+    utcStartTime: "2026-06-01T09:00:00Z",
+  });
+  assert.equal(
+    evaluateCandidateDuplicateOrStub(
+      {
+        personSlug: "alice-smith",
+        startDate: "2026-06-01T15:00:00Z",
+        title: "Bilateral Summit Talks",
+        city: "London",
+        country: "United Kingdom",
+        venueName: "Lancaster House",
+      },
+      [utcFieldEvent]
+    ).classification,
+    "distinct-same-day"
+  );
+  const localFieldEvent = makeEvent({
+    id: "evt-local-field",
+    startDate: "2026-06-01",
+    localStartTime: "09:00",
+  });
+  assert.equal(
+    evaluateCandidateDuplicateOrStub(
+      {
+        personSlug: "alice-smith",
+        startDate: "2026-06-01T15:00",
+        title: "Bilateral Summit Talks",
+        city: "London",
+        country: "United Kingdom",
+        venueName: "Lancaster House",
+      },
+      [localFieldEvent]
+    ).classification,
+    "distinct-same-day"
+  );
+
+  // Finding 6: candidate.timeOfDay conflicts with local session evidence; all-day & omitted stay non-conflicting
+  const morningLocalEvent = makeEvent({
+    id: "evt-morning-local",
+    startDate: "2026-06-01",
+    localStartTime: "09:00",
+  });
+  assert.equal(
+    evaluateCandidateDuplicateOrStub(
+      {
+        personSlug: "alice-smith",
+        startDate: "2026-06-01",
+        timeOfDay: "afternoon",
+        title: "Bilateral Summit Talks",
+        city: "London",
+        country: "United Kingdom",
+        venueName: "Lancaster House",
+      },
+      [morningLocalEvent]
+    ).classification,
+    "distinct-same-day"
+  );
+  for (const nonConflicting of ["morning", "all-day", undefined]) {
+    assert.equal(
+      evaluateCandidateDuplicateOrStub(
+        {
+          personSlug: "alice-smith",
+          startDate: "2026-06-01",
+          ...(nonConflicting ? { timeOfDay: nonConflicting } : {}),
+          title: "Bilateral Summit Talks",
+          city: "London",
+          country: "United Kingdom",
+          venueName: "Lancaster House",
+        },
+        [morningLocalEvent]
+      ).classification,
+      "exact-duplicate"
+    );
+  }
 });
