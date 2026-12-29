@@ -3506,3 +3506,228 @@ test("CodeRabbit 5081929307, 5082744582, and 5081929316: occurrence marker prese
     false
   );
 });
+
+test("merge matcher preserves Unicode participant and city names and blocks disjoint Cyrillic participants", async () => {
+  const verifMod = await vite.ssrLoadModule("/lib/ingestion/source-verification.ts");
+  const dedupMod = await vite.ssrLoadModule("/lib/ingestion/deduplicate.ts");
+  const { getRelationalStore } = await vite.ssrLoadModule("/lib/db/client.ts");
+
+  const baseTargetEvent = {
+    id: "evt-unicode-merge-target",
+    title: "Встреча по безопасности G7",
+    summary: "Официальные переговоры по безопасности в Киеве",
+    startDate: "2024-06-15",
+    eventType: "meeting",
+    subvenue: null,
+  };
+  const baseCandidate = {
+    suggestedTitle: "Встреча по безопасности G7",
+    suggestedDate: "2024-06-15",
+    suggestedPlace: "Киев, Украина",
+    duplicateMatchId: null,
+    duplicateSimilarity: null,
+  };
+  const baseData = {
+    title: "Встреча по безопасности G7",
+    summary: "Официальные переговоры по безопасности в Киеве",
+    startDate: "2024-06-15",
+    eventType: "meeting",
+    city: "Киев",
+    country: "Ukraine",
+  };
+
+  // 1. Disjoint unresolved Cyrillic participants must block verification in both strict and non-strict modes
+  //    via candidateParticipants, data.participants, and suggestedParticipants.
+  for (const strictAutoPromotion of [false, true]) {
+    assert.equal(
+      verifMod.candidateDescribesTargetEvent({
+        candidate: baseCandidate,
+        data: baseData,
+        targetEvent: baseTargetEvent,
+        targetCity: "Киев",
+        targetCountry: "Ukraine",
+        candidateParticipants: [{ personId: null, name: "Владимир Зеленский" }],
+        targetParticipants: [{ personId: null, name: "Алексей Иванов" }],
+        strictAutoPromotion,
+      }),
+      false,
+      `Disjoint Cyrillic candidateParticipants must block (strict=${strictAutoPromotion})`
+    );
+    assert.equal(
+      verifMod.candidateDescribesTargetEvent({
+        candidate: baseCandidate,
+        data: { ...baseData, participants: [{ name: "Владимир Зеленский" }] },
+        targetEvent: baseTargetEvent,
+        targetCity: "Киев",
+        targetCountry: "Ukraine",
+        targetParticipants: [{ personId: null, name: "Алексей Иванов" }],
+        strictAutoPromotion,
+      }),
+      false,
+      `Disjoint Cyrillic data.participants must block (strict=${strictAutoPromotion})`
+    );
+    assert.equal(
+      verifMod.candidateDescribesTargetEvent({
+        candidate: {
+          ...baseCandidate,
+          suggestedParticipants: JSON.stringify([{ name: "Владимир Зеленский" }]),
+        },
+        data: baseData,
+        targetEvent: baseTargetEvent,
+        targetCity: "Киев",
+        targetCountry: "Ukraine",
+        targetParticipants: [{ personId: null, name: "Алексей Иванов" }],
+        strictAutoPromotion,
+      }),
+      false,
+      `Disjoint Cyrillic suggestedParticipants must block (strict=${strictAutoPromotion})`
+    );
+
+    // 2. Matching unresolved Cyrillic participants (different casing) and Cyrillic city must succeed
+    assert.equal(
+      verifMod.candidateDescribesTargetEvent({
+        candidate: baseCandidate,
+        data: baseData,
+        targetEvent: baseTargetEvent,
+        targetCity: "Киев",
+        targetCountry: "Ukraine",
+        candidateParticipants: [{ personId: null, name: "Владимир Зеленский" }],
+        targetParticipants: [{ personId: null, name: "ВЛАДИМИР ЗЕЛЕНСКИЙ" }],
+        strictAutoPromotion,
+      }),
+      true,
+      `Matching Cyrillic participant and city must succeed (strict=${strictAutoPromotion})`
+    );
+  }
+
+  // 3. Disjoint Cyrillic cities must block candidateDescribesTargetEvent and trigger hasHardEventIdentityConflict
+  assert.equal(
+    verifMod.candidateDescribesTargetEvent({
+      candidate: { ...baseCandidate, suggestedPlace: "Москва, Россия" },
+      data: { ...baseData, city: "Москва", country: "Ukraine" },
+      targetEvent: baseTargetEvent,
+      targetCity: "Киев",
+      targetCountry: "Ukraine",
+      candidateParticipants: [{ personId: null, name: "Владимир Зеленский" }],
+      targetParticipants: [{ personId: null, name: "Владимир Зеленский" }],
+      strictAutoPromotion: false,
+    }),
+    false,
+    "Disjoint Cyrillic cities must block candidateDescribesTargetEvent"
+  );
+  assert.equal(
+    verifMod.hasHardEventIdentityConflict({
+      candidate: { ...baseCandidate, suggestedPlace: "Москва, Россия" },
+      data: { ...baseData, city: "Москва", country: "Ukraine" },
+      targetEvent: baseTargetEvent,
+      targetCity: "Киев",
+      targetCountry: "Ukraine",
+    }),
+    true,
+    "Disjoint Cyrillic cities must trigger hasHardEventIdentityConflict"
+  );
+
+  // 4. Disjoint unresolved Hebrew participants must also block verification
+  assert.equal(
+    verifMod.candidateDescribesTargetEvent({
+      candidate: {
+        suggestedTitle: "ישיבת ביטחון",
+        suggestedDate: "2024-06-15",
+        suggestedPlace: "ירושלים, ישראל",
+      },
+      data: {
+        title: "ישיבת ביטחון",
+        summary: "פגישה רשמית בירושלים",
+        startDate: "2024-06-15",
+        eventType: "meeting",
+        city: "ירושלים",
+        country: "Israel",
+      },
+      targetEvent: {
+        id: "evt-unicode-hebrew-target",
+        title: "ישיבת ביטחון",
+        summary: "פגישה רשמית בירושלים",
+        startDate: "2024-06-15",
+        eventType: "meeting",
+      },
+      targetCity: "ירושלים",
+      targetCountry: "Israel",
+      candidateParticipants: [{ personId: null, name: "בנימין נתניהו" }],
+      targetParticipants: [{ personId: null, name: "יאיר לפיד" }],
+      strictAutoPromotion: false,
+    }),
+    false,
+    "Disjoint Hebrew participants must block candidateDescribesTargetEvent"
+  );
+
+  // 5. findDuplicateEvent must merge matching unresolved Cyrillic participants and refuse disjoint ones
+  const store = getRelationalStore();
+  const testPlaceId = "plc-unicode-dedup-test";
+  const testEventId = "evt-unicode-dedup-test";
+  const addedPlace = {
+    id: testPlaceId,
+    slug: testPlaceId,
+    city: "Киев",
+    country: "Ukraine",
+    venue: "Мариинский дворец",
+    latitude: 50.4483,
+    longitude: 30.5375,
+  };
+  const addedEvent = {
+    id: testEventId,
+    slug: testEventId,
+    parentId: null,
+    eventType: "meeting",
+    title: "Встреча по безопасности G7",
+    summary: "Официальные переговоры по безопасности в Киеве",
+    description: null,
+    startDate: "2024-06-15",
+    endDate: null,
+    temporalPrecision: "exact-day",
+    placeId: testPlaceId,
+    subvenue: null,
+    latitude: 50.4483,
+    longitude: 30.5375,
+    verificationStatus: "provisional",
+    publicationStatus: "published",
+    confidenceScore: 0.6,
+    sourceIds: [],
+    participants: [{ personId: undefined, name: "Алексей Иванов" }],
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  };
+
+  store.places.push(addedPlace);
+  store.events.push(addedEvent);
+  try {
+    const disjointMatch = dedupMod.findDuplicateEvent({
+      title: "Встреча по безопасности G7",
+      summary: "Официальные переговоры по безопасности в Киеве",
+      startDate: "2024-06-15",
+      eventType: "meeting",
+      city: "Киев",
+      country: "Ukraine",
+      venue: "Мариинский дворец",
+      participants: [{ name: "Владимир Зеленский" }],
+    });
+    assert.equal(disjointMatch.isDuplicate, false, "Disjoint Cyrillic participants must not dedup-merge");
+
+    const matchingResult = dedupMod.findDuplicateEvent({
+      title: "Встреча по безопасности G7",
+      summary: "Официальные переговоры по безопасности в Киеве",
+      startDate: "2024-06-15",
+      eventType: "meeting",
+      city: "Киев",
+      country: "Ukraine",
+      venue: "Мариинский дворец",
+      participants: [{ name: "АЛЕКСЕЙ ИВАНОВ" }],
+    });
+    assert.equal(matchingResult.isDuplicate, true, "Matching Cyrillic participants must dedup-merge");
+    assert.equal(matchingResult.matchedEventId, testEventId);
+  } finally {
+    const eventIdx = store.events.findIndex((e) => e.id === testEventId);
+    if (eventIdx !== -1) store.events.splice(eventIdx, 1);
+    const placeIdx = store.places.findIndex((p) => p.id === testPlaceId);
+    if (placeIdx !== -1) store.places.splice(placeIdx, 1);
+  }
+});

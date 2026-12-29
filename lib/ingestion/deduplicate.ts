@@ -17,7 +17,21 @@ interface ParticipantIdentity {
 }
 
 function normalizeParticipantName(name: string): string {
-  return name.toLowerCase().replace(/[^\w\s]/g, "").trim();
+  return name
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\p{M}\s]/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function normalizeCityName(city?: string | null): string {
+  return (city || "")
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\p{M}\s]/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function participantsOverlap(
@@ -71,7 +85,7 @@ export function findDuplicateEvent(
 ): DeduplicationMatch {
   const store = getRelationalStore();
   const candidateDate = candidate.startDate.slice(0, 10);
-  const candCity = candidate.city.toLowerCase().replace(/[^\w\s]/g, "").trim();
+  const candCity = normalizeCityName(candidate.city);
   const candidateParticipants = (candidate.participants || []).map((participant) => {
     const normalizedName = normalizeParticipantName(participant.name);
     return {
@@ -95,7 +109,7 @@ export function findDuplicateEvent(
   for (const existing of store.events) {
     const existingDate = existing.startDate.slice(0, 10);
     const existingPlace = store.places.find((p) => p.id === existing.placeId);
-    const existingCity = existingPlace?.city.toLowerCase().replace(/[^\w\s]/g, "").trim() || "";
+    const existingCity = normalizeCityName(existingPlace?.city);
 
     // 1. Date match (required base prerequisite)
     if (existingDate !== candidateDate) continue;
@@ -209,7 +223,7 @@ export async function findDuplicateEventAsync(
   }
 
   const candidateDate = candidate.startDate.slice(0, 10);
-  const candCity = candidate.city.toLowerCase().replace(/[^\w\s]/g, "").trim();
+  const candCity = normalizeCityName(candidate.city);
   const candidatePlaceId =
     preResolvedCandidatePlaceId !== undefined
       ? preResolvedCandidatePlaceId
@@ -320,7 +334,7 @@ export async function findDuplicateEventAsync(
   for (const existing of matchingDateEvents) {
     const existingDate = existing.startDate.slice(0, 10);
     const existingPlaceObj = placeMap.get(existing.placeId || "");
-    const existingCity = (existingPlaceObj?.city || "").toLowerCase().replace(/[^\w\s]/g, "").trim();
+    const existingCity = normalizeCityName(existingPlaceObj?.city);
 
     if (existingDate !== candidateDate) continue;
     const dateScore = 0.30;

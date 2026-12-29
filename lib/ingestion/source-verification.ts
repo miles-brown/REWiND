@@ -399,13 +399,23 @@ export async function fetchSourceLocator(
 const GENERIC_EVENT_TYPES = new Set(["", "historical-action", "event"]);
 
 function normalizeCandidateMatchCity(city?: string | null): string {
-  const cleaned = (city || "").toLowerCase().replace(/[^\w\s]/g, "").trim();
+  const cleaned = (city || "")
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\p{M}\s]/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
   if (!cleaned || cleaned === "unknown" || cleaned === "unknown city") return "";
   return cleaned;
 }
 
 function normalizeCandidateParticipantName(name?: string | null): string {
-  return (name || "").toLowerCase().replace(/[^\w\s]/g, "").trim();
+  return (name || "")
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\p{M}\s]/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function extractCandidateCity(data: Record<string, unknown>, suggestedPlace?: string | null): string {
@@ -439,7 +449,12 @@ function normalizeMatchCountry(raw?: string | null): string {
 }
 
 function normalizeSpecificVenue(raw?: string | null, cityNorm?: string): string {
-  const cleaned = (raw || "").toLowerCase().replace(/[^\w\s]/g, " ").replace(/\s+/g, " ").trim();
+  const cleaned = (raw || "")
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\p{M}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
   if (
     !cleaned ||
     cleaned === "unknown" ||
@@ -457,8 +472,9 @@ const GENERIC_SUBVENUE_PLACEHOLDERS = new Set(["", "unknown", "unspecified", "ge
 
 function normalizeSubvenueValue(raw?: string | null): string {
   const norm = (raw || "")
+    .normalize("NFKC")
     .toLowerCase()
-    .replace(/[^\w\s]/g, " ")
+    .replace(/[^\p{L}\p{N}\p{M}\s]/gu, " ")
     .replace(/\s+/g, " ")
     .trim()
     .replace(/^the\s+/, "");
