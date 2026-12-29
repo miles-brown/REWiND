@@ -677,13 +677,33 @@ function updateActiveLegRoute(
  *   a chronological travel itinerary. Suppressing journeys in biographical or comparative timelines
  *   is strictly prohibited.
  */
+export interface MapVenuePoint {
+  id: string;
+  slug: string;
+  name: string;
+  city: string;
+  country: string;
+  address?: string | null;
+  latitude: number;
+  longitude: number;
+  venueType?: string;
+  eventCount?: number;
+}
+
+const EMPTY_EVENTS: EventRecord[] = [];
+const EMPTY_VENUES: MapVenuePoint[] = [];
+
 export interface MapGraphicProps {
-  events: EventRecord[];
+  events?: EventRecord[];
   allEvents?: EventRecord[];
+  venues?: MapVenuePoint[];
+  mode?: "chronology" | "venues";
   currentIndex?: number;
   selected?: string;
   onSelect?: (id: string) => void;
   disableJourneys?: boolean;
+  visible?: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
 }
 
 export function buildMapPinAriaLabel(opts: {
@@ -710,13 +730,19 @@ export function buildMapPinAriaLabel(opts: {
 }
 
 export function MapGraphic({
-  events,
+  events = EMPTY_EVENTS,
   allEvents,
+  venues = EMPTY_VENUES,
+  mode = "chronology",
   currentIndex,
   selected,
   onSelect,
-  disableJourneys = false,
+  disableJourneys: disableJourneysProp = false,
+  visible = true,
+  onExpandedChange,
 }: MapGraphicProps) {
+  const isVenueMode = mode === "venues";
+  const disableJourneys = disableJourneysProp || isVenueMode;
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<MapLibreMap | null>(null);
   const markersRef = useRef<MapLibreMarker[]>([]);
@@ -793,17 +819,47 @@ export function MapGraphic({
     return () => cancelAnimationFrame(handle);
   }, []);
 
-  // All valid points across the subject's entire documented life
-  const points = useMemo(
-    () => (allEvents && allEvents.length > 0 ? allEvents : events).filter((e) => e.latitude != null && e.longitude != null),
-    [allEvents, events]
-  );
+  // Convert static venue catalog entries into catalog-venue points without fabricating dates
+  const venuePoints = useMemo<EventRecord[]>(() => {
+    if (!isVenueMode) return EMPTY_EVENTS;
+    return venues
+      .filter((v) => Number.isFinite(v.latitude) && Number.isFinite(v.longitude))
+      .map((v) => ({
+        id: v.id,
+        slug: v.slug,
+        eventName: v.name,
+        startDate: "",
+        city: v.city,
+        country: v.country,
+        venueName: v.name,
+        address: v.address ?? null,
+        latitude: v.latitude,
+        longitude: v.longitude,
+        summary: v.address
+          ? `${v.name} · ${v.address}, ${v.city}`
+          : `${v.name} situated in ${v.city}, ${v.country}`,
+        verificationStatus: "provisional",
+        confidence: "limited",
+        pointType: "catalog-venue",
+        sourceIds: [],
+        participants: [],
+        ...(v.eventCount != null ? { eventCount: v.eventCount } : {}),
+      }));
+  }, [isVenueMode, venues]);
+
+  // All valid points across the subject's entire documented life (or static venue catalog)
+  const points = useMemo(() => {
+    if (isVenueMode) return venuePoints;
+    return (allEvents && allEvents.length > 0 ? allEvents : events).filter(
+      (e) => e.latitude != null && e.longitude != null
+    );
+  }, [isVenueMode, venuePoints, allEvents, events]);
 
   // Chronological points reached up to the active timeline index
-  const chronologicalPoints = useMemo(
-    () => events.filter((e) => e.latitude != null && e.longitude != null),
-    [events]
-  );
+  const chronologicalPoints = useMemo(() => {
+    if (isVenueMode) return EMPTY_EVENTS;
+    return events.filter((e) => e.latitude != null && e.longitude != null);
+  }, [isVenueMode, events]);
 
   const coords = useMemo(
     () => points.map((e) => ({ ...project(e.latitude!, e.longitude!), e })),
@@ -953,6 +1009,20 @@ export function MapGraphic({
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isExpanded]);
+
+  // Notify parent rail when fullscreen map state changes so stacking context elevates cleanly
+  useEffect(() => {
+    onExpandedChange?.(isExpanded);
+  }, [isExpanded, onExpandedChange]);
+
+  // Resize WebGL canvas whenever a hidden parent container becomes visible again
+  useEffect(() => {
+    if (!visible || !mapLoaded) return;
+    const raf = requestAnimationFrame(() => {
+      mapInstanceRef.current?.resize();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [visible, mapLoaded]);
 
   // Group overlapping points by proximity and venue identity for SVG view
   const clusters = useMemo(() => {
@@ -1837,7 +1907,7 @@ export function MapGraphic({
       role="group"
       aria-label={
         disableJourneys
-          ? `Geospatial map showing ${points.length} documented venue locations`
+          ? `Geospatial map showing ${points.length} documented venues`
           : `Geospatial map showing ${points.length} documented event locations and chronological trajectories`
       }
     >

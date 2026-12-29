@@ -2695,8 +2695,8 @@
       "authority": "canonical",
       "status": "accepted",
       "implementation_status": "verified",
-      "scope": "Forensic Obsidian color palette, WCAG 2.1 AA contrast tokens, 4-quadrant map layout, z-index registry, and page architecture matrix",
-      "reviewed_at": "2026-12-18",
+      "scope": "Forensic Obsidian color palette, WCAG 2.1 AA contrast tokens, 4-quadrant map layout, z-index registry, page architecture matrix, workstation collapsible map rail, and dockable timeline micro-bar",
+      "reviewed_at": "2026-12-29",
       "keywords": [
         "design system",
         "forensic obsidian",
@@ -2705,7 +2705,10 @@
         "z-index",
         "quadrant",
         "viewport",
-        "alignment"
+        "alignment",
+        "workstation",
+        "collapsible map rail",
+        "micro-bar"
       ],
       "governed_by": [
         "GOV-AGT-001"
@@ -2717,13 +2720,19 @@
       ],
       "implemented_by": [
         "app/globals.css",
+        "app/layout.tsx",
         "components/rewind/Shell.tsx",
-        "components/rewind/MapGraphic.tsx"
+        "components/rewind/MapGraphic.tsx",
+        "components/rewind/CollapsibleMapRail.tsx",
+        "components/rewind/PersonTimeline.tsx",
+        "components/rewind/RewindExplorer.tsx",
+        "components/rewind/PlacesExplorer.tsx"
       ],
       "verified_by": [
         "tests/ui-components.test.mjs",
         "tests/roles-and-offices.test.mjs",
-        "tests/docs-integrity.test.mjs"
+        "tests/docs-integrity.test.mjs",
+        "tests/pr45-workstation-review-fixes.test.mjs"
       ],
       "tables": [],
       "routes": [
@@ -2746,6 +2755,11 @@
           "anchor": "5-page-feature-architecture--anti-gimmick-legibility-standard",
           "title": "5. Page Feature Architecture & Anti-Gimmick Legibility Standard",
           "summary": "Editorial legibility rules and canonical page-by-page feature matrix"
+        },
+        {
+          "anchor": "6-workstation-layout-collapsible-map-rail--dockable-timeline-micro-bar",
+          "title": "6. Workstation Layout, Collapsible Map Rail & Dockable Timeline Micro-Bar",
+          "summary": "Persistent WebGL map rail (M hotkey), fullscreen z-index escape, dockable 38px timeline micro-bar (T hotkey), and static venue map mode"
         }
       ],
       "requirements": []
@@ -2934,6 +2948,32 @@
           "title": "5. Final Verification Pipeline Summary",
           "summary": "Exact results of all 6 pre-PR verification gates"
         }
+      ],
+      "requirements": []
+    },
+    {
+      "id": "ING-DED-001",
+      "title": "Deduplication, Stub Resolution & Participant Capacity Standard",
+      "path": "docs/standards/DEDUPLICATION_AND_STUB_RESOLUTION.md",
+      "domain": "ingestion",
+      "authority": "canonical",
+      "status": "accepted",
+      "implementation_status": "verified",
+      "scope": "4-tier non-assuming event deduplication, stub completeness scoring, and separation of official role vs event participation capacity",
+      "reviewed_at": "2026-12-28",
+      "keywords": ["deduplication", "stub resolution", "participant capacity", "same-day events", "association", "completeness"],
+      "governed_by": ["GOV-AGT-001", "ING-PUB-001"],
+      "depends_on": ["EVT-VEN-001", "EVD-STD-001"],
+      "related_to": ["ARC-EV2-001", "PER-BIO-001"],
+      "implemented_by": ["lib/rewind/deduplication.ts", "components/rewind/AddParticipantModal.tsx"],
+      "verified_by": ["tests/pr45-workstation-review-fixes.test.mjs"],
+      "tables": [],
+      "routes": [],
+      "sections": [
+        { "anchor": "1-core-evidentiary-problem-why-simple-deduplication-fails", "title": "1. Core Evidentiary Problem", "summary": "Why binary deduplication causes false merges and stub duplication" },
+        { "anchor": "2-the-4-tier-non-assuming-verification-classification", "title": "2. The 4-Tier Non-Assuming Verification Classification", "summary": "Multi-signal classification into exact duplicate, stub enrichment, distinct same-day, or new record" },
+        { "anchor": "3-stub-completeness-scoring-heuristic", "title": "3. Stub Completeness Scoring Heuristic", "summary": "4-pillar completeness index across summary, venue, sources, and roster" },
+        { "anchor": "4-participant-capacity-vs-official-role-questionnaire", "title": "4. Participant Capacity vs. Official Role Questionnaire", "summary": "Distinguishing official title/office from event capacity and remote attendance mode" }
       ],
       "requirements": []
     }

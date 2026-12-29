@@ -22,9 +22,9 @@ import {
   Search,
   ShieldCheck,
 } from "lucide-react";
-import type { EventRecord, GeographicHierarchyTree, VenueNode } from "@/lib/rewind";
+import type { GeographicHierarchyTree, VenueNode } from "@/lib/rewind";
 import { getCanonicalCitySlug, sanitizePlaceSlug } from "@/lib/rewind/utils";
-import { MapGraphic } from "./MapGraphic";
+import { MapGraphic, type MapVenuePoint } from "./MapGraphic";
 
 export type HierarchyTab = "tree" | "countries" | "cities" | "venues" | "addresses";
 export type SortOption = "events-desc" | "name-asc" | "venues-desc";
@@ -510,30 +510,21 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
     query,
   ]);
 
-  // Transform filtered venues with valid coordinates into map points
-  const mapEvents = useMemo<EventRecord[]>(() => {
-    const list: EventRecord[] = [];
+  // Transform filtered venues with valid coordinates into venue-only map points (no fabricated dates)
+  const mapVenues = useMemo<MapVenuePoint[]>(() => {
+    const list: MapVenuePoint[] = [];
     for (const v of filteredVenues) {
       if (v.latitude != null && v.longitude != null) {
         list.push({
           id: v.id,
           slug: v.slug,
-          eventName: v.name,
-          startDate: "1970-01-01",
+          name: v.name,
           city: v.city,
           country: v.country,
-          venueName: v.name,
           address: v.streetAddress || null,
           latitude: v.latitude,
           longitude: v.longitude,
-          summary: v.streetAddress
-            ? `${v.name} · ${v.streetAddress}, ${v.city}`
-            : `${v.name} situated in ${v.city}, ${v.country}`,
-          verificationStatus: "provisional",
-          confidence: "limited",
-          pointType: "catalog-venue",
-          sourceIds: [],
-          participants: [],
+          venueType: v.venueType,
           ...(v.eventCount != null ? { eventCount: v.eventCount } : {}),
         });
       }
@@ -734,7 +725,7 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
             </div>
           ) : (
             <div className="text-xs font-mono uppercase tracking-wider text-slate-300">
-              Full Venue Map ({mapEvents.length} Mapped Venues)
+              Full Venue Map ({mapVenues.length} Mapped Venues)
             </div>
           )}
 
@@ -948,7 +939,8 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
         >
           <div className="full-map-viewport h-187.5 w-full rounded-xl overflow-hidden border border-white/15 relative">
             <MapGraphic
-              events={mapEvents}
+              mode="venues"
+              venues={mapVenues}
               disableJourneys={true}
               selected={activeSelectedMapVenueId}
               onSelect={(id) => setSelectedMapVenueId(id)}
@@ -1578,7 +1570,7 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
                     Venues Map Tracker
                   </span>
                   <span className="rounded-full bg-sky-950 px-2 py-0.5 text-[11px] font-semibold text-sky-400 border border-sky-800/60">
-                    {mapEvents.length} Located
+                    {mapVenues.length} Located
                   </span>
                 </div>
                 {selectedVenue && (
@@ -1593,7 +1585,8 @@ export function PlacesExplorer({ hierarchy, error }: PlacesExplorerProps) {
               </div>
               <div className="sticky-map-viewport">
                 <MapGraphic
-                  events={mapEvents}
+                  mode="venues"
+                  venues={mapVenues}
                   disableJourneys={true}
                   selected={activeSelectedMapVenueId}
                   onSelect={(id) => {

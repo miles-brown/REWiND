@@ -36,6 +36,7 @@ flowchart TD
     GOV_IDX_001["GOV-IDX-001"]
     GOV_RES_001["GOV-RES-001"]
     GOV_XREF_001["GOV-XREF-001"]
+    ING_DED_001["ING-DED-001"]
     ING_PUB_001["ING-PUB-001"]
     NAV_GLOS_001["NAV-GLOS-001"]
     NAV_IDX_001["NAV-IDX-001"]
@@ -101,6 +102,10 @@ flowchart TD
     GOV_RES_001 -->|governed_by| GOV_AGT_001
     GOV_XREF_001 -->|governed_by| GOV_AUTH_001
     GOV_XREF_001 -->|depends_on| GOV_DOC_001
+    ING_DED_001 -->|governed_by| GOV_AGT_001
+    ING_DED_001 -->|governed_by| ING_PUB_001
+    ING_DED_001 -->|depends_on| EVT_VEN_001
+    ING_DED_001 -->|depends_on| EVD_STD_001
     ING_PUB_001 -->|governed_by| GOV_RES_001
     ING_PUB_001 -->|depends_on| EVD_POL_001
     ING_PUB_001 -->|depends_on| EVD_VER_001
@@ -168,6 +173,7 @@ flowchart TD
 | [GOV-IDX-001](../governance/README.md) | `governance` | [GOV-AGT-001](../../AGENTS.md) | — | [GOV-AUTH-001](../governance/DOCUMENT_AUTHORITY.md), [GOV-DOC-001](../governance/DOCUMENTATION_STANDARD.md), [GOV-XREF-001](../governance/CROSS_REFERENCE_STANDARD.md), [GOV-CTX-001](../governance/CONTEXT_MANAGEMENT.md) |
 | [GOV-RES-001](../standards/RESEARCH_INTEGRITY.md) | `governance` | [GOV-AGT-001](../../AGENTS.md) | — | [GOV-AIR-001](../standards/AI_RESEARCH_POLICY.md), [EVD-STD-001](../standards/EVIDENCE_STANDARD.md) |
 | [GOV-XREF-001](../governance/CROSS_REFERENCE_STANDARD.md) | `governance` | [GOV-AUTH-001](../governance/DOCUMENT_AUTHORITY.md) | [GOV-DOC-001](../governance/DOCUMENTATION_STANDARD.md) | [GOV-CTX-001](../governance/CONTEXT_MANAGEMENT.md), [NAV-IDX-001](README.md) |
+| [ING-DED-001](../standards/DEDUPLICATION_AND_STUB_RESOLUTION.md) | `ingestion` | [GOV-AGT-001](../../AGENTS.md), [ING-PUB-001](../policy/AUTOPUBLISH_POLICY.md) | [EVT-VEN-001](../standards/EVENT_AND_VENUE_STANDARD.md), [EVD-STD-001](../standards/EVIDENCE_STANDARD.md) | [ARC-EV2-001](../architecture/EVENT_MODEL_V2.md), [PER-BIO-001](../standards/BIOGRAPHICAL_STANDARD.md) |
 | [ING-PUB-001](../policy/AUTOPUBLISH_POLICY.md) | `ingestion` | [GOV-RES-001](../standards/RESEARCH_INTEGRITY.md) | [EVD-POL-001](../policy/SOURCE_POLICY.md), [EVD-VER-001](../standards/VERIFICATION_STANDARD.md) | [GOV-AIR-001](../standards/AI_RESEARCH_POLICY.md), [EVT-INC-001](../policy/EVENT_INCLUSION_POLICY.md) |
 | [NAV-GLOS-001](GLOSSARY.md) | `navigation` | [GOV-AUTH-001](../governance/DOCUMENT_AUTHORITY.md) | [GOV-DOC-001](../governance/DOCUMENTATION_STANDARD.md) | [NAV-IDX-001](README.md), [EVD-STD-001](../standards/EVIDENCE_STANDARD.md), [EVT-INC-001](../policy/EVENT_INCLUSION_POLICY.md) |
 | [NAV-IDX-001](README.md) | `navigation` | [GOV-AUTH-001](../governance/DOCUMENT_AUTHORITY.md) | [GOV-XREF-001](../governance/CROSS_REFERENCE_STANDARD.md), [GOV-CTX-001](../governance/CONTEXT_MANAGEMENT.md) | [NAV-ROOT-001](../INDEX.md), [NAV-GLOS-001](GLOSSARY.md) |

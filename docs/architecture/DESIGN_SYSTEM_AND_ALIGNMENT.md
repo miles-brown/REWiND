@@ -156,4 +156,26 @@ Every page type in the application consists of a defined set of functional eleme
 | **`/sources`** & **`/source/[id]`** | Source Filter Registry & Citation Inspector | **Archival Source Register** | Indexes every primary/secondary document, broadcast, and transcript with publisher metadata and linked events. | Provides full bibliographic transparency and verification traceability for every claim in the atlas. |
 | **`/quotes`** & **`/topics`** | Verbatim Quote Vault & Thematic Topic Timelines | **Quotes & Topics Indexes** | Groups verbatim speeches/excerpts (`MediaDrawer`) and cross-cutting historical themes (`/topic/[slug]`). | Enables thematic and rhetorical research across multiple figures and decades. |
 
+---
+
+## 6. Workstation Layout, Collapsible Map Rail & Dockable Timeline Micro-Bar
+
+The **Two-Column Workstation Layout** builds directly on the Forensic Obsidian design system and 8pt spacing grid tokens (`--space-2xs` through `--space-3xl`, `--card-pad: 20px`, `--card-pad-lg: 24px`, `--card-radius: 14px`) to maximize map and narrative ergonomics without sacrificing accessibility or viewport stability.
+
+### 6.1 Collapsible Map Rail (`CollapsibleMapRail.tsx`)
+- **Expanded State (Default, $\ge 1024\text{px}$)**: `minmax(360px, var(--rail-width-expanded, 40%))` sticky left rail displaying active city/coordinates, optional base-of-operations stay pill, active journey summary banner, and the interactive `MapGraphic` canvas.
+- **Minimized State ($\ge 1024\text{px}$)**: `64px` vertical rail retaining active city, latitude indicator, and expand triggers. On viewports `< 1024\text{px}`, the workstation grid collapses cleanly to a single column (`grid-template-columns: 1fr`) and the minimized strip shifts to a horizontal `52px` bar.
+- **Persistent WebGL Mounting**: `.rail-expanded-container` remains mounted using `hidden={isCollapsed}` and `aria-hidden={isCollapsed}` so toggling the rail (`M` hotkey or click) preserves the WebGL context, theme, camera, and HUD state without reinstantiation; `MapGraphic` calls `resize()` upon returning to visibility.
+- **Fullscreen Stacking Context Escape**: When the map enters fullscreen (`.evidence-map-wrapper.expanded-view`), `.workstation-map-rail` elevates to `z-index: 1100` (via both `:has(.evidence-map-wrapper.expanded-view)` and the explicit `.has-expanded-map` class) so the map and controls paint above the sticky header (`z-index: 50`) and timeline console (`z-index: 40`).
+- **Keyboard Focus Continuity**: Toggling between minimized and expanded states transfers focus to the replacement toggle control so keyboard users can reverse the action immediately with `Enter` or `Space`.
+
+### 6.2 Dockable Timeline Micro-Bar (`PersonTimeline.tsx` & `RewindExplorer.tsx`)
+- **Expanded State**: Full chronological scrubber, epoch milestone pills, playback speed control, and calendar jump link docked to `bottom: 0` with safe-area padding (`env(safe-area-inset-bottom)`).
+- **Quick-Collapse Micro-Bar (`38px` min-height desktop / `44px` mobile)**: Retains formatted date, index counter (`0 / 0` when no events match filters), compact prev/play/next buttons, event title preview (hidden on `<= 780px`), and **Expand Scrubber** button (`T` hotkey).
+- **Keyboard Shortcut Isolation**: Global playback shortcuts in `PersonTimeline.tsx` exclude interactive button and link targets (`button`, `a`, `[role="button"]`, `[role="link"]`) so `Space` activates Minimize, Expand Scrubber, and map-rail controls natively instead of hijacking playback. Focus moves to the replacement toggle control after collapsing or expanding.
+
+### 6.3 Static Venue Map Mode (`PlacesExplorer.tsx` & `MapGraphic.tsx`)
+- `PlacesExplorer.tsx` retains its canonical `split | map | list` layout toggle and passes `mode="venues"`, `venues={mapVenues}`, and `disableJourneys={true}` to `MapGraphic`. No placeholder dates are fabricated, and chronology/transit inference is disabled strictly in venue catalog mode.
+
+
 

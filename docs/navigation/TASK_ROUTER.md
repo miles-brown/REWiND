@@ -78,6 +78,7 @@ Use this router (or `npm run docs:find -- "<subject>"`) to jump directly to the 
 
 | ID | Specification | Primary Sections | Keywords |
 | --- | --- | --- | --- |
+| `ING-DED-001` | [Deduplication, Stub Resolution & Participant Capacity Standard](../standards/DEDUPLICATION_AND_STUB_RESOLUTION.md) | [1. Core Evidentiary Problem](../standards/DEDUPLICATION_AND_STUB_RESOLUTION.md#1-core-evidentiary-problem-why-simple-deduplication-fails)<br/>[2. The 4-Tier Non-Assuming Verification Classification](../standards/DEDUPLICATION_AND_STUB_RESOLUTION.md#2-the-4-tier-non-assuming-verification-classification)<br/>[3. Stub Completeness Scoring Heuristic](../standards/DEDUPLICATION_AND_STUB_RESOLUTION.md#3-stub-completeness-scoring-heuristic) | `deduplication`, `stub resolution`, `participant capacity`, `same-day events`, `association` |
 | `ING-PUB-001` | [REWiND Policy: Autonomous Publication & Review Lanes](../policy/AUTOPUBLISH_POLICY.md) | [1. Core Rule: Never Publish Directly](../policy/AUTOPUBLISH_POLICY.md#1-core-rule-the-crawler--llm-never-publish-directly)<br/>[2. The Three Publication Lanes](../policy/AUTOPUBLISH_POLICY.md#2-the-three-publication-lanes)<br/>[3. Real-Time Tracking Embargo](../policy/AUTOPUBLISH_POLICY.md#3-real-time-tracking-embargo-for-living-figures) | `autopublish`, `publication lanes`, `ingestion`, `review queue`, `embargo` |
 
 ### Navigation
